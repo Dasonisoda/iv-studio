@@ -30,6 +30,8 @@ import { REFINE_DEFAULTS, refineGraph } from './h3refine.js'
 import { explainFailure } from './failures.js'
 import { FACE_DETECTOR, FACE_NODES, FACE_STRENGTHS, FACE_TURBO, PLUS_NODES, faceRefineGraph } from './facerefine.js'
 import { LTX, LTX_FILES, ltxGraph, ltxTakes, planLtx, writeLtx } from './ltx.js'
+import { MAGI, MAGI_LABEL, jobStatusOf, magiInput, magiQuote, planMagi, takeError, magiCliParams } from './magi.js'
+import { download as hfDownload, Higgsfield } from './higgsfield.js'
 
 // A video run with no seed gets a new one each time (as pictures do); the run keeps the seed it used, so a take
 // can be made again. 4242 was everyone's seed until 1.1.26, so every shot started from the same noise.
@@ -101,6 +103,8 @@ const writeJson = (file, value) => {
 }
 const slug = (s) => (s || 'shot').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'shot'
 const now = () => new Date().toISOString()
+// a file in IV Studio's own data folder, as the window plays it (main's ivfile:// protocol; edit/model.js fileUrl)
+const localFileUrl = (p) => `ivfile://local/?p=${encodeURIComponent(p)}`
 
 // SeedVR2 models for Enhance, best first: what's in ComfyUI's SEEDVR2 folder decides.
 const ENHANCE_MODELS = ['seedvr2_ema_3b_fp16.safetensors', 'seedvr2_ema_3b_fp8_e4m3fn.safetensors', 'seedvr2_ema_3b-Q8_0.gguf']
@@ -122,6 +126,7 @@ export function renderFacts({ job, jobs = [], output = {}, request = {}, charact
   const rr = run?.plan?.resolved || {}
   const engine = job.plan?.engine || run?.plan?.engine || request.engine || 'h3'
   const seedance = engine === 'seedance'
+  const magi = engine === MAGI
   const candidate = output.candidate || fin?.plan?.finish?.candidate || null
   const facts = []
   const add = (k, v) => v != null && v !== '' && facts.push([k, String(v)])
@@ -129,7 +134,7 @@ export function renderFacts({ job, jobs = [], output = {}, request = {}, charact
   const height = r.height || rr.height
   const seconds = r.seconds || rr.seconds
   const fps = (job.kind === 'finish' && fin?.plan?.finish?.fps) || r.fps || rr.fps
-  const model = seedance ? rr.model || 'Seedance 2.5' : engine === 'ltx' ? 'LTX 2.5' : 'MiniMax H3'
+  const model = seedance ? rr.model || 'Seedance 2.5' : magi ? MAGI_LABEL : engine === 'ltx' ? 'LTX 2.5' : 'MiniMax H3'
   const MODES = { text: 'Text', reference: 'References', frames: 'First / last frame', continue: 'Continue a video' }
   add('Model', model)
   add('Kind', MODES[request.mode] || request.mode)
@@ -143,12 +148,13 @@ export function renderFacts({ job, jobs = [], output = {}, request = {}, charact
   add('RefMods', refmods.join(', ') || null)
   const seed = rr.seeds && candidate ? rr.seeds[candidate - 1] : null
   add('Seed', seed)
-  if (!seedance && (request.steps || rr.steps)) add('Steps', request.steps || rr.steps)
+  if (!seedance && !magi && (request.steps || rr.steps)) add('Steps', request.steps || rr.steps)
   if (job.kind === 'previews') add('Take', candidate ? `Preview ${candidate} of ${rr.previews || '?'}` : null)
   // how it was finished, and enhanced
   const f = fin?.plan?.finish
   if (f) {
-    if (seedance) add('Finish', f.way === 'seedance' ? 'Seedance 1080p' : f.way === 'take' ? 'The take, as it is' : f.refiner === 'h3' || f.refiner === 'h3seedvr2' ? `H3 at ${f.megapixels || 2} MP, strength ${f.strength ?? 'light'}${f.refiner === 'h3seedvr2' ? ', then SeedVR2' : ', then DLSS 5'}` : f.refiner === 'dlss' ? 'DLSS 5' : `SeedVR2 ${f.resolution || 1080}p`)
+    if (magi) add('Finish', 'The take, as it is')
+    else if (seedance) add('Finish', f.way === 'seedance' ? 'Seedance 1080p' : f.way === 'take' ? 'The take, as it is' : f.refiner === 'h3' || f.refiner === 'h3seedvr2' ? `H3 at ${f.megapixels || 2} MP, strength ${f.strength ?? 'light'}${f.refiner === 'h3seedvr2' ? ', then SeedVR2' : ', then DLSS 5'}` : f.refiner === 'dlss' ? 'DLSS 5' : `SeedVR2 ${f.resolution || 1080}p`)
     else add('Finish', `${f.megapixels || 2} MP from preview ${f.candidate || 1}${f.enhancer === 'seedvr2' ? ', then SeedVR2' : f.enhancer === 'none' ? ', no enhancer' : f.upscale2x ? ', DLSS 5 and RTX 2×' : ', DLSS 5'}${f.dlssStrength != null ? ` (strength ${f.dlssStrength}${f.dlssStyle && f.dlssStyle !== 'Default' ? `, ${f.dlssStyle}` : ''})` : ''}${f.fps ? `, ${f.fps} fps` : ''}`)
   }
   const e = job.kind === 'enhance' ? job.plan?.enhance : null
@@ -156,10 +162,10 @@ export function renderFacts({ job, jobs = [], output = {}, request = {}, charact
   else if (e) add('Enhanced', e.engine === 'dlss' ? `DLSS 5 ${e.scale}×${e.strength != null ? `, strength ${e.strength}` : ''}${e.style && e.style !== 'Default' ? `, ${e.style}` : ''}` : `SeedVR2 ${e.resolution}p${e.detail ? `, detail ${e.detail}` : ''}`)
   if (job.seconds) add('Render time', job.seconds >= 90 ? `${Math.floor(job.seconds / 60)} min ${job.seconds % 60} s` : `${job.seconds} s`)
   const cost = job.plan?.cost
-  add('Cost', cost?.usd != null ? `$${cost.usd.toFixed(2)} of Comfy credits` : seedance ? null : 'Free, on this PC')
+  add('Cost', cost?.credits != null && magi ? `${cost.credits} credits on your Higgsfield plan` : cost?.usd != null ? `$${cost.usd.toFixed(2)} ${magi ? 'on your Higgsfield key' : 'of Comfy credits'}` : seedance || magi ? null : 'Free, on this PC')
   const prompt = run?.plan?.asked?.prompt || request.prompt || null
-  const tile = [width && height ? `${width}×${height}` : null, seconds ? `${Math.round(seconds)} s` : null, seedance ? 'Seedance' : 'H3'].filter(Boolean).join(' · ')
-  return { facts, tile, prompt, model: seedance ? 'seedance' : 'h3', width: width || null, height: height || null, duration: seconds || null, renderSeconds: job.seconds || null, cost: cost?.usd ?? null }
+  const tile = [width && height ? `${width}×${height}` : null, seconds ? `${Math.round(seconds)} s` : null, seedance ? 'Seedance' : magi ? 'MAGI-2' : 'H3'].filter(Boolean).join(' · ')
+  return { facts, tile, prompt, model: seedance ? 'seedance' : magi ? MAGI : 'h3', width: width || null, height: height || null, duration: seconds || null, renderSeconds: job.seconds || null, cost: cost?.usd ?? null }
 }
 
 // Errors a node pack raises that a person can fix themselves, said in words, with the original kept after it.
@@ -477,6 +483,7 @@ export class Studio {
   // With @ mentions resolved as a render would (cast.js); notes says what they turned into.
   planRender(given, finish) {
     if (given.engine === SEEDANCE) return this.planSeedanceRender(given)
+    if (given.engine === MAGI) return this.planMagiRender(given)
     if (given.engine === LTX) {
       const p = planLtx({ ...given, prompt: given.prompt || 'x', ...(given.mode === 'frames' && !(given.media || []).length ? { mode: 'text' } : {}) })
       return { resolved: { ...p.resolved, model: 'LTX 2.5' }, groups: [], notes: [], mode: p.request.mode, engine: LTX, finish: { width: p.resolved.finalWidth, height: p.resolved.finalHeight, fps: p.resolved.fps, frames: p.resolved.frames, seconds: p.resolved.seconds } }
@@ -505,6 +512,7 @@ export class Studio {
   // characterOverride: a character that isn't a saved preset (a training's checkpoint under test).
   async generatePreviews(input) {
     if (input.engine === SEEDANCE) return this.seedancePreviews(input)
+    if (input.engine === MAGI) return this.magiPreviews(input)
     if (input.engine === LTX) return this.ltxPreviews(input)
     // autoFinish (Create's One final): the one take is finished as soon as it is done, with these finish settings
     const { projectId, projectName, characterOverride, members: extra = [], autoFinish, ...given } = input
@@ -555,6 +563,7 @@ export class Studio {
     const source = this.getJob(jobId)
     if (source.kind !== 'previews') throw new Error('Needs a previews job id.')
     if (source.plan?.engine === SEEDANCE) return this.seedanceFinishPlan(source, finish)
+    if (source.plan?.engine === MAGI) return this.magiFinishPlan(source)
     return planFinish(source.plan, finish).resolved
   }
 
@@ -563,6 +572,7 @@ export class Studio {
     const source = this.getJob(jobId, { refresh: false })
     if (source.kind !== 'previews') throw new Error('finish_candidate needs a previews job id.')
     if (source.plan?.engine === SEEDANCE) return this.seedanceFinish(source, given)
+    if (source.plan?.engine === MAGI) return this.magiFinish(source, given)
     if (source.plan?.engine === LTX) return this.ltxFinish(source, given)
     const caps = await this.capabilities()
     const finish = applyFinishSpeed(given, speed || source.plan.request?.speed || fallbackSpeed, caps)
@@ -620,6 +630,175 @@ export class Studio {
     return this.recordJob({ kind: 'finish', projectId: source.projectId, name, parent: source.id, promptId, plan: { engine: LTX, finish: { candidate: Number(candidate), engine: LTX }, request: source.plan.request, resolved: { width: r.finalWidth, height: r.finalHeight, frames: r.frames, seconds: r.seconds, fps: r.fps } } })
   }
 
+  // ---------- MAGI-2 (magi.js) on the person's Higgsfield API key (higgsfield.js): no ComfyUI ----------
+  // higgsfieldKey: () => the key, set by the window's main process only (the MCP server has none, so a chat can't
+  // spend it). Each take is one Higgsfield request; refreshJob asks Higgsfield about them and keeps each finished
+  // video in the data folder's magi2 folder.
+  higgsfield() {
+    return (this._hf ||= new Higgsfield(() => this.higgsfieldKey?.() || null))
+  }
+  // higgsfieldCli: () => a HiggsfieldPlan (higgsfieldcli.js) or null, set by the window's main process only: the plan
+  // route, on the person's own Higgsfield sign-in. Like the key, the MCP server has none.
+  higgsfieldPlan() {
+    return this.higgsfieldCli?.() || null
+  }
+
+  magiRequest(asked, durations = {}) {
+    const { request, notes } = seedanceMentions(asked, this.cast.members())
+    const unknown = notes.filter((n) => n.level === 'error')
+    if (unknown.length) throw new Error(unknown.map((n) => n.message).join(' '))
+    const character = request.character && request.character !== 'none' ? this.characters().find((c) => c.id === request.character) : null
+    const own = character ? seedancePictures(character).filter((p) => fs.existsSync(p.file)) : []
+    const plan = planMagi(request, this.characters(), { face: character ? this.facePicture(character, this.resourcesDir) : null, pictures: own, durations })
+    plan.notes = [...notes.map((n) => n.message), ...plan.notes]
+    return plan
+  }
+
+  planMagiRender(asked) {
+    const plan = this.magiRequest({ ...asked, prompt: asked.prompt || 'x' })
+    const { request, resolved } = plan
+    return { resolved, groups: [], notes: plan.notes.map((message) => ({ level: 'warning', message })), mode: request.mode, engine: MAGI, finish: { width: resolved.width, height: resolved.height, seconds: resolved.seconds, fps: 24, way: 'take', engine: MAGI }, cost: plan.cost }
+  }
+
+  // spend: the window's confirm ({ approvedUsd }); a run costing more than was agreed doesn't start.
+  async magiPreviews(input) {
+    const { projectId, projectName, spend, ...given } = input
+    const asked = withSeed(given)
+    const onPlan = asked.payer === 'plan'
+    if (onPlan && !this.higgsfieldPlan()) throw Object.assign(new Error('MAGI-2 on your Higgsfield plan needs Higgsfield’s CLI, signed in: Settings → Higgsfield.'), { code: 'no_cli' })
+    if (!onPlan && !this.higgsfieldKey?.()) throw new Error('MAGI-2 runs on your Higgsfield API key: add it in Settings → Higgsfield (from open.higgsfield.ai → API keys).')
+    // the length of each reference clip and sound, which Higgsfield limits (2 to 30 s, 30 s in all)
+    const durations = {}
+    for (const m of [...(asked.media || []).filter((x) => x.kind !== 'picture'), ...(asked.voiceLine ? [{ file: asked.voiceLine }] : [])]) {
+      const f = m.file || m.path
+      if (f && fs.existsSync(f)) durations[f] = (await probe(FFPROBE, f).catch(() => null))?.duration ?? undefined
+    }
+    const plan = this.magiRequest(asked, durations)
+    if (onPlan) return this.magiPlanPreviews(plan, asked, { projectId, projectName, spend })
+    if (!(Number(spend?.approvedUsd) + 1e-9 >= plan.cost.usd)) throw Object.assign(new Error(`MAGI-2 costs $${plan.cost.usd.toFixed(2)} on your Higgsfield key, and that hasn't been agreed. Start it from Create, which asks first.`), { code: 'spend_not_approved' })
+    const character = this.characters().find((c) => c.id === plan.request.character)
+    // an existing shot is checked first; a new one is made only once Higgsfield has taken a take (no empty shots)
+    if (projectId) this.getProject(projectId)
+    const hf = this.higgsfield()
+    // the references go up once and every take names them
+    const urls = { pictures: [], videos: [], audios: [] }
+    for (const k of ['pictures', 'videos', 'audios']) for (const f of plan.refs[k]) urls[k].push(await hf.upload(f))
+    plan.asked = { prompt: asked.prompt, mode: asked.mode, character: asked.character ?? 'none', media: (asked.media || []).map((m) => ({ kind: m.kind, file: m.file || m.path })), voiceLine: asked.voiceLine || null, engine: MAGI, audio: asked.audio }
+    // takes start one after another (Higgsfield runs one MAGI-2 request at a time per account and queues the rest);
+    // a take that won't start is recorded as failed, the takes already started keep going
+    const takes = []
+    for (let n = 1; n <= plan.resolved.previews; n++) {
+      try {
+        takes.push({ candidate: n, requestId: await hf.submit(plan.endpoint, magiInput(plan, n, urls)), status: 'queued', seed: plan.resolved.seeds[n - 1] })
+      } catch (err) {
+        if (!takes.length) throw err
+        takes.push({ candidate: n, requestId: null, status: 'failed', error: err.message, seed: plan.resolved.seeds[n - 1] })
+      }
+    }
+    const started = takes.filter((t) => t.requestId).length
+    const cost = { usd: Math.round(plan.cost.perTake * started * 100) / 100, provider: 'higgsfield' }
+    const project = projectId ? this.getProject(projectId) : this.createProject(projectName || shotName(String(asked.prompt || '').replace(/@(image|video|audio)\d+/gi, ''), character))
+    const name = `${slug(project.name)}_${project.id}_r${project.jobs.length + 1}`
+    return this.recordJob({ kind: 'previews', projectId: project.id, name, promptId: null, plan: { engine: MAGI, endpoint: plan.endpoint, route: plan.route, request: plan.request, resolved: plan.resolved, refs: plan.refs, asked: plan.asked, notes: plan.notes, takes, cost } })
+  }
+
+  // The plan route: Higgsfield's CLI prices the take first (free), and the run starts only if the window agreed to at
+  // least that many credits. Each take is one CLI job; the CLI uploads local references itself.
+  async magiPlanPreviews(plan, asked, { projectId, projectName, spend }) {
+    const cli = this.higgsfieldPlan()
+    const approved = Number(spend?.approvedCredits)
+    if (!(approved + 1e-9 >= plan.cost.credits)) throw Object.assign(new Error(`MAGI-2 costs ${plan.cost.credits} credits on your Higgsfield plan, and that hasn't been agreed. Start it from Create, which asks first.`), { code: 'spend_not_approved' })
+    const perTake = await cli.cost(magiCliParams(plan, 1))
+    if (perTake * plan.resolved.previews > approved + 1e-9) throw Object.assign(new Error(`Higgsfield now asks ${perTake * plan.resolved.previews} credits for this, more than the ${approved} agreed. Nothing was started; check the price and try again.`), { code: 'spend_not_approved' })
+    const character = this.characters().find((c) => c.id === plan.request.character)
+    if (projectId) this.getProject(projectId)
+    plan.asked = { prompt: asked.prompt, mode: asked.mode, character: asked.character ?? 'none', media: (asked.media || []).map((m) => ({ kind: m.kind, file: m.file || m.path })), voiceLine: asked.voiceLine || null, engine: MAGI, audio: asked.audio, payer: 'plan' }
+    const takes = []
+    for (let n = 1; n <= plan.resolved.previews; n++) {
+      try {
+        takes.push({ candidate: n, requestId: await cli.create(magiCliParams(plan, n)), status: 'queued', seed: plan.resolved.seeds[n - 1] })
+      } catch (err) {
+        if (!takes.length) throw err
+        takes.push({ candidate: n, requestId: null, status: 'failed', error: err.message, seed: plan.resolved.seeds[n - 1] })
+      }
+    }
+    const started = takes.filter((t) => t.requestId).length
+    const cost = { credits: Math.round(perTake * started * 100) / 100, provider: 'higgsfield-plan' }
+    const project = projectId ? this.getProject(projectId) : this.createProject(projectName || shotName(String(asked.prompt || '').replace(/@(image|video|audio)\d+/gi, ''), character))
+    const name = `${slug(project.name)}_${project.id}_r${project.jobs.length + 1}`
+    return this.recordJob({ kind: 'previews', projectId: project.id, name, promptId: null, plan: { engine: MAGI, payer: 'plan', route: plan.route, request: plan.request, resolved: plan.resolved, refs: plan.refs, asked: plan.asked, notes: plan.notes, takes, cost } })
+  }
+
+  // Asks Higgsfield about each take still going; a finished one is downloaded into the data folder.
+  async refreshMagi(job) {
+    const onPlan = (job.plan.payer || job.plan.request?.payer) === 'plan'
+    const hf = onPlan ? this.higgsfieldPlan() : this.higgsfield()
+    if (!hf) return this.publicJob({ ...job, note: 'Higgsfield’s CLI isn’t set up here, so these takes can’t be checked yet (Settings → Higgsfield).' })
+    const takes = job.plan.takes || []
+    let note = null
+    for (const t of takes) {
+      if (!t.requestId || ['completed', 'failed', 'nsfw', 'cancelled'].includes(t.status)) continue
+      try {
+        const s = onPlan ? await hf.get(t.requestId) : await hf.status(t.requestId)
+        t.status = s.status
+        if (s.error) t.error = String(s.error).slice(0, 500)
+        if (s.status === 'completed') {
+          if (!s.videoUrl) throw new Error('Higgsfield finished the take but gave no video address.')
+          const file = path.join(this.dataDir, 'magi2', `${job.name}_c${t.candidate}.mp4`)
+          if (!fs.existsSync(file)) await hfDownload(s.videoUrl, file)
+          t.file = file
+        }
+      } catch (err) {
+        // a take that finished but didn't download is asked about again next time
+        if (t.status === 'completed' && !t.file) t.status = 'in_progress'
+        note = err.message
+      }
+    }
+    const status = jobStatusOf(takes)
+    const out = { ...job, plan: { ...job.plan, takes }, status }
+    out.outputs = takes.filter((t) => t.file).map((t) => ({ kind: 'preview', candidate: t.candidate, seed: t.seed, path: t.file, filename: path.basename(t.file), url: localFileUrl(t.file) }))
+    if (['success', 'error', 'cancelled'].includes(status)) {
+      out.finishedAt = now()
+      out.seconds = Math.max(1, Math.round((Date.parse(out.finishedAt) - Date.parse(job.createdAt)) / 1000))
+      const problems = takes.map(takeError).filter(Boolean)
+      if (problems.length) out[status === 'success' ? 'note' : 'error'] = problems.join(' ')
+    }
+    writeJson(this.jobFile(job.id), out)
+    return this.publicJob(note && !['success', 'error', 'cancelled'].includes(status) ? { ...out, note } : out)
+  }
+
+  // Higgsfield cancels a take only while it waits in its queue; one already rendering finishes (and is charged).
+  async cancelMagi(job) {
+    // Higgsfield's CLI has no cancel: a take on the plan finishes and is charged
+    if ((job.plan.payer || job.plan.request?.payer) === 'plan') return { job: await this.refreshMagi(job).catch(() => this.publicJob(job)), result: 'Higgsfield’s CLI can’t stop a take: it finishes on your plan' }
+    const hf = this.higgsfield()
+    let stopped = 0
+    let going = 0
+    for (const t of job.plan.takes || []) {
+      if (!t.requestId || !['queued', 'in_progress'].includes(t.status)) continue
+      if (t.status === 'queued' && (await hf.cancel(t.requestId))) (t.status = 'cancelled'), stopped++
+      else going++
+    }
+    job.status = jobStatusOf(job.plan.takes || [])
+    if (job.status === 'cancelled') job.finishedAt = now()
+    writeJson(this.jobFile(job.id), job)
+    const result = !going ? 'removed from queue' : stopped ? `cancelled ${stopped}; ${going} already rendering will finish` : 'already rendering: Higgsfield finishes it'
+    return { job: going ? await this.refreshMagi(job).catch(() => this.publicJob(job)) : this.publicJob(job), result }
+  }
+
+  magiFinishPlan(source) {
+    const r = source.plan.resolved
+    return { width: r.width, height: r.height, seconds: r.seconds, fps: 24, way: 'take', engine: MAGI }
+  }
+
+  // A MAGI-2 take is final as it is (1080p): "finishing" it records it as the shot's final, free and at once.
+  async magiFinish(source, { candidate = 1 } = {}) {
+    const take = (source.outputs || []).find((o) => o.kind === 'preview' && o.candidate === Number(candidate))
+    if (!take) throw new Error(`Take ${candidate} hasn't finished.`)
+    const final = { ...take, kind: 'final' }
+    return this.recordJob({ kind: 'finish', projectId: source.projectId, name: source.name, parent: source.id, promptId: null, status: 'success', outputs: [final], plan: { engine: MAGI, finish: { candidate: Number(candidate), way: 'take' }, request: source.plan.request, resolved: this.magiFinishPlan(source) } })
+  }
+
   // ---------- Seedance 2.5 (seedance.js): the same shots on ComfyUI's ByteDance partner nodes ----------
   // partnerKey: () => the person's Comfy.org API key (the app's sealed key, or the MCP server's environment).
   seedanceRequest(asked) {
@@ -667,6 +846,7 @@ export class Studio {
 
   // What a Seedance request (Create's form) would cost: { paid, min, max, credits, label, nodes, unknown }.
   async priceRender(asked) {
+    if (asked.engine === MAGI) return magiQuote(this.magiRequest({ ...asked, prompt: asked.prompt || 'x' }))
     if (asked.engine !== SEEDANCE) return { paid: false, label: 'Free on this PC', min: 0, max: 0, nodes: [], unknown: [] }
     const plan = this.seedanceRequest({ ...asked, prompt: asked.prompt || 'x' })
     const { graph, info } = await this.seedanceBuild(plan, 'price', { stage: false })
@@ -1133,7 +1313,8 @@ export class Studio {
     // a Seedance 2.5 shot: its own guide and reference names (seedwriter.js); Context IR is H3's own rewriter
     // an LTX 2.5 shot: one plain paragraph in LTX's own style (ltx.js)
     if (request.engine === LTX) return writeLtx({ writer: { engine: engine === 'contextir' ? 'local' : engine, model: engine === 'contextir' ? undefined : model }, idea, mode, seconds, frames: mode === 'frames' ? media.map((m) => m.file || m.path).filter(Boolean) : [], cpu: engine === 'local' && (await this.gpuBusy()) })
-    if (request.engine === SEEDANCE) {
+    // a MAGI-2 shot (magi.js) takes the same plain sentences and @image1 references, so it uses Seedance's writer for now
+    if (request.engine === SEEDANCE || request.engine === MAGI) {
       const character = charId === 'none' ? null : this.characters().find((c) => c.id === charId) || null
       const files = media.map((m) => ({ kind: m.kind, file: m.file || m.path }))
       return writeSeedance({ engine: engine === 'contextir' ? 'local' : engine, model: engine === 'contextir' ? undefined : model, idea, mode, seconds, character, face: character ? this.facePicture(character, this.resourcesDir) : null, media: files, voiceLine: request.voiceLine || null, resourcesDir: this.resourcesDir, cpu: engine === 'local' && (await this.gpuBusy()) })
@@ -1521,6 +1702,7 @@ export class Studio {
   async refreshJob(id) {
     const job = this.getJob(id)
     if (['success', 'error', 'cancelled'].includes(job.status)) return this.publicJob(job)
+    if (job.plan?.engine === MAGI) return this.refreshMagi(job)
     let h
     try {
       h = (await this.comfy.history(job.promptId))[job.promptId]
@@ -1599,6 +1781,7 @@ export class Studio {
   async cancelJob(id) {
     const job = this.getJob(id)
     if (['success', 'error', 'cancelled'].includes(job.status)) return { job: this.publicJob(job), result: 'already finished' }
+    if (job.plan?.engine === MAGI) return this.cancelMagi(job)
     const result = await this.comfy.cancel(job.promptId)
     if (result === 'removed from queue') {
       job.status = 'cancelled'

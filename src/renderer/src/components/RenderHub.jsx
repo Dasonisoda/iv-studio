@@ -330,8 +330,14 @@ function RenderPopup({ r, onClose, onOpen }) {
         ) : (
           s.stage !== 'done' &&
           s.stage !== 'failed' && (
-            <button className="btn btn-small render-popup-play" onClick={() => setPlay(true)}>
-              ▶ Play Frame Hunt while you wait
+            <button className="arcade-btn render-popup-play" onClick={() => setPlay(true)}>
+              <span className="arcade-btn-well" aria-hidden="true">
+                <span className="arcade-btn-cap">▶</span>
+              </span>
+              <span className="arcade-btn-label">
+                <b>Play Frame Hunt</b>
+                <small>while you wait · 1 player</small>
+              </span>
             </button>
           )
         )}

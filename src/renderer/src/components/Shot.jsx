@@ -67,6 +67,7 @@ const H3_HINT = (v) => (v <= 0.1 ? 'The lightest H3 pass: adds detail, faces shi
 // What a finish is called on its card and in Compare: H3's own, or how a Seedance take was finished
 export function finalLabel(f) {
   const n = f.plan?.finish?.candidate
+  if (f.plan?.engine === 'magi2') return `Final · take ${n} · MAGI-2 1080p`
   const way = f.plan?.engine === 'seedance' ? f.plan.finish?.way : null
   if (way === 'seedance') return `Final · take ${n} · Seedance 1080p`
   if (way === 'local' && f.plan.finish?.refiner === 'h3seedvr2') return `Final · take ${n} · H3 ${typeof f.plan.finish.strength === 'number' ? f.plan.finish.strength : f.plan.finish.strength || 'light'}, before SeedVR2`
@@ -367,6 +368,33 @@ function SeedanceFinishPanel({ job, candidate, onStart, notify, remote, ownCloud
 
 // Finishing an LTX 2.5 take (ltx.js): the take is made again with its own seed, then LTX's latent upscaler doubles
 // it and a short pass refines it, with its sound. Free, on this PC. Enhance (SeedVR2, DLSS 5, Refine faces) after.
+// A MAGI-2 take (service/magi.js) is 1080p and final as it comes: keeping it costs nothing and runs nothing.
+function MagiFinishPanel({ job, candidate, onStart, notify }) {
+  const r = job.plan.resolved || {}
+  const [busy, setBusy] = useState(false)
+  async function go() {
+    setBusy(true)
+    try {
+      onStart(await track(window.ivstudio.render.finish({ jobId: job.id, candidate }), { open: { page: 'shot', id: job.projectId }, what: 'shot' }))
+    } catch (err) {
+      notify(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="finish-panel">
+      <p className="dim small">MAGI-2 made take {candidate} at 1080p with its sound, so it is final as it is. Keep it as the shot's final; Enhance it afterwards if you want it sharper.</p>
+      <div className="finish-go">
+        <span className="mono">{r.width} × {r.height} · {r.seconds} s · free</span>
+        <button className="btn btn-primary" disabled={busy} onClick={go}>
+          {busy ? 'Keeping it…' : 'Use this take'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function LtxFinishPanel({ job, candidate, onStart, notify }) {
   const r = job.plan.resolved || {}
   const [busy, setBusy] = useState(false)
@@ -995,7 +1023,7 @@ export default function Shot({ projectId, jobs: live, setJobs, notify, go, caps,
         const started = (job) => (onStart(job), setFinishing(null))
         return (
           <FinishDialog onClose={() => setFinishing(null)}>
-            {run.plan?.engine === 'ltx' ? <LtxFinishPanel job={run} candidate={finishing.candidate} onStart={started} notify={notify} /> : run.plan?.engine === 'seedance' ? <SeedanceFinishPanel job={run} candidate={finishing.candidate} onStart={started} notify={notify} remote={remote} ownCloud={ownCloud} characters={characters} /> : <FinishPanel job={run} candidate={finishing.candidate} onStart={started} notify={notify} caps={caps} remote={remote} ownCloud={ownCloud} />}
+            {run.plan?.engine === 'magi2' ? <MagiFinishPanel job={run} candidate={finishing.candidate} onStart={started} notify={notify} /> : run.plan?.engine === 'ltx' ? <LtxFinishPanel job={run} candidate={finishing.candidate} onStart={started} notify={notify} /> : run.plan?.engine === 'seedance' ? <SeedanceFinishPanel job={run} candidate={finishing.candidate} onStart={started} notify={notify} remote={remote} ownCloud={ownCloud} characters={characters} /> : <FinishPanel job={run} candidate={finishing.candidate} onStart={started} notify={notify} caps={caps} remote={remote} ownCloud={ownCloud} />}
           </FinishDialog>
         )
       })()}
@@ -1018,7 +1046,7 @@ export default function Shot({ projectId, jobs: live, setJobs, notify, go, caps,
         const before = runs[i + 1]
         const changes = runChanges(req, before?.plan.request)
         const ch = characters.find((c) => c.id === req.character)
-        const findings = !req.prompt || run.plan?.engine === 'ltx' ? [] : run.plan?.engine === 'seedance' ? lintSeedance(req.prompt, { mode: req.mode, seconds: req.seconds, refs: run.plan.refs || {} }) : lintPrompt(req.prompt, { mode: req.mode, seconds: req.seconds, media: req.media || [], character: ch ? { name: ch.name, trigger: ch.trigger } : null, voiceLine: req.voiceLine })
+        const findings = !req.prompt || run.plan?.engine === 'ltx' ? [] : ['seedance', 'magi2'].includes(run.plan?.engine) ? lintSeedance(req.prompt, { mode: req.mode, seconds: req.seconds, refs: run.plan.refs || {} }) : lintPrompt(req.prompt, { mode: req.mode, seconds: req.seconds, media: req.media || [], character: ch ? { name: ch.name, trigger: ch.trigger } : null, voiceLine: req.voiceLine })
         const notes = findings.filter((f) => f.level !== 'info').length
         return (
           <section key={run.id} className="run run-card">
@@ -1028,7 +1056,7 @@ export default function Shot({ projectId, jobs: live, setJobs, notify, go, caps,
                 <span className="run-n">{String(runs.length - i).padStart(2, '0')}</span>
               </span>
               <span className="run-chips mono">
-                {[run.plan?.engine === 'seedance' && `${run.plan.resolved?.model || 'Seedance 2.5'}${run.plan.resolved?.draft ? '' : ` ${String(run.plan.resolved?.tier || '').replace(/^flash/, '')}${/^flash/.test(run.plan.resolved?.tier) ? 'p' : ''}`}`, MODE_NAME[req.mode] || req.mode, `${run.plan.resolved?.width}×${run.plan.resolved?.height}`, `${run.plan.resolved?.seconds} s`, run.plan?.engine !== 'seedance' && `seed ${req.seed}`, ch?.name, run.seconds && `${run.seconds} s render`]
+                {[run.plan?.engine === 'magi2' && 'MAGI-2 1080p', run.plan?.engine === 'seedance' && `${run.plan.resolved?.model || 'Seedance 2.5'}${run.plan.resolved?.draft ? '' : ` ${String(run.plan.resolved?.tier || '').replace(/^flash/, '')}${/^flash/.test(run.plan.resolved?.tier) ? 'p' : ''}`}`, MODE_NAME[req.mode] || req.mode, `${run.plan.resolved?.width}×${run.plan.resolved?.height}`, `${run.plan.resolved?.seconds} s`, run.plan?.engine !== 'seedance' && `seed ${req.seed}`, ch?.name, run.seconds && `${run.seconds} s render`]
                   .filter(Boolean)
                   .map((c) => (
                     <span key={c}>{c}</span>

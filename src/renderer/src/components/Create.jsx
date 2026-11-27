@@ -98,8 +98,16 @@ const SD_HINTS = {
 const ENGINES = [
   ['h3', 'MiniMax H3', 'On this PC · free'],
   ['ltx', 'LTX 2.5', 'On this PC · free · quick'],
-  ['seedance', 'Seedance 2.5', 'Comfy credits · priced first']
+  ['seedance', 'Seedance 2.5', 'Comfy credits · priced first'],
+  ['magi2', 'MAGI-2', 'Higgsfield plan or key · priced first']
 ]
+// MAGI-2 on the person's Higgsfield API key (service/magi.js): words, references or a first (and last) frame; 1080p,
+// 4 to 30 seconds; references named @image1, @video1, @audio1 like Seedance's; no Continue
+const MG_HINTS = {
+  text: 'Just the prompt. A character comes along as their pictures.',
+  reference: 'Up to 10 pictures, 5 clips and 5 sounds (2 to 30 s each). Name them @image1, @video1, @audio1.',
+  frames: 'Opens on picture 1 and, optionally, lands on picture 2.'
+}
 // LTX 2.5 (service/ltx.js): words, or a first (and last) frame; no characters, LoRAs or voice lines
 const LX_HINTS = {
   text: 'Just the prompt, in one plain paragraph.',
@@ -336,7 +344,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
     // "Same as photo": the picture's size, and the standard aspect nearest it for everything that files shots by aspect
     const shape = photo ? { photoSize: photo, aspect: nearestAspect(photo) } : {}
     // a Continue shot made here hunts takes and gets the full finish (plan.js continueFull)
-    return { ...r, seed: r.seed === '' || r.seed == null ? undefined : r.seed, ...auto, ...shape, ...(r.mode === 'continue' && r.engine !== 'seedance' ? { continueFull: true } : {}), speed: oneFinal ? undefined : speedOfForm(form) || undefined, character: r.character ?? 'none', with: r.engine === 'seedance' ? undefined : (r.with || []).filter((id) => id !== r.character), media: r.media.map((m) => ({ kind: m.kind, file: m.path, ...(m.softMouth ? { softMouth: true } : {}) })) }
+    return { ...r, seed: r.seed === '' || r.seed == null ? undefined : r.seed, ...auto, ...shape, ...(r.mode === 'continue' && !['seedance', 'magi2'].includes(r.engine) ? { continueFull: true } : {}), speed: oneFinal ? undefined : speedOfForm(form) || undefined, character: r.character ?? 'none', payer: r.engine === 'magi2' ? r.payer || 'plan' : undefined, with: ['seedance', 'magi2'].includes(r.engine) ? undefined : (r.with || []).filter((id) => id !== r.character), media: r.media.map((m) => ({ kind: m.kind, file: m.path, ...(m.softMouth ? { softMouth: true } : {}) })) }
   }, [form, photo?.width, photo?.height, oneFinal])
   const speed = request.speed || null
   // a Custom shot finishes like the saved preset (the Finish panel's default too)
@@ -344,16 +352,39 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
 
   const sd = form.engine === 'seedance'
   const lx = form.engine === 'ltx'
+  const mg = form.engine === 'magi2'
+  // an online, paid model with Seedance-style prompts and references (Seedance on Comfy credits, MAGI-2 on Higgsfield)
+  const web = sd || mg
   // H3's own controls (LoRAs, RefMods, speed presets, the checker...) show for H3 only
-  const h3 = !sd && !lx
-  // the length each model makes: H3 1-15 s, LTX 2-20 s, Seedance 4-30 s
-  const lenMin = sd ? 4 : lx ? 2 : 1
-  const lenMax = sd ? 30 : lx ? 20 : 15
+  const h3 = !sd && !lx && !mg
+  // the length each model makes: H3 1-15 s, LTX 2-20 s, Seedance and MAGI-2 4-30 s
+  const lenMin = web ? 4 : lx ? 2 : 1
+  const lenMax = web ? 30 : lx ? 20 : 15
+  // MAGI-2 needs the person's Higgsfield API key (Settings → Higgsfield); the window only learns whether one is saved
+  const [hfKey, setHfKey] = useState(null)
+  useEffect(() => {
+    if (!mg) return
+    let live = true
+    window.ivstudio.settings.get().then((st) => live && setHfKey(!!st?.hasHiggsfieldKey), () => live && setHfKey(false))
+    return () => (live = false)
+  }, [mg])
+  // or on the person's Higgsfield plan, through Higgsfield's own CLI signed in with their account: { installed,
+  // signedIn, credits, plan }. The plan is the first choice when it's signed in; otherwise a saved key.
+  const [hfPlan, setHfPlan] = useState(null)
+  const refreshPlan = () => window.ivstudio.settings.higgsfieldPlan().then(setHfPlan, () => setHfPlan({ installed: false, signedIn: false }))
+  useEffect(() => {
+    if (mg) refreshPlan()
+  }, [mg])
+  useEffect(() => {
+    if (!mg || form.payer || !hfPlan || hfKey == null) return
+    set({ payer: hfPlan.signedIn || !hfKey ? 'plan' : 'key' })
+  }, [mg, form.payer, hfPlan, hfKey])
+  const payer = form.payer || 'plan'
   // for the chat: how this shot is set up so far (selection.js); the prompt's own words stay here
   const charName = characters?.find?.((c) => c.id === form.character)?.name
   useSelection(
     'create',
-    { setup: `${sd ? 'Seedance 2.5' : lx ? 'LTX 2.5' : 'MiniMax H3'}, ${form.mode} mode, ${charName || 'no character'}${h3 && form.with?.length ? ` with ${form.with.map((id) => characters.find((c) => c.id === id)?.name).filter(Boolean).join(', ')}` : ''}, ${form.aspect}, ${form.seconds} s, ${form.media.length} reference${form.media.length === 1 ? '' : 's'}${form.extraLoras.length ? `, ${form.extraLoras.length} LoRA${form.extraLoras.length === 1 ? '' : 's'}` : ''}, prompt ${form.prompt.trim() ? `${form.prompt.trim().split(/\s+/).length} words` : 'empty'}` },
+    { setup: `${sd ? 'Seedance 2.5' : mg ? 'MAGI-2' : lx ? 'LTX 2.5' : 'MiniMax H3'}, ${form.mode} mode, ${charName || 'no character'}${h3 && form.with?.length ? ` with ${form.with.map((id) => characters.find((c) => c.id === id)?.name).filter(Boolean).join(', ')}` : ''}, ${form.aspect}, ${form.seconds} s, ${form.media.length} reference${form.media.length === 1 ? '' : 's'}${form.extraLoras.length ? `, ${form.extraLoras.length} LoRA${form.extraLoras.length === 1 ? '' : 's'}` : ''}, prompt ${form.prompt.trim() ? `${form.prompt.trim().split(/\s+/).length} words` : 'empty'}` },
     [form.engine, form.mode, form.character, (form.with || []).join(','), form.aspect, form.seconds, form.media.length, form.extraLoras.length, form.prompt.length > 0, Math.round(form.prompt.length / 40)]
   )
   // the shot has a spoken line (or a voice line): a reference video's mouth can't be softened then (softmouth.js)
@@ -366,7 +397,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
   // how long this hunt will take here, from this machine's own renders (src/service/timing.js)
   const [eta, setEta] = useState(null)
   useEffect(() => {
-    if (!sd) return setPrice(null)
+    if (!web) return setPrice(null)
     let live = true
     const t = setTimeout(() => {
       window.ivstudio.render
@@ -375,7 +406,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
         .catch(() => live && setPrice(null))
     }, 250)
     return () => ((live = false), clearTimeout(t))
-  }, [request, sd])
+  }, [request, web])
 
   useEffect(() => {
     let live = true
@@ -566,9 +597,11 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
   function switchEngine(engine) {
     setForm((f) => {
       // LTX makes text and first/last-frame shots only
-      const mode = engine === 'ltx' && !['text', 'frames'].includes(f.mode) ? 'text' : f.mode
-      const seconds = engine === 'seedance' ? Math.min(30, Math.max(4, Math.round(f.seconds))) : engine === 'ltx' ? Math.min(20, Math.max(2, Math.round(f.seconds))) : Math.min(15, f.seconds)
-      return { ...f, engine, mode, seconds, ...(mode !== f.mode ? { media: [] } : {}) }
+      const mode = (engine === 'ltx' && !['text', 'frames'].includes(f.mode)) || (engine === 'magi2' && f.mode === 'continue') ? 'text' : f.mode
+      const seconds = engine === 'seedance' || engine === 'magi2' ? Math.min(30, Math.max(4, Math.round(f.seconds))) : engine === 'ltx' ? Math.min(20, Math.max(2, Math.round(f.seconds))) : Math.min(15, f.seconds)
+      // MAGI-2 takes are paid and final as they are: one take unless more are asked for
+      const takes = engine === 'magi2' && f.engine !== 'magi2' ? { previews: 1 } : {}
+      return { ...f, engine, mode, seconds, ...takes, ...(mode !== f.mode ? { media: [] } : {}) }
     })
   }
 
@@ -576,9 +609,9 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
     setBusy(true)
     try {
       let spend
-      if (sd) {
+      if (web) {
         const p = await window.ivstudio.render.price(request)
-        spend = await confirmSpend(p, { what: `${r?.previews || 1} Seedance take${r?.previews > 1 ? 's' : ''}` })
+        spend = await confirmSpend(p, { what: `${r?.previews || 1} ${mg ? 'MAGI-2' : 'Seedance'} take${r?.previews > 1 ? 's' : ''}` })
         if (!spend) return
       }
       const job = await window.ivstudio.render.previews({ ...request, projectId: form.projectId || undefined, projectName: form.projectName || undefined, ...(spend ? { spend } : {}) })
@@ -599,7 +632,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
   // "Who's in it" (GitHub #30): the first one picked leads (their LoRA carries them); clicking more adds them to the
   // shot, and clicking a picked one takes them out (the next one picked leads). Seedance takes one character.
   const pickCast = (id) => {
-    if (sd) return set({ character: id, with: [] })
+    if (web) return set({ character: id, with: [] })
     const others = form.with || []
     if (form.character === id) return set({ character: others[0] || 'none', with: others.slice(1) })
     if (others.includes(id)) return set({ with: others.filter((x) => x !== id) })
@@ -618,31 +651,32 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
     return { pictures: Array(n('picture') + face).fill(0), videos: Array(n('video')).fill(0), audios: Array(n('audio') + voice).fill(0), auto }
   }, [form.media, form.mode, form.voiceLine, char, catalog])
   const findings = useMemo(
-    () => (!form.prompt.trim() ? [] : sd ? lintSeedance(form.prompt, { mode: form.mode, seconds: form.seconds, refs: sdRefs, auto: sdRefs.auto }) : lx ? [] : lintPrompt(form.prompt, { mode: form.mode, seconds: form.seconds, media: form.media, character: char ? { name: char.name, trigger: char.trigger } : null, voiceLine: form.voiceLine, mentions: members.map((m) => m.handle) })),
-    [form.prompt, form.mode, form.seconds, form.media, form.voiceLine, char, members, sd, sdRefs]
+    () => (!form.prompt.trim() ? [] : web ? lintSeedance(form.prompt, { mode: form.mode, seconds: form.seconds, refs: sdRefs, auto: sdRefs.auto }) : lx ? [] : lintPrompt(form.prompt, { mode: form.mode, seconds: form.seconds, media: form.media, character: char ? { name: char.name, trigger: char.trigger } : null, voiceLine: form.voiceLine, mentions: members.map((m) => m.handle) })),
+    [form.prompt, form.mode, form.seconds, form.media, form.voiceLine, char, members, web, sdRefs]
   )
   const errors = blocking(findings)
   const [anyway, setAnyway] = useState(false)
   useEffect(() => setAnyway(false), [form.prompt])
   const r = plan?.resolved
   useEffect(() => {
-    if (sd || !r?.width || !r?.frames) return setEta(null)
+    if (web || !r?.width || !r?.frames) return setEta(null)
     let alive = true
     const fps = r.fps || 24
     window.ivstudio.timing
       .estimate({ kind: 'previews', megapixels: (r.width * r.height) / 1e6, seconds: r.frames / fps, fps, previews: r.previews, steps: form.steps })
       .then((e) => alive && setEta(e), () => alive && setEta(null))
     return () => (alive = false)
-  }, [sd, r?.width, r?.height, r?.frames, r?.previews, form.steps])
+  }, [web, r?.width, r?.height, r?.frames, r?.previews, form.steps])
   const comfyOk = setup?.items?.some((i) => i.id === 'comfyui' && i.status === 'ok')
-  const blocked = setup && (sd ? !comfyOk : !setup.ready)
+  // MAGI-2 runs on Higgsfield, not ComfyUI: it needs only the key
+  const blocked = mg ? (payer === 'plan' ? !!hfPlan && !hfPlan.signedIn : hfKey === false) : setup && (sd ? !comfyOk : !setup.ready)
 
   // the step numbers: "What it builds on" only shows for modes that take media
   const steps = form.mode === 'text' ? { who: 2, what: 3, shape: 4 } : { who: 2, media: 3, what: 4, shape: 5 }
   const modeLabel = MODES.find(([id]) => id === form.mode)?.[1]
   const counts = ['picture', 'video', 'audio'].map((k) => [k, form.media.filter((m) => m.kind === k).length]).filter(([, n]) => n)
-  const priceText = sd && price?.paid ? (price.max - price.min > 0.005 ? `up to ${dollars(price.max)}` : `about ${dollars(price.max)}`) : ''
-  const huntLabel = busy ? 'Starting…' : errors.length && !anyway ? `Fix ${errors.length} error${errors.length > 1 ? 's' : ''} first` : sd ? `Hunt ${r?.previews || ''} take${r?.previews > 1 ? 's' : ''}${priceText ? ` · ${priceText}` : ''}` : oneFinal ? `Render one final · ${form.finalMp} MP` : `Hunt ${r?.previews || ''} preview${r?.previews > 1 ? 's' : ''}`
+  const priceText = web && price?.paid ? (price.provider === 'higgsfield-plan' ? `${price.credits % 1 ? price.credits.toFixed(1) : price.credits} credits` : price.max - price.min > 0.005 ? `up to ${dollars(price.max)}` : `about ${dollars(price.max)}`) : ''
+  const huntLabel = busy ? 'Starting…' : errors.length && !anyway ? `Fix ${errors.length} error${errors.length > 1 ? 's' : ''} first` : web ? `${mg ? 'Make' : 'Hunt'} ${r?.previews || ''} take${r?.previews > 1 ? 's' : ''}${priceText ? ` · ${priceText}` : ''}` : oneFinal ? `Render one final · ${form.finalMp} MP` : `Hunt ${r?.previews || ''} preview${r?.previews > 1 ? 's' : ''}`
   const canHunt = !(busy || !form.prompt.trim() || !r || blocked || (errors.length > 0 && !anyway))
 
   // Folding steps and the jump bar: each step's one-line summary, for its folded head and its chip
@@ -680,7 +714,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
       summary: [
         form.mode === 'frames' && form.matchPhoto ? 'Photo shape' : form.aspect,
         `${form.seconds} s`,
-        sd ? TIERS.find(([id]) => id === form.tier)?.[1] : oneFinal ? `One final · ${form.finalMp} MP · ${form.finalEnhancer === 'none' ? 'no enhancer' : enhancerName}` : plural(form.previews, 'preview')
+        sd ? TIERS.find(([id]) => id === form.tier)?.[1] : mg ? `1080p · ${plural(form.previews, 'take')}` : oneFinal ? `One final · ${form.finalMp} MP · ${form.finalEnhancer === 'none' ? 'no enhancer' : enhancerName}` : plural(form.previews, 'preview')
       ]
         .filter(Boolean)
         .join(' · ')
@@ -745,7 +779,9 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
         </p>
       )}
 
-      {blocked && (
+      {blocked && mg && payer === 'plan' && <HiggsfieldPlanBox plan={hfPlan} onReady={setHfPlan} onUseKey={() => set({ payer: 'key' })} notify={notify} />}
+      {blocked && mg && payer === 'key' && <HiggsfieldKeyBox onSaved={() => setHfKey(true)} onUsePlan={() => set({ payer: 'plan' })} notify={notify} />}
+      {blocked && !mg && (
         <p className="notice">
           ComfyUI isn't ready yet.{' '}
           <button className="link-btn" onClick={() => go('setup')}>
@@ -759,7 +795,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
       <div className="create-layout">
         <div className="create-steps">
           <section {...stepBox('kind')}>
-            <StepHead n={1} fold={foldOf('kind')} title="What kind of shot" sub={lx ? 'LTX 2.5, on this PC: quick takes with sound, good for cartoons and animation. It starts from words, or from a first frame (and a last).' : sd ? 'Seedance 2.5 renders on your Comfy.org credits, through ComfyUI. It starts from words, your references, a first frame, or a clip to carry on.' : 'How H3 starts: from words, from your pictures and clips, from a first frame, or carrying a video on.'} subPlain={sd ? 'Seedance makes the video online and uses your Comfy credits. Start from words, your own pictures or clips, a first picture, or a video to carry on.' : 'Pick how the video starts: from words, from your own pictures and clips, from a first picture, or carrying on a video.'} />
+            <StepHead n={1} fold={foldOf('kind')} title="What kind of shot" sub={lx ? 'LTX 2.5, on this PC: quick takes with sound, good for cartoons and animation. It starts from words, or from a first frame (and a last).' : mg ? 'MAGI-2 renders 1080p takes with sound on your Higgsfield plan or API key, priced before it runs. It starts from words, your references, or a first frame (and a last).' : sd ? 'Seedance 2.5 renders on your Comfy.org credits, through ComfyUI. It starts from words, your references, a first frame, or a clip to carry on.' : 'How H3 starts: from words, from your pictures and clips, from a first frame, or carrying a video on.'} subPlain={mg ? 'MAGI-2 makes the video online, on your Higgsfield plan or key. Start from words, your own pictures, clips or sounds, or a first picture.' : sd ? 'Seedance makes the video online and uses your Comfy credits. Start from words, your own pictures or clips, a first picture, or a video to carry on.' : 'Pick how the video starts: from words, from your own pictures and clips, from a first picture, or carrying on a video.'} />
             <div className="engine-switch" role="radiogroup" aria-label="Model">
               {ENGINES.map(([id, label, note]) => (
                 <button key={id} role="radio" aria-checked={form.engine === id} className={`engine-card ${form.engine === id ? 'on' : ''}`} onClick={() => switchEngine(id)}>
@@ -769,12 +805,12 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
               ))}
             </div>
             <div className="mode-cards create-modes">
-              {MODES.filter(([id]) => !lx || LX_HINTS[id]).map(([id, label, hint, plain]) => (
+              {MODES.filter(([id]) => (!lx || LX_HINTS[id]) && (!mg || MG_HINTS[id])).map(([id, label, hint, plain]) => (
                 <button key={id} className={`mode-card ${form.mode === id ? 'on' : ''}`} onClick={() => set({ mode: id, media: [] })}>
                   <ModeIcon id={id} />
                   <span className="mode-name">{label}</span>
-                  <span className="dim small" data-plain={sd || lx ? undefined : plain}>
-                    {sd ? SD_HINTS[id] : lx ? LX_HINTS[id] : hint}
+                  <span className="dim small" data-plain={sd || lx || mg ? undefined : plain}>
+                    {sd ? SD_HINTS[id] : mg ? MG_HINTS[id] : lx ? LX_HINTS[id] : hint}
                   </span>
                 </button>
               ))}
@@ -782,18 +818,18 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
           </section>
 
           <section {...stepBox('who')}>
-            <StepHead n={steps.who} fold={foldOf('who')} title="Who's in it" sub={sd ? 'A character comes along as their face picture, so Seedance keeps their look.' : 'A character keeps the same face and voice in every shot. LoRAs add a look, a style or a move; RefMods bring a saved look, voice or place.'} subPlain={sd ? 'Pick a character and their face comes along, so they look the same.' : 'Pick a character and they keep the same face and voice in every shot. Looks add a style or a kind of movement; reference packs bring a saved face, voice or place.'} />
+            <StepHead n={steps.who} fold={foldOf('who')} title="Who's in it" sub={web ? `A character comes along as their pictures, so ${mg ? 'MAGI-2' : 'Seedance'} keeps their look.` : 'A character keeps the same face and voice in every shot. LoRAs add a look, a style or a move; RefMods bring a saved look, voice or place.'} subPlain={web ? 'Pick a character and their face comes along, so they look the same.' : 'Pick a character and they keep the same face and voice in every shot. Looks add a style or a kind of movement; reference packs bring a saved face, voice or place.'} />
             {lx && <p className="dim small engine-note">LTX 2.5 has no character LoRAs. To keep a person the same, start from a first frame of them (First / last frame).</p>}
             {!lx && (
             <div className="cast-picker" role="group" aria-label="Characters">
               {characters.map((c) => {
                 const main = form.character === c.id
-                const also = !sd && (form.with || []).includes(c.id)
+                const also = !web && (form.with || []).includes(c.id)
                 return (
-                  <button key={c.id} aria-pressed={main || also} className={`cast-chip ${main || also ? 'on' : ''} ${also ? 'also' : ''}`} title={main && !sd ? `${c.name} leads the shot` : also ? `${c.name} comes along as their face picture` : undefined} onClick={() => pickCast(c.id)}>
+                  <button key={c.id} aria-pressed={main || also} className={`cast-chip ${main || also ? 'on' : ''} ${also ? 'also' : ''}`} title={main && !web ? `${c.name} leads the shot` : also ? `${c.name} comes along as their face picture` : undefined} onClick={() => pickCast(c.id)}>
                     <span className="cast-chip-face">{faceOf(c) ? <img src={fileUrl(faceOf(c))} alt="" /> : c.name.slice(0, 1)}</span>
                     <span className="cast-chip-name">{c.name.split(' ')[0]}</span>
-                    {main && !sd && form.with?.length > 0 && <span className="cast-chip-tag mono">lead</span>}
+                    {main && !web && form.with?.length > 0 && <span className="cast-chip-tag mono">lead</span>}
                   </button>
                 )
               })}
@@ -805,10 +841,10 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
             )}
             {h3 && characters.length > 1 && !form.with?.length && <p className="dim small engine-note" data-plain="Click more than one to put them in the shot together.">Click more than one character to put them in the shot together.</p>}
             {h3 && form.with?.length > 0 && <CastNote lead={char} others={form.with.map((id) => characters.find((c) => c.id === id)).filter(Boolean)} mode={form.mode} faceOf={faceOf} />}
-            {sd && <p className="dim small engine-note">Seedance takes a character as their pictures (face, three-quarter and full body) and their look in words. LoRAs and RefMods are for H3 only.</p>}
+            {web && <p className="dim small engine-note">{mg ? 'MAGI-2' : 'Seedance'} takes a character as their pictures (face, three-quarter and full body) and their look in words. LoRAs and RefMods are for H3 only.</p>}
             {/* what the picked model gets of the character, from their bible (bible.js) */}
             {!lx && char && (() => {
-              const s = showFor(sd ? 'seedance' : 'h3', char, { exists: (l) => !loraNames.length || loraNames.some((x) => x.replace(/\\/g, '/').toLowerCase() === String(l).replace(/\\/g, '/').toLowerCase()) })
+              const s = showFor(web ? 'seedance' : 'h3', char, { exists: (l) => !loraNames.length || loraNames.some((x) => x.replace(/\\/g, '/').toLowerCase() === String(l).replace(/\\/g, '/').toLowerCase()) })
               return (
                 <p className={`small engine-note bible-uses ${s.way === 'words' ? 'pink' : ''}`}>
                   <span className="mono">Uses: {s.label}</span>
@@ -912,7 +948,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 n={steps.media}
                 fold={foldOf('media')}
                 title={form.mode === 'frames' ? 'The frames' : form.mode === 'continue' ? 'The video to carry on' : 'What it builds on'}
-                sub={form.mode === 'frames' ? 'The first frame, and a last frame if the clip should land on one.' : form.mode === 'continue' ? 'The clip to continue. 24 fps works best.' : sd ? 'A place, an outfit, a voice, a camera move: name each one in the prompt as @image1, @video1, @audio1 and say what to take from it.' : 'A place, an outfit, a voice: name them in the prompt as <Picture 1>, <Video 1>, <Audio 1>.'}
+                sub={form.mode === 'frames' ? 'The first frame, and a last frame if the clip should land on one.' : form.mode === 'continue' ? 'The clip to continue. 24 fps works best.' : web ? `A place, an outfit, a voice, a camera move: name each one in the prompt as @image1, @video1, @audio1 and say what to take from it.${mg ? ' Clips and sounds are 2 to 30 seconds each.' : ''}` : 'A place, an outfit, a voice: name them in the prompt as <Picture 1>, <Video 1>, <Audio 1>.'}
               />
               <div className={`media create-drop ${dragOver ? 'drag-over' : ''} ${form.media.length ? 'filled' : ''}`} onDragOver={(e) => (e.preventDefault(), setDragOver(true))} onDragLeave={() => setDragOver(false)} onDrop={dropMedia}>
                 {form.media.length > 0 ? (
@@ -925,7 +961,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                         onEdit={() => setEditing(i)}
                         onRemove={() => set({ media: form.media.filter((_, j) => j !== i) })}
                         extra={
-                          form.mode === 'reference' && m.kind === 'video' && !sd ? (
+                          form.mode === 'reference' && m.kind === 'video' && !web ? (
                             <label className="soft-mouth small" title={talks ? 'This shot has a spoken line, so the mouth has to move: soft mouth is off.' : 'Blurs the mouths in this video before H3 sees it, so the new face doesn’t mouth the words spoken in it. H3 can copy the blur into the first second; trim it in Edit. Needs the face models (Characters).'}>
                               <input type="checkbox" disabled={talks} checked={!!m.softMouth && !talks} onChange={(e) => set({ media: form.media.map((x, j) => (j === i ? { ...x, softMouth: e.target.checked } : x)) })} />
                               Soft mouth{talks ? ' (off: the shot speaks)' : ''}
@@ -980,11 +1016,11 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
 
           {h3 && !form.projectId && (!form.prompt.trim() || starter) && <Starters onPick={applyStarter} current={starter} />}
           <section {...stepBox('what')}>
-            <StepHead n={steps.what} fold={foldOf('what')} title="What happens" sub={sd ? 'Who, what happens, where, the camera and the sound, in plain sentences. Give every reference a job.' : 'Clothes, place, camera, action and the lines. Never the face or voice: the character carries those.'} subPlain={sd ? 'Say who is there, what happens, where, how the camera moves and what we hear. Say what each of your pictures is for.' : 'Describe the clothes, the place, the camera, what happens and what is said. Skip the face and voice: the character already has those.'} />
+            <StepHead n={steps.what} fold={foldOf('what')} title="What happens" sub={web ? 'Who, what happens, where, the camera and the sound, in plain sentences. Give every reference a job.' : 'Clothes, place, camera, action and the lines. Never the face or voice: the character carries those.'} subPlain={web ? 'Say who is there, what happens, where, how the camera moves and what we hear. Say what each of your pictures is for.' : 'Describe the clothes, the place, the camera, what happens and what is said. Skip the face and voice: the character already has those.'} />
             <PromptWriter
               listen
               keep="create:writer"
-              context={{ engine: form.engine, mode: form.mode, seconds: form.seconds, aspect: form.aspect, character: form.character ?? 'none', with: sd ? [] : form.with || [], media: form.media.map((m) => ({ kind: m.kind, file: m.path })), voiceLine: form.voiceLine || null }}
+              context={{ engine: form.engine, mode: form.mode, seconds: form.seconds, aspect: form.aspect, character: form.character ?? 'none', with: web ? [] : form.with || [], media: form.media.map((m) => ({ kind: m.kind, file: m.path })), voiceLine: form.voiceLine || null }}
               current={form.prompt}
               names={char ? [char.name, ...characters.filter((c) => c.id !== char.id).map((c) => c.name), 'Someone'] : ['Someone', ...characters.map((c) => c.name)]}
               onPrevis={(clip) => {
@@ -992,7 +1028,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 if (form.mode !== 'reference') set({ mode: 'reference', media: form.media.filter((m) => m.kind === 'picture') })
                 addFiles([{ kind: 'video', path: clip.file }])
               }}
-              onWritten={(prompt, by) => set({ prompt: sd ? prompt : withSetups(prompt, cinema), writtenBy: by || null })}
+              onWritten={(prompt, by) => set({ prompt: web ? prompt : withSetups(prompt, cinema), writtenBy: by || null })}
               notify={notify}
               go={go}
             />
@@ -1000,7 +1036,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
               <span className="create-label mono">
                 Prompt {char && <span className="dim">· write <code>{'{char}'}</code> for {char.name.split(' ')[0]}</span>}
               </span>
-              <button className="link-btn mono" onClick={() => set({ prompt: sd ? SEEDANCE_TEMPLATE : lx ? LTX_TEMPLATE : form.mode === 'reference' ? REF_TEMPLATE : TEMPLATE })}>
+              <button className="link-btn mono" onClick={() => set({ prompt: web ? SEEDANCE_TEMPLATE : lx ? LTX_TEMPLATE : form.mode === 'reference' ? REF_TEMPLATE : TEMPLATE })}>
                 Insert template
               </button>
             </div>
@@ -1059,7 +1095,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
               <div className="create-voice-head">
                 <span className="create-label mono">Voice line</span>
                 <span className="dim small">
-                  {sd ? 'Optional. A recording Seedance uses as the voice and the words (it goes along as an @audio reference).' : char?.voiceId ? `Optional. Speak a line in ${char.name.split(' ')[0]}'s voice, or add a recording; the words go into the prompt.` : char ? `Optional. Give ${char.name.split(' ')[0]} a voice under Audio › Voices to speak lines here.` : 'Optional. A recording H3 lip-syncs to; write the same words in the prompt.'}
+                  {web ? `Optional. A recording ${mg ? 'MAGI-2' : 'Seedance'} uses as the voice and the words (it goes along as an @audio reference${mg ? ', 2 to 30 seconds' : ''}).` : char?.voiceId ? `Optional. Speak a line in ${char.name.split(' ')[0]}'s voice, or add a recording; the words go into the prompt.` : char ? `Optional. Give ${char.name.split(' ')[0]} a voice under Audio › Voices to speak lines here.` : 'Optional. A recording H3 lip-syncs to; write the same words in the prompt.'}
                 </span>
               </div>
               <div className="voice-control">
@@ -1076,7 +1112,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                       </div>
                     )}
                     <button className="btn btn-small" onClick={pickVoice}>
-                      {sd ? '+ Voice recording' : '+ Recording to lip-sync'}
+                      {web ? '+ Voice recording' : '+ Recording to lip-sync'}
                     </button>
                   </>
                 )}
@@ -1086,7 +1122,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
           </section>
 
           <section {...stepBox('shape')}>
-            <StepHead n={steps.shape} fold={foldOf('shape')} title="Shape and size" sub={sd ? 'Hunt with cheap Draft takes, then finish the one you pick. Or render 720p or 1080p takes straight away.' : oneFinal ? `One take, finished at ${form.finalMp} MP straight away. No previews to pick from.` : 'The previews are small and quick; the one you pick is finished at full size.'} subPlain={sd ? 'Try a few cheap rough takes first, then finish the one you like. Or make sharp 720p or 1080p takes straight away.' : oneFinal ? 'One video, made at full size straight away.' : 'You get a few small, quick versions first. The one you like is then made again at full size.'} />
+            <StepHead n={steps.shape} fold={foldOf('shape')} title="Shape and size" sub={mg ? 'Every MAGI-2 take is 1080p and final as it is. Make one take, or up to three to pick from.' : sd ? 'Hunt with cheap Draft takes, then finish the one you pick. Or render 720p or 1080p takes straight away.' : oneFinal ? `One take, finished at ${form.finalMp} MP straight away. No previews to pick from.` : 'The previews are small and quick; the one you pick is finished at full size.'} subPlain={mg ? 'Each take is a finished full HD video. Make one, or a few to choose from.' : sd ? 'Try a few cheap rough takes first, then finish the one you like. Or make sharp 720p or 1080p takes straight away.' : oneFinal ? 'One video, made at full size straight away.' : 'You get a few small, quick versions first. The one you like is then made again at full size.'} />
             <div className="aspect-tiles" role="radiogroup" aria-label="Aspect ratio">
               {form.mode === 'frames' && (
                 <button role="radio" aria-checked={!!form.matchPhoto} disabled={!picShape} title={picShape ? `Same as photo: the first frame's own shape, ${picShape.width} × ${picShape.height}` : 'Same as photo: add a first frame to use its shape'} className={`aspect-tile photo-tile ${form.matchPhoto ? 'on' : ''}`} onClick={() => set({ matchPhoto: true })}>
@@ -1114,9 +1150,9 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 Length <span className="create-value">{form.seconds} s</span>
               </span>
               <div className="length-slider">
-                <input type="range" min={lenMin} max={lenMax} step={sd || lx ? 1 : 0.5} value={form.seconds} onChange={(e) => set({ seconds: Number(e.target.value) })} aria-label="Length in seconds" />
+                <input type="range" min={lenMin} max={lenMax} step={web || lx ? 1 : 0.5} value={form.seconds} onChange={(e) => set({ seconds: Number(e.target.value) })} aria-label="Length in seconds" />
                 <div className="length-marks mono" aria-hidden="true">
-                  {(sd ? [4, 10, 20, 30] : lx ? [2, 5, 10, 20] : [1, 5, 10, 15]).map((s) => (
+                  {(web ? [4, 10, 20, 30] : lx ? [2, 5, 10, 20] : [1, 5, 10, 15]).map((s) => (
                     <span key={s} style={{ left: `${((s - lenMin) / (lenMax - lenMin)) * 100}%` }}>
                       {s}s
                     </span>
@@ -1124,8 +1160,9 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 </div>
               </div>
             </div>
-            {sd && (
+            {web && (
               <div className="create-grid">
+                {sd && (
                 <div className="create-field">
                   <span className="create-label mono">Quality</span>
                   <div className="segmented">
@@ -1140,6 +1177,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                     {tiersHere && !tiersHere.includes('flash480') && ' Seedance 2.5 Flash comes with a newer ComfyUI (Settings → Setup → Updates).'}
                   </span>
                 </div>
+                )}
                 {form.mode !== 'continue' && (
                   <div className="create-field">
                     <span className="create-label mono">Takes</span>
@@ -1150,6 +1188,22 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                         </button>
                       ))}
                     </div>
+                  </div>
+                )}
+                {mg && (
+                  <div className="create-field">
+                    <span className="create-label mono">Pays with</span>
+                    <div className="segmented">
+                      {[
+                        ['plan', 'My Higgsfield plan'],
+                        ['key', 'API key']
+                      ].map(([v, l]) => (
+                        <button key={v} className={payer === v ? 'on' : ''} onClick={() => set({ payer: v })}>
+                          {l}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="dim small">{payer === 'plan' ? (hfPlan?.signedIn ? `Plan credits, through Higgsfield’s own app${Number.isFinite(hfPlan.credits) ? ` · ${Math.floor(hfPlan.credits).toLocaleString()} credits left` : ''}.` : 'Plan credits, through Higgsfield’s own app (sign in below).') : 'Dollars on a Higgsfield API key (open.higgsfield.ai).'}</span>
                   </div>
                 )}
                 <div className="create-field">
@@ -1168,7 +1222,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 <div className="create-field">
                   <span className="create-label mono">Price</span>
                   <span className="sd-price">{price ? price.label : 'Working it out…'}</span>
-                  <span className="dim small">ComfyUI’s own price, on your Comfy.org credits. You confirm before anything runs.</span>
+                  <span className="dim small">{mg ? (payer === 'plan' ? 'Higgsfield’s price, 2.5 credits a second, from your plan. You confirm before anything runs.' : 'Higgsfield’s price, $0.08 a second, billed to your Higgsfield key. You confirm before anything runs.') : 'ComfyUI’s own price, on your Comfy.org credits. You confirm before anything runs.'}</span>
                 </div>
               </div>
             )}
@@ -1341,12 +1395,12 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
         <aside className="shot-card" aria-label="Your shot">
           <div className="shot-card-head mono">
             <span>Your shot</span>
-            <span className="dim">{sd ? `Seedance · ${modeLabel}` : modeLabel}</span>
+            <span className="dim">{sd ? `Seedance · ${modeLabel}` : mg ? `MAGI-2 · ${modeLabel}` : modeLabel}</span>
           </div>
           <ShotFrame aspect={photo ? `${photo.width}:${photo.height}` : form.aspect} media={form.media} mode={form.mode} char={char} face={faceOf(char)} seconds={form.seconds} />
           <div className="shot-time" aria-hidden="true">
             {Array.from({ length: 15 }, (_, i) => (
-              <span key={i} className={i < Math.ceil((form.seconds * 15) / (sd ? 30 : 15)) ? 'on' : ''} />
+              <span key={i} className={i < Math.ceil((form.seconds * 15) / (web ? 30 : 15)) ? 'on' : ''} />
             ))}
           </div>
           <dl className="shot-facts">
@@ -1376,7 +1430,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
             {r ? (
               <>
                 <div>
-                  <dt>{sd ? 'Takes' : oneFinal ? 'Take' : 'Previews'}</dt>
+                  <dt>{web ? 'Takes' : oneFinal ? 'Take' : 'Previews'}</dt>
                   <dd>
                     {r.previews} × {r.width}×{r.height} · {r.seconds} s
                   </dd>
@@ -1384,10 +1438,10 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 <div>
                   <dt>Finish</dt>
                   <dd>
-                    {lx ? `LTX's own 2× upscale → ${plan.finish.width}×${plan.finish.height}` : oneFinal ? `${form.finalMp} MP straight away${form.finalEnhancer === 'none' ? '' : `, then ${FINAL_ENHANCERS.find(([id]) => id === form.finalEnhancer)?.[1]}`} → ${plan.finish.width}×${plan.finish.height}` : sd ? (r.draft ? `1080p with Seedance, or on this PC` : 'the take you pick, as it is') : `${finishLabel(finishFor(finishSpeed, { upscale2x: setup?.caps?.upscale2x !== false }))} → ${plan.finish.width}×${plan.finish.height}`}
+                    {lx ? `LTX's own 2× upscale → ${plan.finish.width}×${plan.finish.height}` : oneFinal ? `${form.finalMp} MP straight away${form.finalEnhancer === 'none' ? '' : `, then ${FINAL_ENHANCERS.find(([id]) => id === form.finalEnhancer)?.[1]}`} → ${plan.finish.width}×${plan.finish.height}` : mg ? 'the take you pick, as it is' : sd ? (r.draft ? `1080p with Seedance, or on this PC` : 'the take you pick, as it is') : `${finishLabel(finishFor(finishSpeed, { upscale2x: setup?.caps?.upscale2x !== false }))} → ${plan.finish.width}×${plan.finish.height}`}
                   </dd>
                 </div>
-                {sd && (
+                {web && (
                   <div>
                     <dt>Price</dt>
                     <dd>{price ? price.label : '…'}</dd>
@@ -1397,7 +1451,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
             ) : null}
             <div>
               <dt>Quality</dt>
-              <dd>{sd ? `${TIERS.find(([id]) => id === form.tier)?.[1]} · ${form.audio ? 'with sound' : 'silent'}` : `${QUALITY.find(([s]) => s === form.steps)?.[1] || `${form.steps} steps`} · ${form.seed === '' ? 'random seed' : `seed ${form.seed}`}`}</dd>
+              <dd>{mg ? `1080p · ${form.audio ? 'with sound' : 'silent'}` : sd ? `${TIERS.find(([id]) => id === form.tier)?.[1]} · ${form.audio ? 'with sound' : 'silent'}` : `${QUALITY.find(([s]) => s === form.steps)?.[1] || `${form.steps} steps`} · ${form.seed === '' ? 'random seed' : `seed ${form.seed}`}`}</dd>
             </div>
           </dl>
           {!r && planError && <p className="shot-card-error small">{planError}</p>}
@@ -1420,10 +1474,10 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
           {r ? (
             <>
               <span className="mono">
-                {r.previews} {sd || oneFinal ? 'take' : 'preview'}{r.previews > 1 ? 's' : ''} · {r.width} × {r.height} · {r.seconds} s · {sd ? 'Seedance 2.5' : r.model}
+                {r.previews} {web || oneFinal ? 'take' : 'preview'}{r.previews > 1 ? 's' : ''} · {r.width} × {r.height} · {r.seconds} s · {sd ? 'Seedance 2.5' : r.model}
                 {h3 && plan.mode && plan.mode !== form.mode ? ' · References (for the @ pictures)' : ''}
               </span>
-              <span className="mono dim">{sd ? (price ? price.label : 'Working out the price…') : lx ? `${r.frames} frames · finish with LTX's 2× upscale → ${plan.finish.width} × ${plan.finish.height}` : oneFinal ? `${r.frames} frames · one final at ${form.finalMp} MP → ${plan.finish.width} × ${plan.finish.height}` : `${r.frames} frames · finish at ${finishLabel(finishFor(finishSpeed, { upscale2x: setup?.caps?.upscale2x !== false }))} → ${plan.finish.width} × ${plan.finish.height}`}</span>
+              <span className="mono dim">{web ? (price ? price.label : 'Working out the price…') : lx ? `${r.frames} frames · finish with LTX's 2× upscale → ${plan.finish.width} × ${plan.finish.height}` : oneFinal ? `${r.frames} frames · one final at ${form.finalMp} MP → ${plan.finish.width} × ${plan.finish.height}` : `${r.frames} frames · finish at ${finishLabel(finishFor(finishSpeed, { upscale2x: setup?.caps?.upscale2x !== false }))} → ${plan.finish.width} × ${plan.finish.height}`}</span>
             </>
           ) : (
             <span className="mono pink">{planError}</span>
@@ -1444,6 +1498,93 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
 }
 
 // Line icons for the four modes.
+// MAGI-2's Higgsfield API key, asked for right in Create when it isn't saved yet (also in Settings → Higgsfield)
+function HiggsfieldKeyBox({ onSaved, onUsePlan, notify }) {
+  const [key, setKey] = useState('')
+  const [saving, setSaving] = useState(false)
+  async function save() {
+    setSaving(true)
+    try {
+      const st = await window.ivstudio.settings.setHiggsfieldKey(key)
+      setKey('')
+      notify(st?.higgsfieldChecked === false ? 'Saved. Higgsfield didn’t answer, so the key isn’t checked yet.' : 'Higgsfield key saved and checked.', 'info')
+      onSaved()
+    } catch (err) {
+      notify(err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <div className="notice hf-key-box">
+      <p>
+        MAGI-2 runs on your own Higgsfield API key, billed by Higgsfield ($0.08 a second). Make one at{' '}
+        <button className="link-btn" onClick={() => window.ivstudio.settings.openHiggsfieldKeys()}>
+          open.higgsfield.ai → API keys
+        </button>{' '}
+        and paste it here. It stays sealed on this PC.{' '}
+        <button className="link-btn" onClick={onUsePlan}>
+          Use my Higgsfield plan instead
+        </button>
+      </p>
+      <div className="speak-line">
+        <input type="password" autoComplete="off" spellCheck={false} value={key} placeholder="KEY_ID:KEY_SECRET" aria-label="Higgsfield API key" onChange={(e) => setKey(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && key.trim() && !saving && save()} />
+        <button className="btn btn-small btn-primary" disabled={!key.trim() || saving} onClick={save}>
+          {saving ? 'Checking…' : 'Save key'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// The plan route: Higgsfield's own CLI, signed in with the person's Higgsfield account in their browser.
+function HiggsfieldPlanBox({ plan, onReady, onUseKey, notify }) {
+  const [busy, setBusy] = useState(false)
+  async function signIn() {
+    setBusy(true)
+    try {
+      const a = await window.ivstudio.settings.higgsfieldPlanLogin()
+      onReady({ installed: true, ...a })
+      notify(a?.signedIn ? 'Signed in to Higgsfield.' : 'The sign-in didn’t finish. Try again.', a?.signedIn ? 'info' : undefined)
+    } catch (err) {
+      notify(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (plan && !plan.installed)
+    return (
+      <div className="notice hf-plan-box">
+        <p>
+          MAGI-2 on your Higgsfield plan runs through Higgsfield’s own app for the terminal. Install it once (it needs Node.js):{' '}
+          <code>npm install -g @higgsfield/cli</code>, then come back here and sign in.{' '}
+          <button className="link-btn" onClick={() => window.ivstudio.settings.openHiggsfieldCli()}>
+            About Higgsfield’s CLI
+          </button>{' '}
+          ·{' '}
+          <button className="link-btn" onClick={onUseKey}>
+            Use an API key instead
+          </button>
+        </p>
+      </div>
+    )
+  return (
+    <div className="notice hf-plan-box">
+      <p>
+        Sign in with your Higgsfield account and MAGI-2 runs on your plan’s credits (2.5 a second). The sign-in opens in your browser; IV Studio never sees your password.{' '}
+        <button className="link-btn" onClick={onUseKey}>
+          Use an API key instead
+        </button>
+      </p>
+      <div className="speak-line">
+        <button className="btn btn-small btn-primary" disabled={busy} onClick={signIn}>
+          {busy ? 'Finish signing in in your browser…' : 'Sign in to Higgsfield'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function ModeIcon({ id }) {
   const p = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }
   return (

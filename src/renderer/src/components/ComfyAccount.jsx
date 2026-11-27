@@ -118,6 +118,23 @@ export function AccountCard({ n, notify }) {
 // ({ approvedUsd, unknownOk }), or null when the person says no. Free graphs pass straight through.
 export async function confirmSpend(price, { what = 'this run' } = {}) {
   if (!price?.paid) return { approvedUsd: 0 }
+  // MAGI-2 on the person's Higgsfield plan (magi.js magiQuote, higgsfieldcli.js): plan credits, through Higgsfield's CLI
+  if (price.provider === 'higgsfield-plan') {
+    const plan = await window.ivstudio.settings.higgsfieldPlan().catch(() => null)
+    const words = (n) => `${n % 1 ? n.toFixed(1) : n} credits`
+    const short = Number.isFinite(plan?.credits) && plan.credits < price.credits
+    const message = [`This runs MAGI-2 on your Higgsfield plan (${what}), through Higgsfield’s own app. It uses 2.5 credits a second of video, sound included.`, 'IV Studio asks Higgsfield for the price again just before it starts, and stops if it went up. A take can’t be stopped once it has started.'].join('\n')
+    const details = [...price.nodes.map((nd) => [nd.title, words(nd.credits)]), ['Total', price.label], ['Your plan', Number.isFinite(plan?.credits) ? `${Math.floor(plan.credits).toLocaleString()} credits${short ? ', not enough' : ''}` : 'not known']]
+    const yes = await ask({ kicker: 'Plan credits', title: `Spend ${words(price.credits)} on Higgsfield?`, message, details, confirm: `Run it · ${words(price.credits)}` })
+    return yes ? { approvedCredits: price.credits, provider: 'higgsfield-plan' } : null
+  }
+  // MAGI-2 on the person's Higgsfield API key (magi.js magiQuote): Higgsfield's own fixed price, billed by Higgsfield
+  if (price.provider === 'higgsfield') {
+    const message = [`This runs MAGI-2 on your Higgsfield API key (${what}). Higgsfield bills it: $0.08 a second of video, sound included.`, 'A take that fails or that Higgsfield’s moderation stops isn’t charged. A take already rendering can’t be stopped.'].join('\n')
+    const details = [...price.nodes.map((nd) => [nd.title, dollars(nd.max)]), ['Total', price.label], ['Your balance', 'see open.higgsfield.ai']]
+    const yes = await ask({ kicker: 'Paid run', title: `Spend ${dollars(price.max)} on Higgsfield?`, message, details, confirm: `Run it · ${dollars(price.max)}` })
+    return yes ? { approvedUsd: price.max, provider: 'higgsfield' } : null
+  }
   const a = await window.ivstudio.account.state()
   const cost = (nd) => (nd.unknown ? (nd.text ? `${nd.text}, total not known` : 'no price shown') : nd.min === nd.max ? `about ${dollars(nd.max)}` : `${dollars(nd.min)} to ${dollars(nd.max)}`)
   const range = price.max - price.min > 0.005

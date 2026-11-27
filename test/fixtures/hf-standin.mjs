@@ -1,0 +1,59 @@
+// A stand-in for Higgsfield's CLI (`hf`), for test/magi-plan.mjs: answers like hf 1.2.2 does, keeps its state in
+// HF_STANDIN_STATE (a JSON file) and records every call. Nothing here reaches Higgsfield.
+import fs from 'node:fs'
+
+const file = process.env.HF_STANDIN_STATE
+const st = JSON.parse(fs.readFileSync(file, 'utf8'))
+const args = process.argv.slice(2).filter((a) => a !== '--json' && a !== '--no-color')
+st.calls.push([...args])
+const save = () => fs.writeFileSync(file, JSON.stringify(st))
+const out = (v) => (save(), process.stdout.write(JSON.stringify(v, null, 2) + '\n'), process.exit(0))
+const fail = (msg) => (save(), process.stderr.write(`Error: ${msg}\n`), process.exit(1))
+const flag = (name) => {
+  const i = args.indexOf(`--${name}`)
+  return i >= 0 ? args[i + 1] : undefined
+}
+
+// like hf: a value starting with @ is a JSON file to read ("Failed to read ..." when it isn't a file)
+for (let i = 0; i < args.length; i++) {
+  if (!String(args[i]).startsWith('@') || !String(args[i - 1] || '').startsWith('--')) continue
+  const f = args[i].slice(1)
+  if (!fs.existsSync(f)) fail(`Failed to read ${f}.`)
+  try {
+    args[i] = JSON.parse(fs.readFileSync(f, 'utf8'))
+  } catch {
+    fail(`Invalid JSON in ${f}.`)
+  }
+  if (args[i - 1] === '--prompt') st.prompts = [...(st.prompts || []), args[i]]
+}
+const [a, b, c] = args
+if (st.signedOut && !(a === 'auth' && b === 'login')) fail('Not authenticated. Run: hf auth login')
+if (a === 'auth' && b === 'login') {
+  st.signedOut = false
+  save()
+  process.stdout.write('Successfully authenticated.\n')
+  process.exit(0)
+}
+if (a === 'workspace' && b === 'list') out([{ id: 'ws-1111-2222', name: null, plan_type: 'ultra', credits: st.credits, is_selected: !!st.workspace, user_role: 'owner' }])
+if (a === 'workspace' && b === 'set') (st.workspace = c), save(), process.stdout.write(`Selected workspace: ${c}\n`), process.exit(0)
+if (a === 'account' && b === 'status') out({ credits: st.credits, email: 'someone@example.com', subscription_plan_type: 'ultra' })
+if (a === 'generate' && b === 'cost' && c === 'magi_2') out({ credits: (st.pricePerSecond ?? 2.5) * Number(flag('duration') || 5) })
+if (a === 'generate' && b === 'create' && c === 'magi_2') {
+  if (st.refuse) fail(st.refuse)
+  for (const k of ['start-image', 'end-image', 'image-references', 'video-references', 'audio-references']) {
+    args.forEach((x, i) => {
+      if (x === `--${k}` && !fs.existsSync(args[i + 1])) fail(`Media "${args[i + 1]}" is neither a UUID nor an existing file path.`)
+    })
+  }
+  const id = `job-${String(st.next++).padStart(4, '0')}-aaaa-bbbb`
+  st.jobs[id] = { asks: 0, plan: st.plan || ['queued', 'in_progress', 'completed'] }
+  st.credits -= (st.pricePerSecond ?? 2.5) * Number(flag('duration') || 5)
+  out([{ id, job_type: 'magi_2', status: 'queued' }])
+}
+if (a === 'generate' && b === 'get') {
+  const j = st.jobs[c]
+  if (!j) fail('job not found')
+  const status = j.plan[Math.min(j.asks++, j.plan.length - 1)]
+  out({ id: c, job_type: 'magi_2', status, result_url: status === 'completed' ? `${st.base}/video/${c}.mp4` : null })
+}
+fail(`unknown command: ${args.join(' ')}`)

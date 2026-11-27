@@ -210,7 +210,7 @@ export default function PromptWriter({ context, current, onWritten, notify, go, 
   }
 
   // Context IR is MiniMax's H3 rewriter: a Seedance shot is written by the local writer instead
-  const engine = context.engine === 'seedance' && chosen === 'contextir' ? 'local' : chosen
+  const engine = ['seedance', 'magi2'].includes(context.engine) && chosen === 'contextir' ? 'local' : chosen
   const harness = engine === 'claude' || engine === 'codex' || engine === 'hermes'
   const blocker = writerBlocker(status, engine)
 
@@ -246,7 +246,7 @@ export default function PromptWriter({ context, current, onWritten, notify, go, 
         <span className="mono label writer-label">✦ Write it for me</span>
         <span className="writer-engine-pick">
           <WriterMenu status={status} engine={engine} onPick={pickWriter} />
-          {context.engine === 'seedance' && <span className="mono dim small"> · Seedance guide</span>}
+          {['seedance', 'magi2'].includes(context.engine) && <span className="mono dim small"> · Seedance guide</span>}
         </span>
       </div>
       <div className="writer-row">

@@ -38,6 +38,7 @@ const SECTIONS = [
   ['models', 'Models'],
   ['writer', 'Prompt writer'],
   ['account', 'Comfy account'],
+  ['higgsfield', 'Higgsfield'],
   ['civitai', 'Civitai'],
   ['agents', 'Agents'],
   ['privacy', 'Privacy'],
@@ -954,6 +955,56 @@ function OpenAiWriter({ settings, setSettings, save, notify }) {
   )
 }
 
+// Higgsfield: the person's own API key, which Create's MAGI-2 renders on (service/magi.js). Higgsfield bills it; the
+// key is checked without spending, sealed on this PC and never shown to the window again.
+function HiggsfieldCard({ n, settings, setSettings, notify }) {
+  const [key, setKey] = useState('')
+  const [saving, setSaving] = useState(false)
+  async function saveKey(k) {
+    setSaving(true)
+    try {
+      const st = await window.ivstudio.settings.setHiggsfieldKey(k)
+      setSettings(st)
+      setKey('')
+      if (k) notify(st?.higgsfieldChecked === false ? 'Saved. Higgsfield didn’t answer, so the key isn’t checked yet.' : 'Higgsfield key saved and checked.', 'info')
+    } catch (err) {
+      notify(err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <SetCard id="higgsfield" n={n} title="Higgsfield" sub="Your Higgsfield API key, for MAGI-2 in Create. Higgsfield bills each take ($0.08 a second); IV Studio shows the price and asks before every run." aside={settings.hasHiggsfieldKey ? <Pill tone="ok">Key saved</Pill> : null}>
+      <SetField label="API key">
+        {settings.hasHiggsfieldKey ? (
+          <div className="set-inline">
+            <Pill tone="ok">Saved · encrypted on this PC</Pill>
+            <button className="link-btn" onClick={() => saveKey('')}>
+              Remove
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="set-inline grow">
+              <input type="password" value={key} placeholder="KEY_ID:KEY_SECRET" onChange={(e) => setKey(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && key.trim() && !saving && saveKey(key)} autoComplete="off" spellCheck={false} aria-label="Higgsfield API key" />
+              <button className="btn btn-small" disabled={!key.trim() || saving} onClick={() => saveKey(key)}>
+                {saving ? 'Checking…' : 'Save'}
+              </button>
+            </div>
+            <p className="set-hint">
+              Make one on{' '}
+              <button className="link-btn" onClick={() => window.ivstudio.settings.openHiggsfieldKeys()}>
+                open.higgsfield.ai → API keys
+              </button>{' '}
+              (pay as you go, separate from a Higgsfield plan). Paste the whole key, both parts with the colon. It stays on this PC and goes only to Higgsfield.
+            </p>
+          </>
+        )}
+      </SetField>
+    </SetCard>
+  )
+}
+
 // Civitai: the person's own API key (for downloading LoRAs) and the opt-in for mature LoRAs.
 function CivitaiCard({ n, settings, setSettings, notify }) {
   const [key, setKey] = useState('')
@@ -1450,6 +1501,7 @@ export default function Settings({ info, recheck, notify, go, setup }) {
           <ModelCard n={n('models')} {...common} />
           <WriterCard n={n('writer')} {...common} />
           <AccountCard n={n('account')} notify={notify} />
+          <HiggsfieldCard n={n('higgsfield')} {...common} />
           <CivitaiCard n={n('civitai')} {...common} />
           <AgentCard n={n('agents')} mcp={info?.mcp} {...common} />
           <PrivacyCard n={n('privacy')} notify={notify} />

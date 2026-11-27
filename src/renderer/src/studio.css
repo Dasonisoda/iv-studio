@@ -19060,6 +19060,108 @@ html.chat-window body {
 .render-popup-play {
   margin: 4px 0 8px;
 }
+/* Frame Hunt's start button, as an arcade button: a raised dome in the theme's colour that presses down */
+.arcade-btn {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  width: 100%;
+  min-height: 76px;
+  margin: 6px 0 14px;
+  padding: 12px 18px 12px 16px;
+  color: var(--paper, #f4ede7);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  background: linear-gradient(180deg, #2a1d23, #140e13);
+  border: 2px solid rgba(var(--accent-rgb), 0.55);
+  border-radius: 14px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 0 0 4px rgba(0, 0, 0, 0.35), 0 0 24px rgba(var(--accent-rgb), 0.2);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.arcade-btn:hover {
+  border-color: rgb(var(--accent-rgb));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 0 0 4px rgba(0, 0, 0, 0.35), 0 0 34px rgba(var(--accent-rgb), 0.4);
+}
+.arcade-btn:focus-visible {
+  outline: 2px solid var(--paper, #f4ede7);
+  outline-offset: 3px;
+}
+.arcade-btn-cap {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  padding-left: 3px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 17px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  background: radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.75) 0, rgba(255, 255, 255, 0) 30%), radial-gradient(circle at 50% 45%, rgb(var(--accent-rgb)) 45%, color-mix(in srgb, rgb(var(--accent-rgb)) 55%, #000) 100%);
+  box-shadow: 0 6px 0 color-mix(in srgb, rgb(var(--accent-rgb)) 40%, #000), 0 9px 14px rgba(0, 0, 0, 0.55), inset 0 -4px 6px rgba(0, 0, 0, 0.3);
+  transform: translateY(-4px);
+  transition: transform 0.07s ease, box-shadow 0.07s ease, filter 0.15s ease;
+}
+/* the black bezel the dome sits in, and a slow glow ring around it that says "press me" */
+.arcade-btn-well {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: #0b080a;
+  box-shadow: inset 0 3px 4px rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.arcade-btn-well::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  animation: arcade-pulse 1.8s ease-out infinite;
+}
+@keyframes arcade-pulse {
+  from {
+    box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0.55);
+  }
+  to {
+    box-shadow: 0 0 0 14px rgba(var(--accent-rgb), 0);
+  }
+}
+.arcade-btn:hover .arcade-btn-cap {
+  filter: brightness(1.12);
+}
+.arcade-btn:active .arcade-btn-cap {
+  transform: translateY(2px);
+  box-shadow: 0 0 0 color-mix(in srgb, rgb(var(--accent-rgb)) 40%, #000), 0 2px 4px rgba(0, 0, 0, 0.5), inset 0 -2px 4px rgba(0, 0, 0, 0.3);
+}
+.arcade-btn-label b {
+  display: block;
+  font: 800 24px/1 var(--display);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.arcade-btn-label small {
+  display: block;
+  margin-top: 6px;
+  font: 11px/1.2 var(--mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--paper-dim, #b9aab2);
+}
+.rm .arcade-btn-well::after {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .arcade-btn-well::after {
+    animation: none;
+  }
+  .arcade-btn-cap {
+    transition: none;
+  }
+}
 .render-popup-off {
   display: inline-flex;
   gap: 8px;

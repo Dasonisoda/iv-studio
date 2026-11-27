@@ -4,6 +4,8 @@ import { CreateMemory } from '../service/createmem'
 import { receiveStudio } from '../service/iv-workspace-import.js'
 import { isHarness } from '../service/harness.js'
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, safeStorage, screen, shell } from 'electron'
+import { Higgsfield, KEYS_PAGE as HIGGSFIELD_KEYS_PAGE, normalizeKey as normalizeHiggsfieldKey } from '../service/higgsfield.js'
+import { CLI_PAGE as HIGGSFIELD_CLI_PAGE, findHiggsfieldCli, HiggsfieldPlan } from '../service/higgsfieldcli.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -139,6 +141,12 @@ function serveFile(req) {
 const BG = '#100c0e'
 // A copy started with its own user data (testing beside the installed app) says so everywhere.
 const TEST_COPY = !!process.env.IV_STUDIO_USER_DATA
+// A test copy never spends on the real Higgsfield API: it goes to a dead address unless IV_STUDIO_HIGGSFIELD_API
+// names one (a stand-in, or the real API for a run Matthew has agreed to pay for).
+if (TEST_COPY && !process.env.IV_STUDIO_HIGGSFIELD_API) process.env.IV_STUDIO_HIGGSFIELD_API = 'http://127.0.0.1:9'
+// Nor on the person's Higgsfield plan: their CLI's sign-in is real, so a test copy has no plan route unless
+// IV_STUDIO_HIGGSFIELD_CLI names one (a stand-in, or the real CLI for a run Matthew has agreed to).
+const higgsfieldCliExe = () => (TEST_COPY && !process.env.IV_STUDIO_HIGGSFIELD_CLI ? null : findHiggsfieldCli())
 // Where Claude Code and Codex are looked for, and where Install puts them: this account's home, or in a test copy a
 // throwaway one (IV_STUDIO_TEST_HOME). extra is what the installer and the agents get to point them there.
 function agentHome() {
@@ -348,6 +356,14 @@ function makeStudio() {
   studio.beforeRender = () => (describer?.pause(), voices?.release())
   // Seedance and other partner nodes: the person's Comfy.org key, read when a render needs it (never sent to the window)
   studio.partnerKey = () => unseal(readSettings(BASE).comfyApiKey)
+  // MAGI-2 (magi.js): the person's Higgsfield API key, read only here when a render needs it (never sent to the window,
+  // and the MCP server has none, so a chat can't spend it)
+  studio.higgsfieldKey = () => unseal(readSettings(BASE).higgsfieldKey)
+  // MAGI-2 on the person's Higgsfield plan: Higgsfield's own CLI, signed in with their account (higgsfieldcli.js)
+  studio.higgsfieldCli = () => {
+    const exe = higgsfieldCliExe()
+    return exe ? new HiggsfieldPlan(exe) : null
+  }
   // soft mouth on video references (softmouth.js), with Shinobi's Python and the face models
   studio.softMouth = (file) => (softMouth ? softMouth.make(file) : Promise.reject(new Error('Soft mouth isn’t ready yet.')))
   if (!installer?.running) installer = new ModelInstaller({ comfy: studio.comfy, manifest: studio.manifest, onUpdate: (u) => send('models:update', u) })
@@ -600,8 +616,8 @@ app.whenReady().then(() => {
   handle('app:info', () => ({ examplesDir, version: app.getVersion(), platform: process.platform, dataDir: DATA, dataSource: LOCATION.missing ? 'default' : LOCATION.source, portable: PORTABLE, mcp: mcpCommand(), testCopy: TEST_COPY, incognito: INCOGNITO, links }))
   // The window never sees the Comfy.org or Civitai key, only whether one is saved.
   const publicSettings = (s) => {
-    const { comfyApiKey, cloudToken, civitaiKey, runpodKey, runpodToken, comfyCloudKey: _ck, hfToken, openaiKey, openaiHeaders, ...rest } = s
-    return { ...rest, hasComfyKey: !!comfyApiKey, hasCloudToken: !!cloudToken, hasCivitaiKey: !!civitaiKey, hasRunpodKey: !!runpodKey, hasHfToken: !!hfToken, hasOpenaiKey: !!openaiKey, hasOpenaiHeaders: !!openaiHeaders }
+    const { comfyApiKey, cloudToken, civitaiKey, runpodKey, runpodToken, comfyCloudKey: _ck, hfToken, openaiKey, openaiHeaders, higgsfieldKey, ...rest } = s
+    return { ...rest, hasHiggsfieldKey: !!higgsfieldKey, hasComfyKey: !!comfyApiKey, hasCloudToken: !!cloudToken, hasCivitaiKey: !!civitaiKey, hasRunpodKey: !!runpodKey, hasHfToken: !!hfToken, hasOpenaiKey: !!openaiKey, hasOpenaiHeaders: !!openaiHeaders }
   }
   const comfyKey = () => unseal(readSettings(BASE).comfyApiKey)
   // Anonymous usage counting and the cloud beta signup (usage.js): both off until the person says yes. A test copy
@@ -689,6 +705,42 @@ app.whenReady().then(() => {
     }
     return publicSettings(writeSettings(patch, BASE))
   })
+  // Settings → Higgsfield: the API key MAGI-2 runs on (open.higgsfield.ai → API keys). It's checked against Higgsfield
+  // first without spending anything: a refused key isn't saved; with no answer it's kept. '' removes it.
+  handle('settings:setHiggsfieldKey', async (key) => {
+    if (!String(key || '').trim()) return publicSettings(writeSettings({ higgsfieldKey: null }, BASE))
+    const k = normalizeHiggsfieldKey(key)
+    if (!keysSafe()) throw new Error(KEY_STORE_MISSING)
+    let checked = true
+    try {
+      await new Higgsfield(k).check()
+    } catch (e) {
+      if (e.code === 'bad_key') throw e
+      checked = false
+    }
+    return { ...publicSettings(writeSettings({ higgsfieldKey: seal(k) }, BASE)), higgsfieldChecked: checked }
+  })
+  handle('higgsfield:openKeys', () => shell.openExternal(HIGGSFIELD_KEYS_PAGE))
+  // The plan route: is Higgsfield's CLI here, signed in, and with how many credits (no email, no token to the window)
+  handle('higgsfield:plan', async () => {
+    const exe = higgsfieldCliExe()
+    if (!exe) return { installed: false, signedIn: false, testCopy: TEST_COPY }
+    try {
+      return { installed: true, ...(await new HiggsfieldPlan(exe).account()) }
+    } catch (e) {
+      return { installed: true, signedIn: false, problem: e.code || 'cli', message: e.message }
+    }
+  })
+  // Opens Higgsfield's browser sign-in, waits for it, then picks the person's own workspace
+  handle('higgsfield:planLogin', async () => {
+    const exe = higgsfieldCliExe()
+    if (!exe) throw Object.assign(new Error('Higgsfield’s CLI isn’t installed yet.'), { code: 'no_cli' })
+    const cli = new HiggsfieldPlan(exe)
+    await cli.login()
+    await cli.pickWorkspace().catch(() => null)
+    return cli.account()
+  })
+  handle('higgsfield:openCli', () => shell.openExternal(HIGGSFIELD_CLI_PAGE))
   handle('settings:setCivitaiKey', (key) => {
     const k = String(key || '').trim()
     if (k && !keysSafe()) throw new Error(KEY_STORE_MISSING)
@@ -3126,13 +3178,13 @@ app.whenReady().then(() => {
   handle('render:seedanceTiers', () => studio.seedanceTiers())
   handle('render:priceFinish', (opts) => studio.priceFinish(opts))
   handle('render:previews', async (request) => {
-    if (request?.engine !== 'seedance') await freeVoices()
+    if (!['seedance', 'magi2'].includes(request?.engine)) await freeVoices()
     const job = await studio.generatePreviews(request)
     pending.add(job.id)
     return job
   })
   handle('render:finish', async (opts) => {
-    if (studio.getJob(opts.jobId)?.plan?.engine !== 'seedance' || opts.way === 'local') await freeVoices()
+    if (!['seedance', 'magi2'].includes(studio.getJob(opts.jobId)?.plan?.engine) || opts.way === 'local') await freeVoices()
     const job = await studio.finishCandidate(opts)
     pending.add(job.id)
     return job
