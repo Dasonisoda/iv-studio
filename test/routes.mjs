@@ -131,6 +131,11 @@ await ok('a price check never hands the CLI the references; which jobs Higgsfiel
   assert.deepEqual(costParams(['--prompt', 'p', '--image-references', 'a.png', '--duration', '5', '--start-image', 'b.png', '--video-references', 'c.mp4']), ['--prompt', 'p', '--duration', '5'])
   assert.ok(onHiggsfield({ plan: { engine: MAGI, payer: 'plan' } }))
   assert.ok(onHiggsfield({ plan: { engine: MAGI, payer: 'key' } }))
+  const omni = ['--prompt', 'p', '--mode', 'omni_reference', '--image-references', 'a.png']
+  assert.deepEqual(costParams(omni), omni, 'Seedance references mode keeps its media: Higgsfield won’t price it without')
+  const ext = ['--mode', 'video_extension', '--video-references', 'c.mp4']
+  assert.deepEqual(costParams(ext), ext)
+  assert.deepEqual(costParams(['--mode', 't2v', '--start-image', 'b.png']), ['--mode', 't2v'])
   assert.ok(onHiggsfield({ plan: { engine: MAGI } }), 'older MAGI-2 jobs ran on Higgsfield')
   assert.ok(!onHiggsfield({ plan: { engine: MAGI, payer: 'comfy' } }))
   assert.ok(onHiggsfield({ plan: { engine: SEEDANCE, payer: 'plan' } }))
@@ -224,13 +229,26 @@ await ok('Seedance on the plan without the CLI says where to sign in', async () 
 })
 studio.higgsfieldCli = () => new HiggsfieldPlan(STANDIN)
 
-await ok('priceRender: Seedance on the plan is Higgsfield’s own price, from its CLI, without the references', async () => {
+await ok('priceRender: Seedance on the plan is Higgsfield’s own price, from its CLI', async () => {
   reset()
   const q = await studio.priceRender({ engine: SEEDANCE, payer: 'plan', tier: '1080p', mode: 'reference', prompt: '@image1 is the place.', seconds: 5, previews: 2, media: [{ kind: 'picture', file: place }] })
   assert.equal(q.provider, 'higgsfield-plan')
   assert.equal(q.model, 'Seedance 2.5')
   assert.equal(q.credits, 160)
   assert.deepEqual(state().calls.map((c) => c.slice(0, 3).join(' ')), ['generate cost seedance_2_5'])
+})
+
+await ok('a character on Seedance (references mode) can be priced: Higgsfield needs the media for that mode', async () => {
+  reset()
+  studio.characters = () => [tess]
+  const q = await studio.priceRender({ engine: SEEDANCE, payer: 'plan', tier: '1080p', prompt: 'Tess looks up.', character: 'tess', seconds: 8, previews: 2 })
+  delete studio.characters
+  assert.equal(q.credits, 256)
+  assert.equal(state().pricedWithMedia, 1, 'priced with her pictures, as the take would send them')
+  // words alone are priced without any media
+  reset()
+  await studio.priceRender({ engine: SEEDANCE, payer: 'plan', tier: '720p', prompt: 'A storm rolls in.', seconds: 5, previews: 1 })
+  assert.ok(!state().pricedWithMedia)
 })
 
 let sdJob

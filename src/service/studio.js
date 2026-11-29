@@ -122,9 +122,15 @@ export const seedvr2Batch = (resolution) =>
 // A job whose takes Higgsfield runs (refreshMagi, cancelMagi): MAGI-2 on the plan or a key, Seedance 2.5 on the plan.
 // MAGI-2 on Comfy credits and Seedance on Comfy credits are ComfyUI jobs like any other.
 export const onHiggsfield = (job) => (job.plan?.engine === MAGI && job.plan.payer !== 'comfy') || (job.plan?.engine === SEEDANCE && job.plan.payer === 'plan')
-// The CLI's price doesn't depend on the references, so they're left out when asking it (it would upload them).
+// The CLI's price doesn't depend on the references (checked 2026-11-29: Seedance 2.5 with or without a picture, and
+// MAGI-2 with or without one, cost the same), so they're left out when asking it, as it would upload them. Not for a
+// Seedance mode that needs them: Higgsfield refuses to price references (omni_reference) or Continue
+// (video_extension) without its media, so those go as the take would.
 const MEDIA_FLAGS = new Set(['--image-references', '--video-references', '--audio-references', '--start-image', '--end-image'])
+const NEEDS_MEDIA = new Set(['omni_reference', 'video_extension', 'video_edit'])
 export function costParams(args) {
+  const mode = args[args.indexOf('--mode') + 1]
+  if (args.includes('--mode') && NEEDS_MEDIA.has(mode)) return [...args]
   const out = []
   for (let i = 0; i < args.length; i++) MEDIA_FLAGS.has(args[i]) ? i++ : out.push(args[i])
   return out

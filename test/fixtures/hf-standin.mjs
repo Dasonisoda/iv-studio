@@ -41,8 +41,10 @@ if (a === 'account' && b === 'status') out({ credits: st.credits, email: 'someon
 const SEEDANCE_RATE = { '480p': 3, '720p': 7, '1080p': 16, '4k': 32 }
 const priceOf = (model) => (model === 'seedance_2_5' ? (st.seedanceRate ?? SEEDANCE_RATE)[flag('resolution') || '720p'] : st.pricePerSecond ?? 2.5) * Number(flag('duration') || 5)
 if (a === 'generate' && b === 'cost' && ['magi_2', 'seedance_2_5'].includes(c)) {
-  // like the real CLI, a price never needs the media (and the stand-in refuses to be handed any)
-  if (args.some((x) => /^--(start-image|end-image|image-references|video-references|audio-references)$/.test(x))) fail('cost was given media')
+  // like the real CLI (2026-11-29): Seedance's references and Continue modes can't be priced without their media
+  const media = args.filter((x) => /^--(start-image|end-image|image-references|video-references|audio-references)$/.test(x)).length
+  if (['omni_reference', 'video_extension'].includes(flag('mode')) && !media) fail(`mode '${flag('mode')}' requires at least one reference media item`)
+  st.pricedWithMedia = (st.pricedWithMedia || 0) + (media ? 1 : 0)
   out({ credits: priceOf(c) })
 }
 if (a === 'generate' && b === 'create' && ['magi_2', 'seedance_2_5'].includes(c)) {
