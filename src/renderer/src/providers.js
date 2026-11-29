@@ -1,0 +1,102 @@
+// The models Create offers and the providers each one runs on (Settings → Providers). Pure data and helpers, so the
+// window and the tests (test/providers.mjs) read the same list.
+//
+// MiniMax H3 is the default and stands on its own; every other model sits in Create's "More models" picker. A model
+// offers only the routes whose provider is set up here; with none, Create shows "Add a provider" in place of the
+// run button.
+//
+// Characters: every online model carries a person's characters the way Seedance 2.5 does (bible.js): their pictures
+// (face first, then three-quarter, full body...) as references, their look in words, and each picture's job written
+// into the prompt. First / last frame takes no extra pictures, so there the character is only named. A new online
+// model must say characters: 'pictures' and plan them that way (service/seedance.js, service/magi.js).
+
+// The providers people add in Settings → Providers. ready(status) says whether one is set up, from
+// { account, hfPlan, hfKey } (Comfy.org account state, Higgsfield CLI status, whether a Higgsfield key is saved);
+// known(status) is false while that one is still being read (null).
+export const PROVIDERS = {
+  comfy: {
+    name: 'Comfy account',
+    short: 'Comfy credits',
+    what: 'Your Comfy.org credits, spent by ComfyUI’s paid partner nodes.',
+    ready: (s) => !!s.account?.hasKey,
+    known: (s) => s.account != null
+  },
+  'hf-plan': {
+    name: 'Higgsfield plan',
+    short: 'My Higgsfield plan',
+    what: 'Your Higgsfield plan’s credits, through Higgsfield’s own CLI, signed in with your account.',
+    ready: (s) => !!s.hfPlan?.signedIn,
+    known: (s) => s.hfPlan != null
+  },
+  'hf-key': {
+    name: 'Higgsfield API key',
+    short: 'Higgsfield API key',
+    what: 'Dollars on a pay-as-you-go Higgsfield API key (open.higgsfield.ai).',
+    ready: (s) => !!s.hfKey,
+    known: (s) => s.hfKey != null
+  }
+}
+
+// route.payer is what the service reads (Create's form.payer); a local model has no provider.
+export const MODELS = [
+  { id: 'h3', name: 'MiniMax H3', note: 'On this PC · free', local: true, characters: 'lora', routes: [] },
+  {
+    id: 'magi2',
+    name: 'MAGI-2',
+    note: '1080p with sound, 4 to 30 s',
+    characters: 'pictures',
+    routes: [
+      { payer: 'plan', provider: 'hf-plan' },
+      { payer: 'key', provider: 'hf-key' }
+    ]
+  },
+  { id: 'seedance', name: 'Seedance 2.5', note: 'Up to 30 pictures, clips and sounds, 4 to 30 s', characters: 'pictures', routes: [{ payer: 'comfy', provider: 'comfy' }] },
+  { id: 'ltx', name: 'LTX 2.5', note: 'Quick takes with sound, good for cartoons', local: true, characters: 'first-frame', routes: [] }
+]
+
+export const modelOf = (id) => MODELS.find((m) => m.id === id) || MODELS[0]
+export const MORE_MODELS = MODELS.filter((m) => m.id !== 'h3')
+
+// The routes of a model that are set up now.
+export function readyRoutes(id, status = {}) {
+  return modelOf(id).routes.filter((r) => PROVIDERS[r.provider]?.ready(status))
+}
+
+// Whether the model can run here at all as far as providers go (local models always can; ComfyUI being up is
+// checked apart, by Setup).
+export function hasRoute(id, status = {}) {
+  const m = modelOf(id)
+  return !!m.local || readyRoutes(id, status).length > 0
+}
+
+// The route to pay with: the one asked for when it's set up, else the first that is; null when none is.
+export function pickRoute(id, status = {}, wanted = null) {
+  const ready = readyRoutes(id, status)
+  return ready.find((r) => r.payer === wanted) || ready[0] || null
+}
+
+// True while no route is ready yet but a provider it could use is still being read.
+export function stillChecking(id, status = {}) {
+  return !hasRoute(id, status) && modelOf(id).routes.some((r) => !PROVIDERS[r.provider].known(status))
+}
+
+// The providers that would let a model run, for "Add a provider" (all of them, set up or not).
+export function providersFor(id) {
+  return modelOf(id).routes.map((r) => ({ id: r.provider, ...PROVIDERS[r.provider] }))
+}
+
+// One line for a model's row in the More models picker.
+export function routeLine(id, status = {}) {
+  const m = modelOf(id)
+  if (m.local) return 'Ready · on this PC, free'
+  const ready = readyRoutes(id, status)
+  if (stillChecking(id, status)) return 'Checking your providers…'
+  if (ready.length) return `Ready · ${ready.map((r) => PROVIDERS[r.provider].short).join(' or ')}`
+  return `Add a provider · ${m.routes.map((r) => PROVIDERS[r.provider].short).join(' or ')}`
+}
+
+// How a model carries the person's characters, in a few words for the picker.
+export function characterLine(id) {
+  const c = modelOf(id).characters
+  return c === 'pictures' ? 'Carries your characters (their pictures and look)' : c === 'lora' ? 'Your characters, face and voice' : 'No characters: start from a picture of them'
+}

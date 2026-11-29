@@ -99,7 +99,7 @@ fs.writeFileSync(pic, 'png bytes')
 const shots = () => (fs.existsSync(path.join(dataDir, 'projects')) ? fs.readdirSync(path.join(dataDir, 'projects')).length : 0)
 
 await ok('without the CLI the plan route says where to set it up, and the key isn’t needed for it', async () => {
-  await assert.rejects(studio.generatePreviews({ engine: MAGI, payer: 'plan', prompt: 'x', seconds: 5, spend: { approvedCredits: 12.5 } }), (e) => e.code === 'no_cli' && /Settings → Higgsfield/.test(e.message))
+  await assert.rejects(studio.generatePreviews({ engine: MAGI, payer: 'plan', prompt: 'x', seconds: 5, spend: { approvedCredits: 12.5 } }), (e) => e.code === 'no_cli' && /Settings → Providers/.test(e.message))
 })
 studio.higgsfieldCli = () => new HiggsfieldPlan(STANDIN)
 

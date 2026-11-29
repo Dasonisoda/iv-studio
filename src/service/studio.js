@@ -665,8 +665,8 @@ export class Studio {
     const { projectId, projectName, spend, ...given } = input
     const asked = withSeed(given)
     const onPlan = asked.payer === 'plan'
-    if (onPlan && !this.higgsfieldPlan()) throw Object.assign(new Error('MAGI-2 on your Higgsfield plan needs Higgsfield’s CLI, signed in: Settings → Higgsfield.'), { code: 'no_cli' })
-    if (!onPlan && !this.higgsfieldKey?.()) throw new Error('MAGI-2 runs on your Higgsfield API key: add it in Settings → Higgsfield (from open.higgsfield.ai → API keys).')
+    if (onPlan && !this.higgsfieldPlan()) throw Object.assign(new Error('MAGI-2 on your Higgsfield plan needs Higgsfield’s CLI, signed in: Settings → Providers → Higgsfield plan.'), { code: 'no_cli' })
+    if (!onPlan && !this.higgsfieldKey?.()) throw new Error('MAGI-2 runs on your Higgsfield API key: add it in Settings → Providers → Higgsfield API key (from open.higgsfield.ai → API keys).')
     // the length of each reference clip and sound, which Higgsfield limits (2 to 30 s, 30 s in all)
     const durations = {}
     for (const m of [...(asked.media || []).filter((x) => x.kind !== 'picture'), ...(asked.voiceLine ? [{ file: asked.voiceLine }] : [])]) {
@@ -733,7 +733,7 @@ export class Studio {
   async refreshMagi(job) {
     const onPlan = (job.plan.payer || job.plan.request?.payer) === 'plan'
     const hf = onPlan ? this.higgsfieldPlan() : this.higgsfield()
-    if (!hf) return this.publicJob({ ...job, note: 'Higgsfield’s CLI isn’t set up here, so these takes can’t be checked yet (Settings → Higgsfield).' })
+    if (!hf) return this.publicJob({ ...job, note: 'Higgsfield’s CLI isn’t set up here, so these takes can’t be checked yet (Settings → Providers).' })
     const takes = job.plan.takes || []
     let note = null
     for (const t of takes) {
@@ -875,7 +875,7 @@ export class Studio {
     const asked = withSeed(given)
     const plan = this.seedanceRequest(asked)
     const key = this.partnerKey?.()
-    if (!key) throw new Error('Seedance runs on your Comfy.org credits: add your Comfy.org API key in Settings → Comfy account.')
+    if (!key) throw new Error('Seedance runs on your Comfy.org credits: add your Comfy.org API key in Settings → Providers → Comfy account.')
     const character = this.characters().find((c) => c.id === plan.request.character)
     // named from the prompt as written (the role lines IV Studio adds in front would name every shot "@image1 defines…")
     const project = projectId ? this.getProject(projectId) : this.createProject(projectName || shotName(String(asked.prompt || '').replace(/@(image|video|audio)\d+/gi, ''), character))
@@ -936,7 +936,7 @@ export class Studio {
     }
     if (!take.draftTaskId) throw new Error("That take has no draft task id, so Seedance can't finish it. Use it as it is, or make it again.")
     const key = this.partnerKey?.()
-    if (!key) throw new Error('Seedance runs on your Comfy.org credits: add your Comfy.org API key in Settings → Comfy account.')
+    if (!key) throw new Error('Seedance runs on your Comfy.org credits: add your Comfy.org API key in Settings → Providers → Comfy account.')
     const name = `${source.name}_c${candidate}`
     const info = await infoFor(this.comfy, finalGraph('x', null, name))
     if (!info[SEEDANCE_NODES.final]) throw new Error('This ComfyUI has no Seedance 2.5 Draft to Final node. Update ComfyUI (Settings → Setup → Updates).')

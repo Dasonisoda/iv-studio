@@ -35,7 +35,7 @@ export default function Failure({ job, error, explain, go, notify, onRetry }) {
       else if (fix.id === 'open-cloud') to('cloud')
       else if (fix.id === 'comfy-account' || fix.id === 'free-space') {
         to('settings')
-        setTimeout(() => document.getElementById(fix.id === 'free-space' ? 'set-data' : 'set-account')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400)
+        setTimeout(() => document.getElementById(fix.id === 'free-space' ? 'set-data' : 'prov-comfy')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400)
       } else if (fix.id === 'try-again') await onRetry?.()
     } catch (err) {
       notify?.(err.message)

@@ -33,7 +33,7 @@ export const mimeOf = (file) => MIME[path.extname(String(file || '')).toLowerCas
 // An answer in words: what Higgsfield said, without the key.
 function problem(status, body) {
   const detail = typeof body?.detail === 'string' ? body.detail : Array.isArray(body?.detail) ? body.detail.map((d) => d?.msg).filter(Boolean).join('; ') : typeof body?.message === 'string' ? body.message : ''
-  if (status === 401) return Object.assign(new Error('Higgsfield refused the API key. Check it at open.higgsfield.ai → API keys, then paste it again in Settings → Higgsfield.'), { code: 'bad_key' })
+  if (status === 401) return Object.assign(new Error('Higgsfield refused the API key. Check it at open.higgsfield.ai → API keys, then paste it again in Settings → Providers.'), { code: 'bad_key' })
   // A model the account can't use: Higgsfield sends model_unavailable (seen with 4xx on MAGI-2, 2026-11-27) or
   // 404 / 423 / 503 depending on the model's state. Say so plainly, not "add credit".
   if (/model[_ ]unavailable|not available|disabled|not ready/i.test(detail) || status === 404 || status === 423 || status === 503) return Object.assign(new Error(`Higgsfield says this model isn't available on your API account right now${detail ? ` (${detail}, ${status})` : ` (${status})`}. No take was started. Check which models your key can use at open.higgsfield.ai.`), { code: 'model_unavailable' })
@@ -53,7 +53,7 @@ export class Higgsfield {
 
   async req(route, { method = 'GET', body } = {}) {
     const key = this.key()
-    if (!key) throw Object.assign(new Error('MAGI-2 runs on your Higgsfield API key: add it in Settings → Higgsfield.'), { code: 'no_key' })
+    if (!key) throw Object.assign(new Error('MAGI-2 runs on your Higgsfield API key: add it in Settings → Providers.'), { code: 'no_key' })
     let res
     try {
       res = await this.fetch(`${base()}${route}`, {

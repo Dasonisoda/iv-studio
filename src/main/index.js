@@ -705,7 +705,7 @@ app.whenReady().then(() => {
     }
     return publicSettings(writeSettings(patch, BASE))
   })
-  // Settings → Higgsfield: the API key MAGI-2 runs on (open.higgsfield.ai → API keys). It's checked against Higgsfield
+  // Settings → Providers → Higgsfield API key: the key MAGI-2 runs on (open.higgsfield.ai → API keys). It's checked against Higgsfield
   // first without spending anything: a refused key isn't saved; with no answer it's kept. '' removes it.
   handle('settings:setHiggsfieldKey', async (key) => {
     if (!String(key || '').trim()) return publicSettings(writeSettings({ higgsfieldKey: null }, BASE))

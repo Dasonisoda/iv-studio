@@ -13,7 +13,9 @@ import { fileUrl } from './edit/model'
 import { AspectGlyph, DropIcon, SeedPick, showStep, StepHead, StepJump, useFolds } from './CreateKit'
 import { pretty as refmodTitle, RefModIcon, RefModPicker } from './CharacterSources'
 import { lintSeedance } from '../../../service/seedlint'
-import { confirmSpend, dollars } from './ComfyAccount'
+import { confirmSpend, credits, dollars, useAccount } from './ComfyAccount'
+import { openProviders, useHiggsfieldPlan } from './Providers'
+import { characterLine, hasRoute, modelOf, MORE_MODELS, PROVIDERS, pickRoute, providersFor, readyRoutes, routeLine, stillChecking } from '../providers'
 import { SpeedRow } from './Speed'
 import { finishFor, previewFor, savedPreviewMp, savedSpeed, speedOf } from '../../../service/speed'
 import Starters from './Starters'
@@ -95,12 +97,8 @@ const SD_HINTS = {
   frames: 'Opens on picture 1 and, optionally, lands on picture 2.',
   continue: 'Carries a clip on for the length you set. One take.'
 }
-const ENGINES = [
-  ['h3', 'MiniMax H3', 'On this PC · free'],
-  ['ltx', 'LTX 2.5', 'On this PC · free · quick'],
-  ['seedance', 'Seedance 2.5', 'Comfy credits · priced first'],
-  ['magi2', 'MAGI-2', 'Higgsfield plan or key · priced first']
-]
+// The models and the providers each runs on are in providers.js: MiniMax H3 first and the default, the rest in the
+// More models picker.
 // MAGI-2 on the person's Higgsfield API key (service/magi.js): words, references or a first (and last) frame; 1080p,
 // 4 to 30 seconds; references named @image1, @video1, @audio1 like Seedance's; no Continue
 const MG_HINTS = {
@@ -316,7 +314,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
     setForm((f) => ({ ...f, ...patch, ...(!t.form.media && patch.mode !== f.mode ? { media: [] } : {}) }))
     setStarter(null)
   }
-  const engineName = (id) => ENGINES.find(([e]) => e === id)?.[1] || 'MiniMax H3'
+  const engineName = (id) => modelOf(id).name
   const templateSummary = (f) =>
     [engineName(f.engine), MODES.find(([id]) => id === f.mode)?.[1], characters?.find?.((c) => c.id === f.character)?.name, f.aspect, f.seconds && `${f.seconds} s`, f.extraLoras?.length && `${f.extraLoras.length} LoRA${f.extraLoras.length > 1 ? 's' : ''}`].filter(Boolean).join(' · ')
   // an iv:go with a mode (App.jsx) can open Create on that mode
@@ -360,26 +358,30 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
   // the length each model makes: H3 1-15 s, LTX 2-20 s, Seedance and MAGI-2 4-30 s
   const lenMin = web ? 4 : lx ? 2 : 1
   const lenMax = web ? 30 : lx ? 20 : 15
-  // MAGI-2 needs the person's Higgsfield API key (Settings → Higgsfield); the window only learns whether one is saved
+  // The providers set up in Settings → Providers (providers.js): the Comfy.org account, whether a Higgsfield key is
+  // saved (the window never sees it), and Higgsfield's CLI ({ installed, signedIn, credits, plan }, read only while a
+  // Higgsfield model is picked or the picker is open). A model offers only the routes set up there.
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const account = useAccount()
   const [hfKey, setHfKey] = useState(null)
   useEffect(() => {
-    if (!mg) return
     let live = true
-    window.ivstudio.settings.get().then((st) => live && setHfKey(!!st?.hasHiggsfieldKey), () => live && setHfKey(false))
-    return () => (live = false)
-  }, [mg])
-  // or on the person's Higgsfield plan, through Higgsfield's own CLI signed in with their account: { installed,
-  // signedIn, credits, plan }. The plan is the first choice when it's signed in; otherwise a saved key.
-  const [hfPlan, setHfPlan] = useState(null)
-  const refreshPlan = () => window.ivstudio.settings.higgsfieldPlan().then(setHfPlan, () => setHfPlan({ installed: false, signedIn: false }))
+    const read = () => window.ivstudio.settings.get().then((st) => live && setHfKey(!!st?.hasHiggsfieldKey), () => live && setHfKey(false))
+    read()
+    window.addEventListener('iv:providers', read)
+    return () => ((live = false), window.removeEventListener('iv:providers', read))
+  }, [])
+  const [hfPlan] = useHiggsfieldPlan(mg || pickerOpen)
+  const provStatus = { account, hfPlan, hfKey }
+  const route = web ? pickRoute(form.engine, provStatus, form.payer) : null
+  const routes = web ? readyRoutes(form.engine, provStatus) : []
+  const checkingProviders = web && stillChecking(form.engine, provStatus)
+  const noRoute = web && !checkingProviders && !route
+  // MAGI-2's payer ('plan' or 'key') goes to the service; it follows the route that's set up
   useEffect(() => {
-    if (mg) refreshPlan()
-  }, [mg])
-  useEffect(() => {
-    if (!mg || form.payer || !hfPlan || hfKey == null) return
-    set({ payer: hfPlan.signedIn || !hfKey ? 'plan' : 'key' })
-  }, [mg, form.payer, hfPlan, hfKey])
-  const payer = form.payer || 'plan'
+    if (mg && route && form.payer !== route.payer) set({ payer: route.payer })
+  }, [mg, route?.payer])
+  const payer = mg ? route?.payer || form.payer || 'plan' : form.payer
   // for the chat: how this shot is set up so far (selection.js); the prompt's own words stay here
   const charName = characters?.find?.((c) => c.id === form.character)?.name
   useSelection(
@@ -668,8 +670,9 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
     return () => (alive = false)
   }, [web, r?.width, r?.height, r?.frames, r?.previews, form.steps])
   const comfyOk = setup?.items?.some((i) => i.id === 'comfyui' && i.status === 'ok')
-  // MAGI-2 runs on Higgsfield, not ComfyUI: it needs only the key
-  const blocked = mg ? (payer === 'plan' ? !!hfPlan && !hfPlan.signedIn : hfKey === false) : setup && (sd ? !comfyOk : !setup.ready)
+  // MAGI-2 runs on Higgsfield, not ComfyUI: it needs only a provider. Seedance needs ComfyUI and the Comfy account.
+  const comfyDown = !mg && setup && (sd ? !comfyOk : !setup.ready)
+  const blocked = comfyDown || (web && !route)
 
   // the step numbers: "What it builds on" only shows for modes that take media
   const steps = form.mode === 'text' ? { who: 2, what: 3, shape: 4 } : { who: 2, media: 3, what: 4, shape: 5 }
@@ -779,9 +782,8 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
         </p>
       )}
 
-      {blocked && mg && payer === 'plan' && <HiggsfieldPlanBox plan={hfPlan} onReady={setHfPlan} onUseKey={() => set({ payer: 'key' })} notify={notify} />}
-      {blocked && mg && payer === 'key' && <HiggsfieldKeyBox onSaved={() => setHfKey(true)} onUsePlan={() => set({ payer: 'plan' })} notify={notify} />}
-      {blocked && !mg && (
+      {noRoute && <AddProvider model={form.engine} go={go} />}
+      {comfyDown && (
         <p className="notice">
           ComfyUI isn't ready yet.{' '}
           <button className="link-btn" onClick={() => go('setup')}>
@@ -796,14 +798,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
         <div className="create-steps">
           <section {...stepBox('kind')}>
             <StepHead n={1} fold={foldOf('kind')} title="What kind of shot" sub={lx ? 'LTX 2.5, on this PC: quick takes with sound, good for cartoons and animation. It starts from words, or from a first frame (and a last).' : mg ? 'MAGI-2 renders 1080p takes with sound on your Higgsfield plan or API key, priced before it runs. It starts from words, your references, or a first frame (and a last).' : sd ? 'Seedance 2.5 renders on your Comfy.org credits, through ComfyUI. It starts from words, your references, a first frame, or a clip to carry on.' : 'How H3 starts: from words, from your pictures and clips, from a first frame, or carrying a video on.'} subPlain={mg ? 'MAGI-2 makes the video online, on your Higgsfield plan or key. Start from words, your own pictures, clips or sounds, or a first picture.' : sd ? 'Seedance makes the video online and uses your Comfy credits. Start from words, your own pictures or clips, a first picture, or a video to carry on.' : 'Pick how the video starts: from words, from your own pictures and clips, from a first picture, or carrying on a video.'} />
-            <div className="engine-switch" role="radiogroup" aria-label="Model">
-              {ENGINES.map(([id, label, note]) => (
-                <button key={id} role="radio" aria-checked={form.engine === id} className={`engine-card ${form.engine === id ? 'on' : ''}`} onClick={() => switchEngine(id)}>
-                  <span className="engine-name">{label}</span>
-                  <span className="dim small mono">{note}</span>
-                </button>
-              ))}
-            </div>
+            <ModelPicker engine={form.engine} status={provStatus} open={pickerOpen} setOpen={setPickerOpen} onPick={switchEngine} go={go} />
             <div className="mode-cards create-modes">
               {MODES.filter(([id]) => (!lx || LX_HINTS[id]) && (!mg || MG_HINTS[id])).map(([id, label, hint, plain]) => (
                 <button key={id} className={`mode-card ${form.mode === id ? 'on' : ''}`} onClick={() => set({ mode: id, media: [] })}>
@@ -1190,20 +1185,26 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                     </div>
                   </div>
                 )}
-                {mg && (
+                {route && (
                   <div className="create-field">
                     <span className="create-label mono">Pays with</span>
-                    <div className="segmented">
-                      {[
-                        ['plan', 'My Higgsfield plan'],
-                        ['key', 'API key']
-                      ].map(([v, l]) => (
-                        <button key={v} className={payer === v ? 'on' : ''} onClick={() => set({ payer: v })}>
-                          {l}
-                        </button>
-                      ))}
-                    </div>
-                    <span className="dim small">{payer === 'plan' ? (hfPlan?.signedIn ? `Plan credits, through Higgsfield’s own app${Number.isFinite(hfPlan.credits) ? ` · ${Math.floor(hfPlan.credits).toLocaleString()} credits left` : ''}.` : 'Plan credits, through Higgsfield’s own app (sign in below).') : 'Dollars on a Higgsfield API key (open.higgsfield.ai).'}</span>
+                    {routes.length > 1 ? (
+                      <div className="segmented" role="radiogroup" aria-label="Pays with">
+                        {routes.map((rt) => (
+                          <button key={rt.payer} role="radio" aria-checked={route.payer === rt.payer} className={route.payer === rt.payer ? 'on' : ''} onClick={() => set({ payer: rt.payer })}>
+                            {PROVIDERS[rt.provider].short}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="pays-one">{PROVIDERS[route.provider].short}</span>
+                    )}
+                    <span className="dim small">
+                      {route.provider === 'hf-plan' ? `Plan credits, through Higgsfield’s own CLI${Number.isFinite(hfPlan?.credits) ? ` · ${Math.floor(hfPlan.credits).toLocaleString()} credits left` : ''}.` : route.provider === 'hf-key' ? 'Dollars on your Higgsfield API key (open.higgsfield.ai).' : `Your Comfy.org credits${account?.balance ? ` · ${credits(account.balance.credits)} left` : ''}.`}{' '}
+                      <button className="link-btn" onClick={() => openProviders(go)}>
+                        {routes.length < modelOf(form.engine).routes.length ? 'Add another provider' : 'Providers'}
+                      </button>
+                    </span>
                   </div>
                 )}
                 <div className="create-field">
@@ -1221,7 +1222,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 </div>
                 <div className="create-field">
                   <span className="create-label mono">Price</span>
-                  <span className="sd-price">{price ? price.label : 'Working it out…'}</span>
+                  <span className="sd-price">{noRoute ? 'Add a provider first' : price ? price.label : 'Working it out…'}</span>
                   <span className="dim small">{mg ? (payer === 'plan' ? 'Higgsfield’s price, 2.5 credits a second, from your plan. You confirm before anything runs.' : 'Higgsfield’s price, $0.08 a second, billed to your Higgsfield key. You confirm before anything runs.') : 'ComfyUI’s own price, on your Comfy.org credits. You confirm before anything runs.'}</span>
                 </div>
               </div>
@@ -1444,7 +1445,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 {web && (
                   <div>
                     <dt>Price</dt>
-                    <dd>{price ? price.label : '…'}</dd>
+                    <dd>{noRoute ? 'Add a provider first' : price ? price.label : '…'}</dd>
                   </div>
                 )}
               </>
@@ -1462,9 +1463,15 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
             </button>
           )}
           {eta?.line && <p className="eta-line small dim">{eta.line}</p>}
-          <button className="btn btn-primary shot-card-go" disabled={!canHunt} onClick={hunt}>
-            {huntLabel}
-          </button>
+          {noRoute ? (
+            <button className="btn btn-primary shot-card-go" onClick={() => openProviders(go, providersFor(form.engine)[0].id)}>
+              Add a provider
+            </button>
+          ) : (
+            <button className="btn btn-primary shot-card-go" disabled={!canHunt} onClick={hunt}>
+              {huntLabel}
+            </button>
+          )}
         </aside>
       </div>
 
@@ -1477,7 +1484,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 {r.previews} {web || oneFinal ? 'take' : 'preview'}{r.previews > 1 ? 's' : ''} · {r.width} × {r.height} · {r.seconds} s · {sd ? 'Seedance 2.5' : r.model}
                 {h3 && plan.mode && plan.mode !== form.mode ? ' · References (for the @ pictures)' : ''}
               </span>
-              <span className="mono dim">{web ? (price ? price.label : 'Working out the price…') : lx ? `${r.frames} frames · finish with LTX's 2× upscale → ${plan.finish.width} × ${plan.finish.height}` : oneFinal ? `${r.frames} frames · one final at ${form.finalMp} MP → ${plan.finish.width} × ${plan.finish.height}` : `${r.frames} frames · finish at ${finishLabel(finishFor(finishSpeed, { upscale2x: setup?.caps?.upscale2x !== false }))} → ${plan.finish.width} × ${plan.finish.height}`}</span>
+              <span className="mono dim">{web ? (noRoute ? 'Add a provider first' : price ? price.label : 'Working out the price…') : lx ? `${r.frames} frames · finish with LTX's 2× upscale → ${plan.finish.width} × ${plan.finish.height}` : oneFinal ? `${r.frames} frames · one final at ${form.finalMp} MP → ${plan.finish.width} × ${plan.finish.height}` : `${r.frames} frames · finish at ${finishLabel(finishFor(finishSpeed, { upscale2x: setup?.caps?.upscale2x !== false }))} → ${plan.finish.width} × ${plan.finish.height}`}</span>
             </>
           ) : (
             <span className="mono pink">{planError}</span>
@@ -1488,103 +1495,93 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
             Render anyway
           </button>
         )}
-        <button className="btn btn-primary" disabled={!canHunt} onClick={hunt}>
-          {huntLabel}
-        </button>
+        {noRoute ? (
+          <button className="btn btn-primary" onClick={() => openProviders(go, providersFor(form.engine)[0].id)}>
+            Add a provider
+          </button>
+        ) : (
+          <button className="btn btn-primary" disabled={!canHunt} onClick={hunt}>
+            {huntLabel}
+          </button>
+        )}
       </section>
       {editItem && <MediaEditor item={editItem} shotAspect={form.aspect} hint={editing === 'voice' ? 'Keep just the line to lip-sync. Write the same words in the prompt.' : editHint[form.mode]} onApply={applyEdit} onClose={() => setEditing(null)} notify={notify} />}
     </div>
   )
 }
 
-// Line icons for the four modes.
-// MAGI-2's Higgsfield API key, asked for right in Create when it isn't saved yet (also in Settings → Higgsfield)
-function HiggsfieldKeyBox({ onSaved, onUsePlan, notify }) {
-  const [key, setKey] = useState('')
-  const [saving, setSaving] = useState(false)
-  async function save() {
-    setSaving(true)
-    try {
-      const st = await window.ivstudio.settings.setHiggsfieldKey(key)
-      setKey('')
-      notify(st?.higgsfieldChecked === false ? 'Saved. Higgsfield didn’t answer, so the key isn’t checked yet.' : 'Higgsfield key saved and checked.', 'info')
-      onSaved()
-    } catch (err) {
-      notify(err.message)
-    } finally {
-      setSaving(false)
-    }
-  }
+// The model choice: MiniMax H3, the default, and to its right the More models picker (providers.js). Each row says
+// whether a provider it runs on is set up, and how it carries the person's characters.
+function ModelPicker({ engine, status, open, setOpen, onPick, go }) {
+  const box = useRef(null)
+  const h3 = engine === 'h3'
+  useEffect(() => {
+    if (!open) return
+    const away = (e) => box.current && !box.current.contains(e.target) && setOpen(false)
+    const esc = (e) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('mousedown', away)
+    document.addEventListener('keydown', esc)
+    return () => (document.removeEventListener('mousedown', away), document.removeEventListener('keydown', esc))
+  }, [open])
+  const pick = (id) => (onPick(id), setOpen(false))
   return (
-    <div className="notice hf-key-box">
-      <p>
-        MAGI-2 runs on your own Higgsfield API key, billed by Higgsfield ($0.08 a second). Make one at{' '}
-        <button className="link-btn" onClick={() => window.ivstudio.settings.openHiggsfieldKeys()}>
-          open.higgsfield.ai → API keys
-        </button>{' '}
-        and paste it here. It stays sealed on this PC.{' '}
-        <button className="link-btn" onClick={onUsePlan}>
-          Use my Higgsfield plan instead
+    <div className="engine-switch model-picker" role="group" aria-label="Model">
+      <button aria-pressed={h3} className={`engine-card ${h3 ? 'on' : ''}`} onClick={() => pick('h3')}>
+        <span className="engine-name">MiniMax H3</span>
+        <span className="dim small mono">On this PC · free · default</span>
+      </button>
+      <div className="more-models" ref={box}>
+        <button aria-pressed={!h3} aria-haspopup="listbox" aria-expanded={open} className={`engine-card more-card ${!h3 ? 'on' : ''}`} onClick={() => setOpen(!open)}>
+          <span className="engine-name">
+            {h3 ? 'More models' : modelOf(engine).name}
+            <svg className="more-chev" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+              <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </span>
+          <span className="dim small mono">{h3 ? MORE_MODELS.map((m) => m.name).join(' · ') : routeLine(engine, status)}</span>
         </button>
-      </p>
-      <div className="speak-line">
-        <input type="password" autoComplete="off" spellCheck={false} value={key} placeholder="KEY_ID:KEY_SECRET" aria-label="Higgsfield API key" onChange={(e) => setKey(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && key.trim() && !saving && save()} />
-        <button className="btn btn-small btn-primary" disabled={!key.trim() || saving} onClick={save}>
-          {saving ? 'Checking…' : 'Save key'}
-        </button>
+        {open && (
+          <div className="model-menu" role="listbox" aria-label="More models">
+            {MORE_MODELS.map((m) => (
+              <button key={m.id} role="option" aria-selected={engine === m.id} className={`model-row ${engine === m.id ? 'on' : ''}`} onClick={() => pick(m.id)}>
+                <span className="model-row-head">
+                  <span className="engine-name">{m.name}</span>
+                  <span className={`model-route mono small ${hasRoute(m.id, status) ? 'ok' : stillChecking(m.id, status) ? '' : 'need'}`}>{routeLine(m.id, status)}</span>
+                </span>
+                <span className="dim small">{m.note}</span>
+                <span className="dim small model-cast">{characterLine(m.id)}</span>
+              </button>
+            ))}
+            <button className="link-btn small model-manage" onClick={() => (setOpen(false), openProviders(go))}>
+              Manage providers
+            </button>
+          </div>
+        )}
       </div>
     </div>
   )
 }
 
-// The plan route: Higgsfield's own CLI, signed in with the person's Higgsfield account in their browser.
-function HiggsfieldPlanBox({ plan, onReady, onUseKey, notify }) {
-  const [busy, setBusy] = useState(false)
-  async function signIn() {
-    setBusy(true)
-    try {
-      const a = await window.ivstudio.settings.higgsfieldPlanLogin()
-      onReady({ installed: true, ...a })
-      notify(a?.signedIn ? 'Signed in to Higgsfield.' : 'The sign-in didn’t finish. Try again.', a?.signedIn ? 'info' : undefined)
-    } catch (err) {
-      notify(err.message)
-    } finally {
-      setBusy(false)
-    }
-  }
-  if (plan && !plan.installed)
-    return (
-      <div className="notice hf-plan-box">
-        <p>
-          MAGI-2 on your Higgsfield plan runs through Higgsfield’s own app for the terminal. Install it once (it needs Node.js):{' '}
-          <code>npm install -g @higgsfield/cli</code>, then come back here and sign in.{' '}
-          <button className="link-btn" onClick={() => window.ivstudio.settings.openHiggsfieldCli()}>
-            About Higgsfield’s CLI
-          </button>{' '}
-          ·{' '}
-          <button className="link-btn" onClick={onUseKey}>
-            Use an API key instead
+// A paid model with no provider set up yet: which ones it runs on, each a jump to its place in Settings → Providers.
+function AddProvider({ model, go }) {
+  const list = providersFor(model)
+  return (
+    <div className="notice add-provider">
+      <p>
+        {modelOf(model).name} needs a provider: {list.map((p) => p.name).join(' or ')}. Add one in Settings → Providers, then come back. You see the price and say yes before anything is spent.
+      </p>
+      <div className="speak-line">
+        {list.map((p, i) => (
+          <button key={p.id} className={`btn btn-small ${i === 0 ? 'btn-primary' : ''}`} onClick={() => openProviders(go, p.id)}>
+            Add {p.name}
           </button>
-        </p>
-      </div>
-    )
-  return (
-    <div className="notice hf-plan-box">
-      <p>
-        Sign in with your Higgsfield account and MAGI-2 runs on your plan’s credits (2.5 a second). The sign-in opens in your browser; IV Studio never sees your password.{' '}
-        <button className="link-btn" onClick={onUseKey}>
-          Use an API key instead
-        </button>
-      </p>
-      <div className="speak-line">
-        <button className="btn btn-small btn-primary" disabled={busy} onClick={signIn}>
-          {busy ? 'Finish signing in in your browser…' : 'Sign in to Higgsfield'}
-        </button>
+        ))}
       </div>
     </div>
   )
 }
 
+// Line icons for the four modes.
 function ModeIcon({ id }) {
   const p = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }
   return (

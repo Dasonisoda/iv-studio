@@ -161,7 +161,7 @@ const face = path.join(dataDir, 'face.png')
 fs.writeFileSync(face, 'png bytes')
 
 await ok('without a key, MAGI-2 says where to add one', async () => {
-  await assert.rejects(studio.generatePreviews({ engine: MAGI, prompt: 'x', seconds: 5, spend: { approvedUsd: 5 } }), /Settings → Higgsfield/)
+  await assert.rejects(studio.generatePreviews({ engine: MAGI, prompt: 'x', seconds: 5, spend: { approvedUsd: 5 } }), /Settings → Providers/)
 })
 studio.higgsfieldKey = () => KEY
 

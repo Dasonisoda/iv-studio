@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ask } from './Confirm'
-import { SetCard, SetField, Pill } from './SettingsKit'
+import { SetField, Pill } from './SettingsKit'
 
 // The person's Comfy.org account: credits that ComfyUI's paid partner nodes (Seedance, Kling, Veo…) spend.
 // The key lives encrypted in the main process; the window only sees whether one is saved and the balance.
@@ -37,8 +37,8 @@ export function BalanceChip() {
   )
 }
 
-// Settings → Comfy account.
-export function AccountCard({ n, notify }) {
+// Settings → Providers → Comfy account: the key and the balance (Providers.jsx puts them in its card).
+export function ComfyAccountFields({ notify }) {
   const a = useAccount()
   const [key, setKey] = useState('')
   const [saving, setSaving] = useState(false)
@@ -47,6 +47,7 @@ export function AccountCard({ n, notify }) {
     try {
       await window.ivstudio.account.setKey(key)
       setKey('')
+      window.dispatchEvent(new Event('iv:providers'))
     } catch (err) {
       notify(err.message)
     } finally {
@@ -56,11 +57,11 @@ export function AccountCard({ n, notify }) {
   async function remove() {
     if (!(await ask({ title: 'Remove the Comfy.org key?', message: 'Paid partner nodes and the Context IR writer stop working until you add a key again. Your credits stay on your Comfy.org account.', confirm: 'Remove', danger: true }))) return
     await window.ivstudio.account.clearKey()
+    window.dispatchEvent(new Event('iv:providers'))
   }
   const b = a?.balance
-  const aside = !a ? null : !a.hasKey ? <Pill>No key</Pill> : b ? <Pill tone="ok">{credits(b.credits)}</Pill> : a.error ? <Pill tone="warn">Not checked</Pill> : <Pill>Checking</Pill>
   return (
-    <SetCard id="account" n={n} title="Comfy account" sub="ComfyUI's paid partner nodes (Seedance, Kling, Veo and more) run on your own Comfy.org credits. IV Studio always shows the price and asks before anything paid runs." aside={aside}>
+    <>
       <SetField label="API key">
         {a?.hasKey ? (
           <div className="set-inline">
@@ -110,8 +111,14 @@ export function AccountCard({ n, notify }) {
           </div>
         </SetField>
       )}
-    </SetCard>
+    </>
   )
+}
+
+// The status pill for the Comfy account's row in Providers.
+export function comfyPill(a) {
+  const b = a?.balance
+  return !a ? null : !a.hasKey ? <Pill>No key</Pill> : b ? <Pill tone="ok">{credits(b.credits)}</Pill> : a.error ? <Pill tone="warn">Not checked</Pill> : <Pill>Checking</Pill>
 }
 
 // Asks before a paid run. price: from account.price(graph). Resolves with the spend OK to pass along

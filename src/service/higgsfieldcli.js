@@ -54,7 +54,7 @@ export function cliProblem(text, exitCode) {
   const t = String(text || '').replace(/\u001b\[[0-9;]*m/g, '').trim()
   const said = (t.match(/Error:\s*(.+)/) || [])[1]?.trim() || t.split('\n').filter(Boolean).pop() || `exit ${exitCode}`
   const err = (message, code) => Object.assign(new Error(message), { code })
-  if (/not authenticated|session expired|auth login|unauthori[sz]ed/i.test(t)) return err('Sign in to Higgsfield again (Settings → Higgsfield, or the Sign in button in Create). The CLI’s sign-in has run out.', 'signed_out')
+  if (/not authenticated|session expired|auth login|unauthori[sz]ed/i.test(t)) return err('Sign in to Higgsfield again (Settings → Providers → Higgsfield plan). The CLI’s sign-in has run out.', 'signed_out')
   if (/no workspace selected/i.test(t)) return err('Higgsfield’s CLI has no workspace picked yet. Sign in again from IV Studio and it picks yours.', 'no_workspace')
   if (/insufficient|not enough credits|out of credits|top up|balance/i.test(t)) return err(`Higgsfield says there aren’t enough credits on your plan for this (${said}).`, 'no_credit')
   if (/model[_ ]unavailable|not available|disabled|not ready/i.test(t)) return err(`Higgsfield says this model isn’t available right now (${said}). No take was started.`, 'model_unavailable')
