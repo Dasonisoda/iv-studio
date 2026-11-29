@@ -55,15 +55,20 @@ if (a === 'generate' && b === 'create' && ['magi_2', 'seedance_2_5'].includes(c)
     })
   }
   const id = `job-${String(st.next++).padStart(4, '0')}-aaaa-bbbb`
-  st.jobs[id] = { asks: 0, plan: st.plan || ['queued', 'in_progress', 'completed'] }
+  st.jobs[id] = { asks: 0, model: c, plan: st.plan || ['queued', 'in_progress', 'completed'] }
   st.credits -= priceOf(c)
   st.created = [...(st.created || []), { model: c, args: [...args] }]
+  // the job started (and was charged) but the CLI never said so: a timeout, a crash (queue.js must not send it again)
+  if (st.createThenFail) fail(st.createThenFail)
   out([{ id, job_type: c, status: 'queued' }])
 }
 if (a === 'generate' && b === 'get') {
   const j = st.jobs[c]
   if (!j) fail('job not found')
-  const status = j.plan[Math.min(j.asks++, j.plan.length - 1)]
+  // oneAtATime (MAGI-2 on Higgsfield, seen 2026-11-27): a take waits queued while an earlier one of the same model is still going
+  const going = (id) => { const o = st.jobs[id]; return o.plan[Math.min(o.asks, o.plan.length) - 1] }
+  const earlier = Object.keys(st.jobs).filter((id) => id < c && st.jobs[id].model === j.model && !['completed', 'failed'].includes(going(id)))
+  const status = st.oneAtATime && earlier.length ? 'queued' : j.plan[Math.min(j.asks++, j.plan.length - 1)]
   out({ id: c, job_type: 'magi_2', status, result_url: status === 'completed' ? `${st.base}/video/${c}.mp4` : null })
 }
 fail(`unknown command: ${args.join(' ')}`)

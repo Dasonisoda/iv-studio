@@ -105,10 +105,15 @@ export class Higgsfield {
     return link.public_url
   }
 
-  // Starts a request; returns its id. Nothing is retried here: a second try could be a second charge.
+  // Starts a request; returns its id. Nothing is retried here: a second try could be a second charge. A failure that
+  // isn't Higgsfield refusing the request (no answer, a server error, no id back) may still have started it:
+  // err.sendState = 'maybe', so nobody sends it again (queue.js).
   async submit(endpoint, input) {
-    const r = await this.req(`/${String(endpoint).replace(/^\/+/, '')}`, { method: 'POST', body: input })
-    if (!r?.request_id) throw new Error("Higgsfield didn't say which request it started.")
+    const r = await this.req(`/${String(endpoint).replace(/^\/+/, '')}`, { method: 'POST', body: input }).catch((err) => {
+      if (!(err.status >= 400 && err.status < 500) && err.code !== 'no_key') err.sendState = 'maybe'
+      throw err
+    })
+    if (!r?.request_id) throw Object.assign(new Error("Higgsfield didn't say which request it started."), { sendState: 'maybe' })
     return r.request_id
   }
 

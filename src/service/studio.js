@@ -33,6 +33,7 @@ import { LTX, LTX_FILES, ltxGraph, ltxTakes, planLtx, writeLtx } from './ltx.js'
 import { fillDefaults } from './nodeschema.js'
 import { MAGI, MAGI_LABEL, MAGI_NODES, jobStatusOf, magiGraph, magiInput, magiQuote, planMagi, takeError, magiCliParams } from './magi.js'
 import { download as hfDownload, Higgsfield } from './higgsfield.js'
+import { fromVolume } from './volumerescue.js'
 
 // A video run with no seed gets a new one each time (as pictures do); the run keeps the seed it used, so a take
 // can be made again. 4242 was everyone's seed until 1.1.26, so every shot started from the same noise.
@@ -1103,7 +1104,7 @@ export class Studio {
 
   // Saves a job record (as submitGraph does for H3 graphs) and returns it as the window sees it.
   recordJob({ kind, projectId, name, promptId, plan, parent = null, status = 'queued', outputs = [] }) {
-    const job = { id: randomUUID().slice(0, 12), kind, projectId, sequenceId: null, parent, name, promptId, status, createdAt: now(), where: this.comfy.remote ? 'cloud' : 'local', server: this.comfy.url, plan, outputs, ...(status === 'success' ? { finishedAt: now() } : {}) }
+    const job = { id: randomUUID().slice(0, 12), kind, projectId, sequenceId: null, parent, name, promptId, status, createdAt: now(), where: this.comfy.remote ? 'cloud' : 'local', server: this.comfy.url, plan, outputs, ...(status === 'success' ? { finishedAt: now() } : {}), ...(promptId && this.comfy.lastSaves?.promptId === promptId ? { saves: this.comfy.lastSaves.saves } : {}) }
     writeJson(this.jobFile(job.id), job)
     if (projectId) this.touchProject(projectId, job.id)
     return this.publicJob(job)
@@ -1810,51 +1811,72 @@ export class Studio {
     } catch (err) {
       return this.publicJob({ ...job, note: err.message })
     }
-    if (h) {
-      const msgs = h.status?.messages || []
-      const err = msgs.find((m) => m[0] === 'execution_error')
-      const interrupted = msgs.find((m) => m[0] === 'execution_interrupted')
-      job.status = err ? 'error' : interrupted ? 'cancelled' : h.status?.status_str === 'success' ? 'success' : 'error'
-      if (err) job.error = explainRenderError(`${err[1].node_type}: ${err[1].exception_message}`).slice(0, 1200)
-      const t = msgs.filter((m) => ['execution_start', 'execution_success', 'execution_error'].includes(m[0])).map((m) => m[1].timestamp)
-      if (t.length > 1) job.seconds = Math.round((t.at(-1) - t[0]) / 1000)
-      job.outputs = this.collectOutputs(job, h.outputs || {})
-      if (job.plan?.engine === SEEDANCE) await this.keepLocal(job)
-      if (job.plan?.engine === MAGI) await this.keepLocal(job, 'magi2')
-      job.finishedAt = now()
-      writeJson(this.jobFile(job.id), job)
-      // One final (Create): the one take's finish starts as soon as the take is done
-      if (job.kind === 'previews' && job.status === 'success' && job.plan?.autoFinish && !job.autoFinishJob && !job.autoFinishError) {
-        try {
-          const f = await this.finishCandidate({ jobId: job.id, ...job.plan.autoFinish })
-          job.autoFinishJob = f.id
-        } catch (err) {
-          job.autoFinishError = err.message
-        }
-        writeJson(this.jobFile(job.id), job)
-      }
-      // a finish whose enhancer is SeedVR2: its enhance step starts as soon as the finish is done
-      if (job.kind === 'finish' && job.status === 'success' && job.plan?.finish?.enhancer === 'seedvr2' && !job.enhanceJob) {
-        try {
-          const e = await this.enhanceFinal({ jobId: job.id, engine: 'seedvr2', resolution: job.plan.finish.enhanceResolution, detail: job.plan.finish.enhanceDetail || 0 })
-          job.enhanceJob = e.id
-        } catch (err) {
-          job.enhanceError = err.message
-        }
-        writeJson(this.jobFile(job.id), job)
-      }
-      return this.publicJob(job)
-    }
+    if (h) return this.settleJob(job, h)
     const q = await this.comfy.queue()
     if (q.queue_running.some((i) => i[1] === job.promptId)) job.status = 'running'
     else {
       const pos = q.queue_pending.findIndex((i) => i[1] === job.promptId)
+      // its ComfyUI forgot it (a new cloud pod or container), but its files may be on the volume (volumerescue.js)
+      if (pos < 0) {
+        const found = await this.fromVolumeFor(job)
+        if (found) return this.settleJob(job, found)
+      }
       if (pos < 0 && (await this.lostByComfy(job))) return this.publicJob(job)
       if (pos < 0 && job.lostCheck) return this.refreshJob(id) // it finished between the two questions
       job.status = pos >= 0 ? 'queued' : job.status
       job.queuePosition = pos >= 0 ? pos + 1 + q.queue_running.length : undefined
     }
     return this.publicJob({ ...job, progress: this.progress.get(job.promptId) })
+  }
+
+  // A finished render, from ComfyUI's history entry for it (or one rebuilt from the files it saved: fromVolumeFor).
+  async settleJob(job, h) {
+    const msgs = h.status?.messages || []
+    const err = msgs.find((m) => m[0] === 'execution_error')
+    const interrupted = msgs.find((m) => m[0] === 'execution_interrupted')
+    job.status = err ? 'error' : interrupted ? 'cancelled' : h.status?.status_str === 'success' ? 'success' : 'error'
+    if (err) job.error = explainRenderError(`${err[1].node_type}: ${err[1].exception_message}`).slice(0, 1200)
+    const t = msgs.filter((m) => ['execution_start', 'execution_success', 'execution_error'].includes(m[0])).map((m) => m[1].timestamp)
+    if (t.length > 1) job.seconds = Math.round((t.at(-1) - t[0]) / 1000)
+    job.outputs = this.collectOutputs(job, h.outputs || {})
+    if (job.plan?.engine === SEEDANCE) await this.keepLocal(job)
+    if (job.plan?.engine === MAGI) await this.keepLocal(job, 'magi2')
+    job.finishedAt = now()
+    writeJson(this.jobFile(job.id), job)
+    // One final (Create): the one take's finish starts as soon as the take is done
+    if (job.kind === 'previews' && job.status === 'success' && job.plan?.autoFinish && !job.autoFinishJob && !job.autoFinishError) {
+      try {
+        const f = await this.finishCandidate({ jobId: job.id, ...job.plan.autoFinish })
+        job.autoFinishJob = f.id
+      } catch (err) {
+        job.autoFinishError = err.message
+      }
+      writeJson(this.jobFile(job.id), job)
+    }
+    // a finish whose enhancer is SeedVR2: its enhance step starts as soon as the finish is done
+    if (job.kind === 'finish' && job.status === 'success' && job.plan?.finish?.enhancer === 'seedvr2' && !job.enhanceJob) {
+      try {
+        const e = await this.enhanceFinal({ jobId: job.id, engine: 'seedvr2', resolution: job.plan.finish.enhanceResolution, detail: job.plan.finish.enhanceDetail || 0 })
+        job.enhanceJob = e.id
+      } catch (err) {
+        job.enhanceError = err.message
+      }
+      writeJson(this.jobFile(job.id), job)
+    }
+    return this.publicJob(job)
+  }
+
+  // A cloud render ComfyUI no longer knows (its history went with the old pod or container): its saved files, looked
+  // for on the volume by the names its graph gave them (job.saves, from comfy.js submit), as a history entry, or
+  // null. Only on the person's own cloud: this PC's ComfyUI keeps its files where they always were, and Comfy Cloud
+  // isn't ComfyUI's queue. Never wakes a sleeping GPU (Comfy.lookFile has no waker).
+  async fromVolumeFor(job) {
+    if (job.where !== 'cloud' || !this.comfy.remote || this.comfy.hosted || !job.saves?.length) return null
+    const outputs = await fromVolume(job.saves, (f) => this.comfy.lookFile(f), { since: job.createdAt }).catch(() => null)
+    if (!outputs) return null
+    job.note = 'Found on your cloud storage: ComfyUI had restarted, so it no longer listed this render.'
+    job.rescued = true
+    return { status: { status_str: 'success', messages: [] }, outputs }
   }
 
   // A job that is neither in ComfyUI's queue nor in its history: ComfyUI restarted (or its queue was cleared) before
@@ -2023,8 +2045,9 @@ export class Studio {
     const { previewPlan, ...rest } = job
     // a failed job also says what went wrong in plain words (failures.js); job.error stays as ComfyUI wrote it
     const explain = job.status === 'error' && job.error ? explainFailure(job.error, { where: job.where, kind: job.kind }) : null
-    // the request goes out whole: the shot page shows its prompt in full
-    return { ...rest, ...(explain ? { explain } : {}), plan: { resolved: job.plan?.resolved, request: job.plan?.request, finish: job.plan?.finish, asked: job.plan?.asked, enhance: job.plan?.enhance, engine: job.plan?.engine, payer: job.plan?.payer, refs: job.plan?.refs, autoFinish: job.plan?.autoFinish } }
+    // the request goes out whole: the shot page shows its prompt in full; cost: what a paid run was charged (the queue
+    // and the Library read it)
+    return { ...rest, ...(explain ? { explain } : {}), plan: { resolved: job.plan?.resolved, request: job.plan?.request, finish: job.plan?.finish, asked: job.plan?.asked, enhance: job.plan?.enhance, engine: job.plan?.engine, payer: job.plan?.payer, refs: job.plan?.refs, autoFinish: job.plan?.autoFinish, cost: job.plan?.cost } }
   }
 
   listJobs(projectId) {

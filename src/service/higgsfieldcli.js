@@ -165,10 +165,16 @@ export class HiggsfieldPlan {
     return credits
   }
 
-  // No retries: a second try could be a second charge. Returns the job id.
+  // No retries: a second try could be a second charge. Returns the job id. A failure other than "not signed in" may
+  // still have started the job (the CLI timed out, or printed no id): err.sendState = 'maybe', so nobody sends it
+  // again (queue.js).
   async create(params, model = 'magi_2') {
-    const ids = jobIdsOf(await this.run(['generate', 'create', model, ...params], { timeout: 600000 }))
-    if (!ids.length) throw new Error('Higgsfield’s CLI didn’t say which job it started. Check your Higgsfield library before trying again.')
+    const out = await this.run(['generate', 'create', model, ...params], { timeout: 600000 }).catch((err) => {
+      if (!['signed_out', 'no_workspace', 'no_cli', 'no_credit', 'model_unavailable'].includes(err.code)) err.sendState = 'maybe'
+      throw err
+    })
+    const ids = jobIdsOf(out)
+    if (!ids.length) throw Object.assign(new Error('Higgsfield’s CLI didn’t say which job it started. Check your Higgsfield library before trying again.'), { sendState: 'maybe' })
     return ids[0]
   }
 
