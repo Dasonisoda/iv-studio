@@ -23,14 +23,15 @@ import { checkSetup, comboOptions, fileBase, markNotUsed, modelFileMap, whyUnrea
 import { comfyPlace, installPacks, missingPacks, packsNeedingRuntime, packsOutdated } from './nodepacks.js'
 import { checkUpdates, copySnapshot, MANAGER_PACK, packFolders, readRecord, reenable, restart, undo, update, writeRecord } from './comfyupdate.js'
 import { comfyUp, isDesktopLauncher, isLocalUrl } from './comfylauncher.js'
-import { finalFrom, finalGraph, graphProblems, modelsIn, NODES as SEEDANCE_NODES, planSeedance, tiersIn, SEEDANCE, seedanceGraph, seedanceMentions, sizeOf, takesFrom, FINAL_FROM_DRAFT } from './seedance.js'
-import { infoFor, priceGraph } from './pricing.js'
+import { finalFrom, finalGraph, graphProblems, modelsIn, NODES as SEEDANCE_NODES, planSeedance, tiersIn, SEEDANCE, SEEDANCE_HF, seedanceCliParams, seedanceGraph, seedanceMentions, sizeOf, takesFrom, FINAL_FROM_DRAFT } from './seedance.js'
+import { checkSpend, infoFor, priceGraph } from './pricing.js'
 import { writeSeedance } from './seedwriter.js'
 import { REFINE_DEFAULTS, refineGraph } from './h3refine.js'
 import { explainFailure } from './failures.js'
 import { FACE_DETECTOR, FACE_NODES, FACE_STRENGTHS, FACE_TURBO, PLUS_NODES, faceRefineGraph } from './facerefine.js'
 import { LTX, LTX_FILES, ltxGraph, ltxTakes, planLtx, writeLtx } from './ltx.js'
-import { MAGI, MAGI_LABEL, jobStatusOf, magiInput, magiQuote, planMagi, takeError, magiCliParams } from './magi.js'
+import { fillDefaults } from './nodeschema.js'
+import { MAGI, MAGI_LABEL, MAGI_NODES, jobStatusOf, magiGraph, magiInput, magiQuote, planMagi, takeError, magiCliParams } from './magi.js'
 import { download as hfDownload, Higgsfield } from './higgsfield.js'
 
 // A video run with no seed gets a new one each time (as pictures do); the run keeps the seed it used, so a take
@@ -118,6 +119,17 @@ export const seedvr2Batch = (resolution) =>
 // above it: facts as [label, value] rows for the viewer, a short line for its tile, the prompt as asked, and its
 // size, length, model and the time it took for sorting and filtering. Nothing is guessed: a fact the job didn't
 // record is left out.
+// A job whose takes Higgsfield runs (refreshMagi, cancelMagi): MAGI-2 on the plan or a key, Seedance 2.5 on the plan.
+// MAGI-2 on Comfy credits and Seedance on Comfy credits are ComfyUI jobs like any other.
+export const onHiggsfield = (job) => (job.plan?.engine === MAGI && job.plan.payer !== 'comfy') || (job.plan?.engine === SEEDANCE && job.plan.payer === 'plan')
+// The CLI's price doesn't depend on the references, so they're left out when asking it (it would upload them).
+const MEDIA_FLAGS = new Set(['--image-references', '--video-references', '--audio-references', '--start-image', '--end-image'])
+export function costParams(args) {
+  const out = []
+  for (let i = 0; i < args.length; i++) MEDIA_FLAGS.has(args[i]) ? i++ : out.push(args[i])
+  return out
+}
+
 export function renderFacts({ job, jobs = [], output = {}, request = {}, characters = [] }) {
   const up = (x) => jobs.find((y) => y.id === x?.parent)
   const run = job.kind === 'previews' ? job : job.kind === 'finish' ? up(job) : up(up(job))
@@ -162,7 +174,7 @@ export function renderFacts({ job, jobs = [], output = {}, request = {}, charact
   else if (e) add('Enhanced', e.engine === 'dlss' ? `DLSS 5 ${e.scale}×${e.strength != null ? `, strength ${e.strength}` : ''}${e.style && e.style !== 'Default' ? `, ${e.style}` : ''}` : `SeedVR2 ${e.resolution}p${e.detail ? `, detail ${e.detail}` : ''}`)
   if (job.seconds) add('Render time', job.seconds >= 90 ? `${Math.floor(job.seconds / 60)} min ${job.seconds % 60} s` : `${job.seconds} s`)
   const cost = job.plan?.cost
-  add('Cost', cost?.credits != null && magi ? `${cost.credits} credits on your Higgsfield plan` : cost?.usd != null ? `$${cost.usd.toFixed(2)} ${magi ? 'on your Higgsfield key' : 'of Comfy credits'}` : seedance || magi ? null : 'Free, on this PC')
+  add('Cost', cost?.credits != null && (magi || seedance) ? `${cost.credits} credits on your Higgsfield plan` : cost?.usd != null ? `$${cost.usd.toFixed(2)} ${cost.provider === 'higgsfield' ? 'on your Higgsfield key' : 'of Comfy credits'}` : seedance || magi ? null : 'Free, on this PC')
   const prompt = run?.plan?.asked?.prompt || request.prompt || null
   const tile = [width && height ? `${width}×${height}` : null, seconds ? `${Math.round(seconds)} s` : null, seedance ? 'Seedance' : magi ? 'MAGI-2' : 'H3'].filter(Boolean).join(' · ')
   return { facts, tile, prompt, model: seedance ? 'seedance' : magi ? MAGI : 'h3', width: width || null, height: height || null, duration: seconds || null, renderSeconds: job.seconds || null, cost: cost?.usd ?? null }
@@ -665,8 +677,10 @@ export class Studio {
     const { projectId, projectName, spend, ...given } = input
     const asked = withSeed(given)
     const onPlan = asked.payer === 'plan'
+    const onComfy = asked.payer === 'comfy'
     if (onPlan && !this.higgsfieldPlan()) throw Object.assign(new Error('MAGI-2 on your Higgsfield plan needs Higgsfield’s CLI, signed in: Settings → Providers → Higgsfield plan.'), { code: 'no_cli' })
-    if (!onPlan && !this.higgsfieldKey?.()) throw new Error('MAGI-2 runs on your Higgsfield API key: add it in Settings → Providers → Higgsfield API key (from open.higgsfield.ai → API keys).')
+    if (onComfy && !this.partnerKey?.()) throw new Error('MAGI-2 on Comfy credits needs your Comfy.org API key: Settings → Providers → Comfy account.')
+    if (!onPlan && !onComfy && !this.higgsfieldKey?.()) throw new Error('MAGI-2 runs on your Higgsfield API key: add it in Settings → Providers → Higgsfield API key (from open.higgsfield.ai → API keys).')
     // the length of each reference clip and sound, which Higgsfield limits (2 to 30 s, 30 s in all)
     const durations = {}
     for (const m of [...(asked.media || []).filter((x) => x.kind !== 'picture'), ...(asked.voiceLine ? [{ file: asked.voiceLine }] : [])]) {
@@ -675,6 +689,7 @@ export class Studio {
     }
     const plan = this.magiRequest(asked, durations)
     if (onPlan) return this.magiPlanPreviews(plan, asked, { projectId, projectName, spend })
+    if (onComfy) return this.magiComfyPreviews(plan, asked, { projectId, projectName, spend })
     if (!(Number(spend?.approvedUsd) + 1e-9 >= plan.cost.usd)) throw Object.assign(new Error(`MAGI-2 costs $${plan.cost.usd.toFixed(2)} on your Higgsfield key, and that hasn't been agreed. Start it from Create, which asks first.`), { code: 'spend_not_approved' })
     const character = this.characters().find((c) => c.id === plan.request.character)
     // an existing shot is checked first; a new one is made only once Higgsfield has taken a take (no empty shots)
@@ -708,7 +723,7 @@ export class Studio {
     const cli = this.higgsfieldPlan()
     const approved = Number(spend?.approvedCredits)
     if (!(approved + 1e-9 >= plan.cost.credits)) throw Object.assign(new Error(`MAGI-2 costs ${plan.cost.credits} credits on your Higgsfield plan, and that hasn't been agreed. Start it from Create, which asks first.`), { code: 'spend_not_approved' })
-    const perTake = await cli.cost(magiCliParams(plan, 1))
+    const perTake = await cli.cost(costParams(magiCliParams(plan, 1)))
     if (perTake * plan.resolved.previews > approved + 1e-9) throw Object.assign(new Error(`Higgsfield now asks ${perTake * plan.resolved.previews} credits for this, more than the ${approved} agreed. Nothing was started; check the price and try again.`), { code: 'spend_not_approved' })
     const character = this.characters().find((c) => c.id === plan.request.character)
     if (projectId) this.getProject(projectId)
@@ -729,7 +744,42 @@ export class Studio {
     return this.recordJob({ kind: 'previews', projectId: project.id, name, promptId: null, plan: { engine: MAGI, payer: 'plan', route: plan.route, request: plan.request, resolved: plan.resolved, refs: plan.refs, asked: plan.asked, notes: plan.notes, takes, cost } })
   }
 
-  // Asks Higgsfield about each take still going; a finished one is downloaded into the data folder.
+  // The Comfy route: ComfyUI's MAGI-2 partner nodes on the person's Comfy.org credits. Priced by ComfyUI and confirmed
+  // in the window like Seedance (Comfy.submit refuses a run costing more than was agreed); the takes come back from
+  // ComfyUI like Seedance's and are final as they are.
+  async magiComfyPreviews(plan, asked, { projectId, projectName, spend }) {
+    const key = this.partnerKey()
+    const character = this.characters().find((c) => c.id === plan.request.character)
+    // the price is agreed before anything is made: a refused run leaves no empty shot (Comfy.submit checks it again)
+    const quote = await this.magiBuild(plan, 'price', { stage: false })
+    checkSpend(await priceGraph(quote.graph, quote.info), spend)
+    if (projectId) this.getProject(projectId)
+    const project = projectId ? this.getProject(projectId) : this.createProject(projectName || shotName(String(asked.prompt || '').replace(/@(image|video|audio)\d+/gi, ''), character))
+    const name = `${slug(project.name)}_${project.id}_r${project.jobs.length + 1}`
+    const { graph } = await this.magiBuild(plan, name)
+    plan.asked = { prompt: asked.prompt, mode: asked.mode, character: asked.character ?? 'none', media: (asked.media || []).map((m) => ({ kind: m.kind, file: m.file || m.path })), voiceLine: asked.voiceLine || null, engine: MAGI, audio: asked.audio, payer: 'comfy' }
+    const promptId = await this.comfy.submit(graph, { api_key_comfy_org: key, iv_studio: { kind: 'previews', project: project.id, engine: MAGI } }, { spend })
+    return this.recordJob({ kind: 'previews', projectId: project.id, name, promptId, plan: { engine: MAGI, payer: 'comfy', route: plan.route, request: plan.request, resolved: plan.resolved, refs: plan.refs, asked: plan.asked, notes: plan.notes, cost: this.comfy.lastPrice || null } })
+  }
+
+  // MAGI-2's graph, with the references staged into ComfyUI (or, to price it, only named).
+  async magiBuild(plan, name, { stage = true } = {}) {
+    const put = (f) => (stage ? this.stage(f, 'magi2') : Promise.resolve(path.basename(f || '')))
+    const staged = { pictures: [], videos: [], audios: [] }
+    for (const k of Object.keys(staged)) for (const f of plan.refs[k]) staged[k].push(await put(f))
+    const cls = MAGI_NODES[plan.route]
+    const info = await infoFor(this.comfy, { a: { class_type: cls }, b: { class_type: 'SaveVideo' }, d: { class_type: 'LoadImage' }, e: { class_type: 'LoadVideo' }, f: { class_type: 'LoadAudio' } })
+    if (!info[cls]) throw new Error('This ComfyUI has no MAGI-2 nodes. MAGI-2 on Comfy credits needs a newer ComfyUI (Settings → Setup → Updates).')
+    const graph = magiGraph(plan, staged, info, name, fillDefaults)
+    if (stage) {
+      const problems = graphProblems(graph, info)
+      if (problems.length) throw new Error(`Internal graph error: ${problems.join('; ')}`)
+    }
+    return { graph, info }
+  }
+
+  // Asks Higgsfield about each take still going; a finished one is downloaded into the data folder. MAGI-2 on the
+  // plan or a key, and Seedance 2.5 on the plan, run this way (onHiggsfield).
   async refreshMagi(job) {
     const onPlan = (job.plan.payer || job.plan.request?.payer) === 'plan'
     const hf = onPlan ? this.higgsfieldPlan() : this.higgsfield()
@@ -744,7 +794,7 @@ export class Studio {
         if (s.error) t.error = String(s.error).slice(0, 500)
         if (s.status === 'completed') {
           if (!s.videoUrl) throw new Error('Higgsfield finished the take but gave no video address.')
-          const file = path.join(this.dataDir, 'magi2', `${job.name}_c${t.candidate}.mp4`)
+          const file = path.join(this.dataDir, job.plan.engine === SEEDANCE ? 'seedance' : 'magi2', `${job.name}_c${t.candidate}.mp4`)
           if (!fs.existsSync(file)) await hfDownload(s.videoUrl, file)
           t.file = file
         }
@@ -760,7 +810,7 @@ export class Studio {
     if (['success', 'error', 'cancelled'].includes(status)) {
       out.finishedAt = now()
       out.seconds = Math.max(1, Math.round((Date.parse(out.finishedAt) - Date.parse(job.createdAt)) / 1000))
-      const problems = takes.map(takeError).filter(Boolean)
+      const problems = takes.map((t) => takeError(t, job.plan.engine === SEEDANCE ? 'Seedance 2.5' : MAGI_LABEL)).filter(Boolean)
       if (problems.length) out[status === 'success' ? 'note' : 'error'] = problems.join(' ')
     }
     writeJson(this.jobFile(job.id), out)
@@ -846,9 +896,24 @@ export class Studio {
 
   // What a Seedance request (Create's form) would cost: { paid, min, max, credits, label, nodes, unknown }.
   async priceRender(asked) {
-    if (asked.engine === MAGI) return magiQuote(this.magiRequest({ ...asked, prompt: asked.prompt || 'x' }))
+    if (asked.engine === MAGI) {
+      const plan = this.magiRequest({ ...asked, prompt: asked.prompt || 'x' })
+      if (plan.request.payer !== 'comfy') return magiQuote(plan)
+      const { graph, info } = await this.magiBuild(plan, 'price', { stage: false })
+      return priceGraph(graph, info)
+    }
     if (asked.engine !== SEEDANCE) return { paid: false, label: 'Free on this PC', min: 0, max: 0, nodes: [], unknown: [] }
     const plan = this.seedanceRequest({ ...asked, prompt: asked.prompt || 'x' })
+    if (plan.request.payer === 'plan') {
+      // Higgsfield's own price, from its CLI (free to ask)
+      const cli = this.higgsfieldPlan()
+      if (!cli) throw Object.assign(new Error('Sign in to Higgsfield first: Settings → Providers → Higgsfield plan.'), { code: 'no_cli' })
+      const perTake = await cli.cost(costParams(seedanceCliParams(plan)), SEEDANCE_HF)
+      const { previews, seconds, model } = plan.resolved
+      const credits = Math.round(perTake * previews * 100) / 100
+      const words = `${credits % 1 ? credits.toFixed(1) : credits} credits`
+      return { paid: true, provider: 'higgsfield-plan', model: 'Seedance 2.5', credits, perTake, min: 0, max: 0, label: `${words} on your Higgsfield plan`, nodes: [{ title: `${model} · ${plan.request.tier} · ${seconds} s × ${previews} take${previews > 1 ? 's' : ''}`, credits }], unknown: [] }
+    }
     const { graph, info } = await this.seedanceBuild(plan, 'price', { stage: false })
     return priceGraph(graph, info)
   }
@@ -874,6 +939,7 @@ export class Studio {
     const { projectId, projectName, spend, ...given } = input
     const asked = withSeed(given)
     const plan = this.seedanceRequest(asked)
+    if (asked.payer === 'plan') return this.seedancePlanPreviews(plan, asked, { projectId, projectName, spend })
     const key = this.partnerKey?.()
     if (!key) throw new Error('Seedance runs on your Comfy.org credits: add your Comfy.org API key in Settings → Providers → Comfy account.')
     const character = this.characters().find((c) => c.id === plan.request.character)
@@ -885,6 +951,35 @@ export class Studio {
     plan.asked = { prompt: asked.prompt, mode: asked.mode, media: (asked.media || []).map((m) => ({ kind: m.kind, file: m.file || m.path })), voiceLine: asked.voiceLine || null, engine: SEEDANCE, tier: asked.tier, audio: asked.audio }
     const promptId = await this.comfy.submit(graph, { api_key_comfy_org: key, iv_studio: { kind: 'previews', project: project.id, engine: SEEDANCE } }, { spend })
     return this.recordJob({ kind: 'previews', projectId: project.id, name, promptId, plan: { ...plan, engine: SEEDANCE, cost: this.comfy.lastPrice || null } })
+  }
+
+  // Seedance 2.5 on the person's Higgsfield plan, through Higgsfield's CLI (seedance.js seedanceCliParams): priced by
+  // the CLI first (free), started only when the window agreed to at least that many credits, one CLI job per take;
+  // the takes come back like MAGI-2's (refreshMagi) and are 720p or 1080p finals.
+  async seedancePlanPreviews(plan, asked, { projectId, projectName, spend }) {
+    const cli = this.higgsfieldPlan()
+    if (!cli) throw Object.assign(new Error('Seedance 2.5 on your Higgsfield plan needs Higgsfield’s CLI, signed in: Settings → Providers → Higgsfield plan.'), { code: 'no_cli' })
+    const approved = Number(spend?.approvedCredits)
+    const perTake = await cli.cost(costParams(seedanceCliParams(plan)), SEEDANCE_HF)
+    const total = Math.round(perTake * plan.resolved.previews * 100) / 100
+    if (!(approved + 1e-9 >= total)) throw Object.assign(new Error(`Seedance 2.5 costs ${total} credits on your Higgsfield plan${Number.isFinite(approved) ? `, more than the ${approved} agreed` : ', and that hasn’t been agreed'}. Nothing was started; start it from Create, which asks first.`), { code: 'spend_not_approved' })
+    const character = this.characters().find((c) => c.id === plan.request.character)
+    if (projectId) this.getProject(projectId)
+    plan.asked = { prompt: asked.prompt, mode: asked.mode, character: asked.character ?? 'none', media: (asked.media || []).map((m) => ({ kind: m.kind, file: m.file || m.path })), voiceLine: asked.voiceLine || null, engine: SEEDANCE, tier: asked.tier, audio: asked.audio, payer: 'plan' }
+    const takes = []
+    for (let n = 1; n <= plan.resolved.previews; n++) {
+      try {
+        takes.push({ candidate: n, requestId: await cli.create(seedanceCliParams(plan), SEEDANCE_HF), status: 'queued', seed: plan.resolved.seeds[n - 1] })
+      } catch (err) {
+        if (!takes.length) throw err
+        takes.push({ candidate: n, requestId: null, status: 'failed', error: err.message, seed: plan.resolved.seeds[n - 1] })
+      }
+    }
+    const started = takes.filter((t) => t.requestId).length
+    const cost = { credits: Math.round(perTake * started * 100) / 100, provider: 'higgsfield-plan' }
+    const project = projectId ? this.getProject(projectId) : this.createProject(projectName || shotName(String(asked.prompt || '').replace(/@(image|video|audio)\d+/gi, ''), character))
+    const name = `${slug(project.name)}_${project.id}_r${project.jobs.length + 1}`
+    return this.recordJob({ kind: 'previews', projectId: project.id, name, promptId: null, plan: { engine: SEEDANCE, payer: 'plan', node: plan.node, request: plan.request, resolved: plan.resolved, refs: plan.refs, asked: plan.asked, notes: plan.notes, takes, cost } })
   }
 
   seedanceFinishPlan(source, finish = {}) {
@@ -1010,8 +1105,8 @@ export class Studio {
 
   // Seedance's SaveVideo reports no file path, so its videos are copied into the data folder's seedance folder
   // (also from a remote ComfyUI), where the editor, Enhance and the Library can use them.
-  async keepLocal(job) {
-    const dir = path.join(this.dataDir, 'seedance')
+  async keepLocal(job, folder = 'seedance') {
+    const dir = path.join(this.dataDir, folder)
     for (const o of job.outputs) {
       if (o.path && fs.existsSync(o.path)) continue
       try {
@@ -1702,7 +1797,7 @@ export class Studio {
   async refreshJob(id) {
     const job = this.getJob(id)
     if (['success', 'error', 'cancelled'].includes(job.status)) return this.publicJob(job)
-    if (job.plan?.engine === MAGI) return this.refreshMagi(job)
+    if (onHiggsfield(job)) return this.refreshMagi(job)
     let h
     try {
       h = (await this.comfy.history(job.promptId))[job.promptId]
@@ -1719,6 +1814,7 @@ export class Studio {
       if (t.length > 1) job.seconds = Math.round((t.at(-1) - t[0]) / 1000)
       job.outputs = this.collectOutputs(job, h.outputs || {})
       if (job.plan?.engine === SEEDANCE) await this.keepLocal(job)
+      if (job.plan?.engine === MAGI) await this.keepLocal(job, 'magi2')
       job.finishedAt = now()
       writeJson(this.jobFile(job.id), job)
       // One final (Create): the one take's finish starts as soon as the take is done
@@ -1781,7 +1877,7 @@ export class Studio {
   async cancelJob(id) {
     const job = this.getJob(id)
     if (['success', 'error', 'cancelled'].includes(job.status)) return { job: this.publicJob(job), result: 'already finished' }
-    if (job.plan?.engine === MAGI) return this.cancelMagi(job)
+    if (onHiggsfield(job)) return this.cancelMagi(job)
     const result = await this.comfy.cancel(job.promptId)
     if (result === 'removed from queue') {
       job.status = 'cancelled'
@@ -1796,6 +1892,11 @@ export class Studio {
     const list = []
     const file = (f, kind, extra = {}) => ({ kind, path: f.fullpath || null, url: this.comfy.viewUrl(f), filename: f.filename, subfolder: f.subfolder, ...extra })
     const videoOf = (o) => (o?.gifs || []).filter((f) => /\.mp4$/i.test(f.filename)).sort((a, b) => /-audio/.test(b.filename) - /-audio/.test(a.filename))[0]
+    if (job.plan?.engine === MAGI) {
+      // MAGI-2 on Comfy credits (magi.js magiGraph): take n saved by save<n>, final as it is
+      if (job.kind === 'previews') for (const t of takesFrom(outputs, job.plan.resolved.previews)) list.push(file(t.file, 'preview', { candidate: t.candidate, seed: job.plan.resolved.seeds[t.candidate - 1] }))
+      return list
+    }
     if (job.plan?.engine === SEEDANCE) {
       // Seedance 2.5 (seedance.js): its takes, each with the draft task id a 1080p finish needs, or the final
       if (job.kind === 'previews') for (const t of takesFrom(outputs, job.plan.resolved.previews)) list.push(file(t.file, 'preview', { candidate: t.candidate, seed: job.plan.resolved.seeds[t.candidate - 1], draftTaskId: t.draftTaskId }))
@@ -1917,7 +2018,7 @@ export class Studio {
     // a failed job also says what went wrong in plain words (failures.js); job.error stays as ComfyUI wrote it
     const explain = job.status === 'error' && job.error ? explainFailure(job.error, { where: job.where, kind: job.kind }) : null
     // the request goes out whole: the shot page shows its prompt in full
-    return { ...rest, ...(explain ? { explain } : {}), plan: { resolved: job.plan?.resolved, request: job.plan?.request, finish: job.plan?.finish, asked: job.plan?.asked, enhance: job.plan?.enhance, engine: job.plan?.engine, refs: job.plan?.refs, autoFinish: job.plan?.autoFinish } }
+    return { ...rest, ...(explain ? { explain } : {}), plan: { resolved: job.plan?.resolved, request: job.plan?.request, finish: job.plan?.finish, asked: job.plan?.asked, enhance: job.plan?.enhance, engine: job.plan?.engine, payer: job.plan?.payer, refs: job.plan?.refs, autoFinish: job.plan?.autoFinish } }
   }
 
   listJobs(projectId) {

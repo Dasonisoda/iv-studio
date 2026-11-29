@@ -55,9 +55,20 @@ ok('every online model carries characters as their pictures, like Seedance', () 
 ok('only the routes set up are offered', () => {
   assert.deepEqual(readyRoutes('magi2', none), [])
   assert.deepEqual(readyRoutes('magi2', { ...none, hfKey: true }).map((r) => r.payer), ['key'])
-  assert.deepEqual(readyRoutes('magi2', all).map((r) => r.payer), ['plan', 'key'])
-  assert.deepEqual(readyRoutes('seedance', all).map((r) => r.provider), ['comfy'])
+  assert.deepEqual(readyRoutes('magi2', all).map((r) => r.payer), ['plan', 'key', 'comfy'])
+  assert.deepEqual(readyRoutes('magi2', { ...none, account: { hasKey: true } }).map((r) => r.payer), ['comfy'])
+  assert.deepEqual(readyRoutes('seedance', all).map((r) => r.provider), ['comfy', 'hf-plan'])
+  assert.deepEqual(readyRoutes('seedance', { ...none, hfPlan: { signedIn: true } }).map((r) => r.payer), ['plan'])
   assert.deepEqual(readyRoutes('seedance', none), [])
+})
+
+ok('both online models run on either provider; Seedance has no API-key route', () => {
+  for (const id of ['magi2', 'seedance']) {
+    const providers = modelOf(id).routes.map((r) => r.provider)
+    assert.ok(providers.includes('comfy'), `${id} on Comfy`)
+    assert.ok(providers.includes('hf-plan'), `${id} on Higgsfield`)
+  }
+  assert.ok(!modelOf('seedance').routes.some((r) => r.provider === 'hf-key'))
 })
 
 ok('the route asked for wins when set up, else the first that is, else none', () => {
@@ -80,15 +91,16 @@ ok('while providers are still being read it says so, not "Add a provider"', () =
   assert.match(routeLine('magi2', unknown), /Checking/)
   assert.ok(!stillChecking('magi2', none))
   assert.ok(!stillChecking('magi2', { ...unknown, hfKey: true }))
-  assert.match(routeLine('magi2', none), /^Add a provider · My Higgsfield plan or Higgsfield API key$/)
-  assert.match(routeLine('magi2', all), /^Ready · My Higgsfield plan or Higgsfield API key$/)
-  assert.match(routeLine('seedance', all), /^Ready · Comfy credits$/)
+  assert.match(routeLine('magi2', none), /^Add a provider · My Higgsfield plan, Higgsfield API key or Comfy credits$/)
+  assert.match(routeLine('magi2', all), /^Ready · My Higgsfield plan, Higgsfield API key or Comfy credits$/)
+  assert.match(routeLine('seedance', all), /^Ready · Comfy credits or My Higgsfield plan$/)
+  assert.match(routeLine('seedance', { ...none, account: { hasKey: true } }), /^Ready · Comfy credits$/)
   assert.match(routeLine('ltx', none), /^Ready · on this PC/)
 })
 
 ok('"Add a provider" lists every provider the model runs on', () => {
-  assert.deepEqual(providersFor('magi2').map((p) => p.id), ['hf-plan', 'hf-key'])
-  assert.deepEqual(providersFor('seedance').map((p) => p.id), ['comfy'])
+  assert.deepEqual(providersFor('magi2').map((p) => p.id), ['hf-plan', 'hf-key', 'comfy'])
+  assert.deepEqual(providersFor('seedance').map((p) => p.id), ['comfy', 'hf-plan'])
   assert.deepEqual(providersFor('h3'), [])
 })
 

@@ -73,6 +73,9 @@ export function planSeedance(request, characters = [], { face = null, pictures: 
   const errors = []
   const tier = SEEDANCE_TIERS[r.tier]
   if (!tier) errors.push(`Unknown Seedance quality "${r.tier}". Use ${Object.keys(SEEDANCE_TIERS).join(', ')}.`)
+  // who runs it: the person's Comfy.org credits (ComfyUI's ByteDance nodes, the default) or their Higgsfield plan
+  if (r.payer === 'key') errors.push('Higgsfield’s API doesn’t offer Seedance 2.5 yet. Use your Higgsfield plan or your Comfy account.')
+  else if (r.payer === 'plan' && tier && !SEEDANCE_HF_TIERS.includes(r.tier)) errors.push('On your Higgsfield plan, Seedance 2.5 makes 720p or 1080p takes.')
   if (!['text', 'reference', 'frames', 'continue'].includes(r.mode)) errors.push(`Unknown mode "${r.mode}".`)
   if (!SEEDANCE_RATIOS.includes(r.aspect)) errors.push(`Seedance makes ${SEEDANCE_RATIOS.join(', ')}.`)
   const seconds = Math.round(Number(r.seconds))
@@ -185,6 +188,29 @@ export function seedanceGraph(plan, staged, info, name) {
     if (resolved.draft) g[`tid${k}`] = { class_type: 'PreviewAny', inputs: { source: [`take${k}`, 1] }, _meta: { title: `draft task ${k}` } }
   }
   return g
+}
+
+// Seedance 2.5 on the person's Higgsfield plan (higgsfieldcli.js, Higgsfield's job type seedance_2_5): the same plan as
+// on ComfyUI (so a character's pictures, roles and look come along the same way), as CLI params. Local files go as
+// paths: the CLI uploads them. Higgsfield's Seedance has no seed, and no Draft or Flash tier here: its takes are 720p
+// or 1080p finals. Higgsfield's API doesn't list Seedance 2.5 (2026-11-29), so there is no API-key route for it.
+export const SEEDANCE_HF = 'seedance_2_5'
+export const SEEDANCE_HF_TIERS = ['720p', '1080p']
+export function seedanceCliParams(plan) {
+  const { request: r, refs, resolved, node } = plan
+  const a = ['--prompt', r.prompt, '--duration', String(resolved.seconds), '--resolution', SEEDANCE_TIERS[r.tier].resolution, '--generate-audio', r.audio !== false ? 'true' : 'false']
+  if (node.cls === NODES.frames) {
+    a.push('--mode', 't2v', '--aspect-ratio', 'auto', '--start-image', refs.pictures[0])
+    if (refs.pictures[1]) a.push('--end-image', refs.pictures[1])
+  } else if (node.cls === NODES.reference && node.task === 'extend') {
+    a.push('--mode', 'video_extension', '--extension-mode', 'forward', '--aspect-ratio', r.aspect, '--video-references', refs.videos[0])
+  } else if (node.cls === NODES.reference) {
+    a.push('--mode', 'omni_reference', '--aspect-ratio', r.aspect)
+    for (const f of refs.pictures) a.push('--image-references', f)
+    for (const f of refs.videos) a.push('--video-references', f)
+    for (const f of refs.audios) a.push('--audio-references', f)
+  } else a.push('--mode', 't2v', '--aspect-ratio', r.aspect)
+  return a
 }
 
 // A picked draft at 1080p: Draft to Final from the draft's task id.

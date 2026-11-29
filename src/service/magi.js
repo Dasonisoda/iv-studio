@@ -26,8 +26,12 @@ export const MAGI_REF_SECONDS = { min: 2, max: 30, total: 30 }
 export const MAGI_USD_PER_SECOND = 0.08
 // on the person's Higgsfield plan (higgsfieldcli.js): plan credits, read from the CLI before a run starts
 export const MAGI_CREDITS_PER_SECOND = 2.5
-// who pays: 'key' (an API key, dollars) or 'plan' (Higgsfield's CLI, signed in, plan credits)
-export const MAGI_PAYERS = ['plan', 'key']
+// who pays: 'plan' (Higgsfield's CLI, signed in, plan credits), 'key' (a Higgsfield API key, dollars) or 'comfy'
+// (the person's Comfy.org credits, through ComfyUI's MAGI-2 partner nodes: magiGraph)
+export const MAGI_PAYERS = ['plan', 'key', 'comfy']
+// ComfyUI's MAGI-2 partner nodes (comfy_api_nodes/nodes_magi.py) and their price per second of video (2026-11-29)
+export const MAGI_NODES = { text: 'Magi2TextToVideoApi', frames: 'Magi2ImageToVideoApi', reference: 'Magi2ReferenceToVideoApi' }
+export const MAGI_COMFY_USD_PER_SECOND = 0.1144
 export const MAGI_TAKES = { min: 1, max: 3 }
 export const ENDPOINTS = { text: 'sand/magi-2/text-to-video', frames: 'sand/magi-2/image-to-video', reference: 'sand/magi-2/reference-to-video' }
 const PROMPT_MAX = 15000
@@ -48,7 +52,7 @@ export function planMagi(request, characters = [], { face = null, pictures: own 
   if (!MAGI_RATIOS.includes(r.aspect)) errors.push(`MAGI-2 makes ${MAGI_RATIOS.join(', ')}.`)
   const seconds = Math.round(Number(r.seconds))
   if (!(seconds >= MAGI_SECONDS.min && seconds <= MAGI_SECONDS.max)) errors.push(`MAGI-2 makes ${MAGI_SECONDS.min} to ${MAGI_SECONDS.max} seconds.`)
-  if (!r.prompt?.trim() && r.mode !== 'frames') errors.push('A prompt is required.')
+  if (!r.prompt?.trim() && (r.mode !== 'frames' || r.payer === 'comfy')) errors.push(r.mode === 'frames' ? 'MAGI-2 on Comfy credits needs a few words, even from a first frame.' : 'A prompt is required.')
   const character = r.character === 'none' || !r.character ? null : characters.find((c) => c.id === r.character)
   if (r.character && r.character !== 'none' && !character) errors.push(`Unknown character "${r.character}".`)
 
@@ -143,6 +147,36 @@ export function magiCliParams(plan, n = 1) {
   return a
 }
 
+// The same takes as a ComfyUI graph, for the person's Comfy.org credits: one MAGI-2 partner node per take, each with
+// its own SaveVideo (save<n>, read back by seedance.js takesFrom). staged: the names ComfyUI knows the references by
+// (in its input folder), in the plan's order: { pictures, videos, audios }. info: /object_info for the classes used;
+// fill: nodeschema.js fillDefaults. References are named @image1, @video1, @audio1 in the prompt, in this order.
+export function magiGraph(plan, staged, info, name, fill = (def, inputs) => inputs) {
+  const { request: q, resolved } = plan
+  const cls = MAGI_NODES[plan.route]
+  const g = {}
+  const ids = { pictures: [], videos: [], audios: [] }
+  staged.pictures.forEach((f, i) => ((g[`img${i + 1}`] = { class_type: 'LoadImage', inputs: { image: f }, _meta: { title: `@image${i + 1}` } }), ids.pictures.push(`img${i + 1}`)))
+  staged.videos.forEach((f, i) => ((g[`vid${i + 1}`] = { class_type: 'LoadVideo', inputs: { file: f }, _meta: { title: `@video${i + 1}` } }), ids.videos.push(`vid${i + 1}`)))
+  staged.audios.forEach((f, i) => ((g[`aud${i + 1}`] = { class_type: 'LoadAudio', inputs: { audio: f }, _meta: { title: `@audio${i + 1}` } }), ids.audios.push(`aud${i + 1}`)))
+  for (let k = 1; k <= resolved.previews; k++) {
+    const inputs = { prompt: q.prompt, duration: resolved.seconds, aspect_ratio: q.aspect, resolution: '1080p', generate_audio: q.audio !== false, seed: resolved.seeds[k - 1] % 4294967296 }
+    if (plan.route === 'frames') {
+      inputs.first_frame = [ids.pictures[0], 0]
+      if (ids.pictures[1]) inputs.last_frame = [ids.pictures[1], 0]
+    }
+    if (plan.route === 'reference') {
+      ids.pictures.forEach((id, i) => (inputs[`reference_images.image_${i + 1}`] = [id, 0]))
+      ids.videos.forEach((id, i) => (inputs[`reference_videos.video_${i + 1}`] = [id, 0]))
+      ids.audios.forEach((id, i) => (inputs[`reference_audios.audio_${i + 1}`] = [id, 0]))
+    }
+    g[`take${k}`] = { class_type: cls, inputs: info?.[cls] ? fill(info[cls], inputs) : inputs, _meta: { title: `${MAGI_LABEL} take ${k}` } }
+    const save = { video: [`take${k}`, 0], filename_prefix: `IV Studio/magi2/${name}_take${k}`, format: 'mp4', 'format.codec': 'h264' }
+    g[`save${k}`] = { class_type: 'SaveVideo', inputs: info?.SaveVideo ? fill(info.SaveVideo, save) : save, _meta: { title: 'save' } }
+  }
+  return g
+}
+
 // What Create shows and the window confirms: the same shape as pricing.js's ComfyUI prices, with the provider named.
 export function magiQuote(plan) {
   const { previews, seconds } = plan.resolved
@@ -169,9 +203,9 @@ export function jobStatusOf(takes) {
   if (s.every((x) => ['completed', 'failed', 'nsfw', 'cancelled'].includes(x))) return s.includes('completed') ? 'success' : s.every((x) => x === 'cancelled') ? 'cancelled' : 'error'
   return s.some((x) => x === 'in_progress' || x === 'completed') ? 'running' : 'queued'
 }
-export function takeError(t) {
+export function takeError(t, label = MAGI_LABEL) {
   if (t.status === 'nsfw') return `Take ${t.candidate}: Higgsfield's moderation stopped it (no charge).`
-  if (t.status === 'failed') return `Take ${t.candidate}: MAGI-2 failed${t.error ? ` (${String(t.error).slice(0, 300)})` : ''} (no charge).`
+  if (t.status === 'failed') return `Take ${t.candidate}: ${label} failed${t.error ? ` (${String(t.error).slice(0, 300)})` : ''} (no charge).`
   if (t.status === 'cancelled') return `Take ${t.candidate}: cancelled.`
   return null
 }

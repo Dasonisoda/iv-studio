@@ -37,8 +37,15 @@ if (a === 'auth' && b === 'login') {
 if (a === 'workspace' && b === 'list') out([{ id: 'ws-1111-2222', name: null, plan_type: 'ultra', credits: st.credits, is_selected: !!st.workspace, user_role: 'owner' }])
 if (a === 'workspace' && b === 'set') (st.workspace = c), save(), process.stdout.write(`Selected workspace: ${c}\n`), process.exit(0)
 if (a === 'account' && b === 'status') out({ credits: st.credits, email: 'someone@example.com', subscription_plan_type: 'ultra' })
-if (a === 'generate' && b === 'cost' && c === 'magi_2') out({ credits: (st.pricePerSecond ?? 2.5) * Number(flag('duration') || 5) })
-if (a === 'generate' && b === 'create' && c === 'magi_2') {
+// Seedance 2.5 (seedance_2_5): Higgsfield's prices on 2026-11-29, 7 credits a second at 720p and 16 at 1080p
+const SEEDANCE_RATE = { '480p': 3, '720p': 7, '1080p': 16, '4k': 32 }
+const priceOf = (model) => (model === 'seedance_2_5' ? (st.seedanceRate ?? SEEDANCE_RATE)[flag('resolution') || '720p'] : st.pricePerSecond ?? 2.5) * Number(flag('duration') || 5)
+if (a === 'generate' && b === 'cost' && ['magi_2', 'seedance_2_5'].includes(c)) {
+  // like the real CLI, a price never needs the media (and the stand-in refuses to be handed any)
+  if (args.some((x) => /^--(start-image|end-image|image-references|video-references|audio-references)$/.test(x))) fail('cost was given media')
+  out({ credits: priceOf(c) })
+}
+if (a === 'generate' && b === 'create' && ['magi_2', 'seedance_2_5'].includes(c)) {
   if (st.refuse) fail(st.refuse)
   for (const k of ['start-image', 'end-image', 'image-references', 'video-references', 'audio-references']) {
     args.forEach((x, i) => {
@@ -47,8 +54,9 @@ if (a === 'generate' && b === 'create' && c === 'magi_2') {
   }
   const id = `job-${String(st.next++).padStart(4, '0')}-aaaa-bbbb`
   st.jobs[id] = { asks: 0, plan: st.plan || ['queued', 'in_progress', 'completed'] }
-  st.credits -= (st.pricePerSecond ?? 2.5) * Number(flag('duration') || 5)
-  out([{ id, job_type: 'magi_2', status: 'queued' }])
+  st.credits -= priceOf(c)
+  st.created = [...(st.created || []), { model: c, args: [...args] }]
+  out([{ id, job_type: c, status: 'queued' }])
 }
 if (a === 'generate' && b === 'get') {
   const j = st.jobs[c]

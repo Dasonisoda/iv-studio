@@ -125,12 +125,13 @@ export function comfyPill(a) {
 // ({ approvedUsd, unknownOk }), or null when the person says no. Free graphs pass straight through.
 export async function confirmSpend(price, { what = 'this run' } = {}) {
   if (!price?.paid) return { approvedUsd: 0 }
-  // MAGI-2 on the person's Higgsfield plan (magi.js magiQuote, higgsfieldcli.js): plan credits, through Higgsfield's CLI
+  // MAGI-2 or Seedance 2.5 on the person's Higgsfield plan (magi.js magiQuote, studio.js priceRender): plan credits,
+  // through Higgsfield's CLI
   if (price.provider === 'higgsfield-plan') {
     const plan = await window.ivstudio.settings.higgsfieldPlan().catch(() => null)
     const words = (n) => `${n % 1 ? n.toFixed(1) : n} credits`
     const short = Number.isFinite(plan?.credits) && plan.credits < price.credits
-    const message = [`This runs MAGI-2 on your Higgsfield plan (${what}), through Higgsfield’s own app. It uses 2.5 credits a second of video, sound included.`, 'IV Studio asks Higgsfield for the price again just before it starts, and stops if it went up. A take can’t be stopped once it has started.'].join('\n')
+    const message = [`This runs ${price.model || 'MAGI-2'} on your Higgsfield plan (${what}), through Higgsfield’s own CLI. ${price.model ? 'The price is Higgsfield’s own, asked just now.' : 'It uses 2.5 credits a second of video, sound included.'}`, 'IV Studio asks Higgsfield for the price again just before it starts, and stops if it went up. A take can’t be stopped once it has started.'].join('\n')
     const details = [...price.nodes.map((nd) => [nd.title, words(nd.credits)]), ['Total', price.label], ['Your plan', Number.isFinite(plan?.credits) ? `${Math.floor(plan.credits).toLocaleString()} credits${short ? ', not enough' : ''}` : 'not known']]
     const yes = await ask({ kicker: 'Plan credits', title: `Spend ${words(price.credits)} on Higgsfield?`, message, details, confirm: `Run it · ${words(price.credits)}` })
     return yes ? { approvedCredits: price.credits, provider: 'higgsfield-plan' } : null

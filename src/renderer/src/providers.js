@@ -17,6 +17,7 @@ export const PROVIDERS = {
   comfy: {
     name: 'Comfy account',
     short: 'Comfy credits',
+    tab: 'Comfy credits',
     what: 'Your Comfy.org credits, spent by ComfyUI’s paid partner nodes.',
     ready: (s) => !!s.account?.hasKey,
     known: (s) => s.account != null
@@ -24,6 +25,7 @@ export const PROVIDERS = {
   'hf-plan': {
     name: 'Higgsfield plan',
     short: 'My Higgsfield plan',
+    tab: 'Higgsfield plan',
     what: 'Your Higgsfield plan’s credits, through Higgsfield’s own CLI, signed in with your account.',
     ready: (s) => !!s.hfPlan?.signedIn,
     known: (s) => s.hfPlan != null
@@ -31,13 +33,16 @@ export const PROVIDERS = {
   'hf-key': {
     name: 'Higgsfield API key',
     short: 'Higgsfield API key',
+    tab: 'Higgsfield key',
     what: 'Dollars on a pay-as-you-go Higgsfield API key (open.higgsfield.ai).',
     ready: (s) => !!s.hfKey,
     known: (s) => s.hfKey != null
   }
 }
 
-// route.payer is what the service reads (Create's form.payer); a local model has no provider.
+// route.payer is what the service reads (Create's form.payer); a local model has no provider. Both online models run on
+// either provider (Matthew, 2026-11-29): MAGI-2 and Seedance 2.5 on a Comfy account or on Higgsfield. Seedance 2.5 has
+// no API-key route: Higgsfield's API doesn't list it (2026-11-29).
 export const MODELS = [
   { id: 'h3', name: 'MiniMax H3', note: 'On this PC · free', local: true, characters: 'lora', routes: [] },
   {
@@ -47,10 +52,20 @@ export const MODELS = [
     characters: 'pictures',
     routes: [
       { payer: 'plan', provider: 'hf-plan' },
-      { payer: 'key', provider: 'hf-key' }
+      { payer: 'key', provider: 'hf-key' },
+      { payer: 'comfy', provider: 'comfy' }
     ]
   },
-  { id: 'seedance', name: 'Seedance 2.5', note: 'Up to 30 pictures, clips and sounds, 4 to 30 s', characters: 'pictures', routes: [{ payer: 'comfy', provider: 'comfy' }] },
+  {
+    id: 'seedance',
+    name: 'Seedance 2.5',
+    note: 'Up to 30 pictures, clips and sounds, 4 to 30 s',
+    characters: 'pictures',
+    routes: [
+      { payer: 'comfy', provider: 'comfy' },
+      { payer: 'plan', provider: 'hf-plan' }
+    ]
+  },
   { id: 'ltx', name: 'LTX 2.5', note: 'Quick takes with sound, good for cartoons', local: true, characters: 'first-frame', routes: [] }
 ]
 
@@ -91,9 +106,12 @@ export function routeLine(id, status = {}) {
   if (m.local) return 'Ready · on this PC, free'
   const ready = readyRoutes(id, status)
   if (stillChecking(id, status)) return 'Checking your providers…'
-  if (ready.length) return `Ready · ${ready.map((r) => PROVIDERS[r.provider].short).join(' or ')}`
-  return `Add a provider · ${m.routes.map((r) => PROVIDERS[r.provider].short).join(' or ')}`
+  if (ready.length) return `Ready · ${orList(ready.map((r) => PROVIDERS[r.provider].short))}`
+  return `Add a provider · ${orList(m.routes.map((r) => PROVIDERS[r.provider].short))}`
 }
+
+// "a", "a or b", "a, b or c"
+export const orList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}` : xs[0] || '')
 
 // How a model carries the person's characters, in a few words for the picker.
 export function characterLine(id) {

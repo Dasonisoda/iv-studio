@@ -157,16 +157,17 @@ export class HiggsfieldPlan {
     })
   }
 
-  async cost(params) {
-    const r = await this.run(['generate', 'cost', 'magi_2', ...params], { timeout: 60000 })
+  // model: Higgsfield's job type (magi_2, or seedance_2_5 for Seedance 2.5)
+  async cost(params, model = 'magi_2') {
+    const r = await this.run(['generate', 'cost', model, ...params], { timeout: 60000 })
     const credits = Number(r?.credits)
     if (!Number.isFinite(credits)) throw new Error('Higgsfield’s CLI gave no price.')
     return credits
   }
 
   // No retries: a second try could be a second charge. Returns the job id.
-  async create(params) {
-    const ids = jobIdsOf(await this.run(['generate', 'create', 'magi_2', ...params], { timeout: 600000 }))
+  async create(params, model = 'magi_2') {
+    const ids = jobIdsOf(await this.run(['generate', 'create', model, ...params], { timeout: 600000 }))
     if (!ids.length) throw new Error('Higgsfield’s CLI didn’t say which job it started. Check your Higgsfield library before trying again.')
     return ids[0]
   }

@@ -15,7 +15,7 @@ import { pretty as refmodTitle, RefModIcon, RefModPicker } from './CharacterSour
 import { lintSeedance } from '../../../service/seedlint'
 import { confirmSpend, credits, dollars, useAccount } from './ComfyAccount'
 import { openProviders, useHiggsfieldPlan } from './Providers'
-import { characterLine, hasRoute, modelOf, MORE_MODELS, PROVIDERS, pickRoute, providersFor, readyRoutes, routeLine, stillChecking } from '../providers'
+import { characterLine, hasRoute, modelOf, MORE_MODELS, orList, PROVIDERS, pickRoute, providersFor, readyRoutes, routeLine, stillChecking } from '../providers'
 import { SpeedRow } from './Speed'
 import { finishFor, previewFor, savedPreviewMp, savedSpeed, speedOf } from '../../../service/speed'
 import Starters from './Starters'
@@ -342,7 +342,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
     // "Same as photo": the picture's size, and the standard aspect nearest it for everything that files shots by aspect
     const shape = photo ? { photoSize: photo, aspect: nearestAspect(photo) } : {}
     // a Continue shot made here hunts takes and gets the full finish (plan.js continueFull)
-    return { ...r, seed: r.seed === '' || r.seed == null ? undefined : r.seed, ...auto, ...shape, ...(r.mode === 'continue' && !['seedance', 'magi2'].includes(r.engine) ? { continueFull: true } : {}), speed: oneFinal ? undefined : speedOfForm(form) || undefined, character: r.character ?? 'none', payer: r.engine === 'magi2' ? r.payer || 'plan' : undefined, with: ['seedance', 'magi2'].includes(r.engine) ? undefined : (r.with || []).filter((id) => id !== r.character), media: r.media.map((m) => ({ kind: m.kind, file: m.path, ...(m.softMouth ? { softMouth: true } : {}) })) }
+    return { ...r, seed: r.seed === '' || r.seed == null ? undefined : r.seed, ...auto, ...shape, ...(r.mode === 'continue' && !['seedance', 'magi2'].includes(r.engine) ? { continueFull: true } : {}), speed: oneFinal ? undefined : speedOfForm(form) || undefined, character: r.character ?? 'none', payer: r.engine === 'magi2' ? r.payer || 'plan' : r.engine === 'seedance' ? r.payer || 'comfy' : undefined, with: ['seedance', 'magi2'].includes(r.engine) ? undefined : (r.with || []).filter((id) => id !== r.character), media: r.media.map((m) => ({ kind: m.kind, file: m.path, ...(m.softMouth ? { softMouth: true } : {}) })) }
   }, [form, photo?.width, photo?.height, oneFinal])
   const speed = request.speed || null
   // a Custom shot finishes like the saved preset (the Finish panel's default too)
@@ -371,17 +371,22 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
     window.addEventListener('iv:providers', read)
     return () => ((live = false), window.removeEventListener('iv:providers', read))
   }, [])
-  const [hfPlan] = useHiggsfieldPlan(mg || pickerOpen)
+  const [hfPlan] = useHiggsfieldPlan(web || pickerOpen)
   const provStatus = { account, hfPlan, hfKey }
   const route = web ? pickRoute(form.engine, provStatus, form.payer) : null
   const routes = web ? readyRoutes(form.engine, provStatus) : []
   const checkingProviders = web && stillChecking(form.engine, provStatus)
   const noRoute = web && !checkingProviders && !route
-  // MAGI-2's payer ('plan' or 'key') goes to the service; it follows the route that's set up
+  // the payer goes to the service ('plan', 'key' or 'comfy'); it follows the route that's set up
   useEffect(() => {
-    if (mg && route && form.payer !== route.payer) set({ payer: route.payer })
-  }, [mg, route?.payer])
-  const payer = mg ? route?.payer || form.payer || 'plan' : form.payer
+    if (web && route && form.payer !== route.payer) set({ payer: route.payer })
+  }, [web, form.engine, route?.payer])
+  const payer = web ? route?.payer || form.payer : undefined
+  // Seedance on the Higgsfield plan makes 720p or 1080p finals (no Draft or Flash there)
+  const hfSeedance = sd && route?.provider === 'hf-plan'
+  useEffect(() => {
+    if (hfSeedance && !['720p', '1080p'].includes(form.tier)) set({ tier: '720p' })
+  }, [hfSeedance, form.tier])
   // for the chat: how this shot is set up so far (selection.js); the prompt's own words stay here
   const charName = characters?.find?.((c) => c.id === form.character)?.name
   useSelection(
@@ -399,7 +404,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
   // how long this hunt will take here, from this machine's own renders (src/service/timing.js)
   const [eta, setEta] = useState(null)
   useEffect(() => {
-    if (!web) return setPrice(null)
+    if (!web || !route) return setPrice(null)
     let live = true
     const t = setTimeout(() => {
       window.ivstudio.render
@@ -408,7 +413,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
         .catch(() => live && setPrice(null))
     }, 250)
     return () => ((live = false), clearTimeout(t))
-  }, [request, web])
+  }, [request, web, route?.payer])
 
   useEffect(() => {
     let live = true
@@ -670,8 +675,9 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
     return () => (alive = false)
   }, [web, r?.width, r?.height, r?.frames, r?.previews, form.steps])
   const comfyOk = setup?.items?.some((i) => i.id === 'comfyui' && i.status === 'ok')
-  // MAGI-2 runs on Higgsfield, not ComfyUI: it needs only a provider. Seedance needs ComfyUI and the Comfy account.
-  const comfyDown = !mg && setup && (sd ? !comfyOk : !setup.ready)
+  // H3 and LTX need this PC's ComfyUI ready; an online model needs a ComfyUI only on the Comfy account (its partner
+  // nodes run there), not on Higgsfield
+  const comfyDown = setup && (web ? route?.provider === 'comfy' && !comfyOk : !setup.ready)
   const blocked = comfyDown || (web && !route)
 
   // the step numbers: "What it builds on" only shows for modes that take media
@@ -679,7 +685,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
   const modeLabel = MODES.find(([id]) => id === form.mode)?.[1]
   const counts = ['picture', 'video', 'audio'].map((k) => [k, form.media.filter((m) => m.kind === k).length]).filter(([, n]) => n)
   const priceText = web && price?.paid ? (price.provider === 'higgsfield-plan' ? `${price.credits % 1 ? price.credits.toFixed(1) : price.credits} credits` : price.max - price.min > 0.005 ? `up to ${dollars(price.max)}` : `about ${dollars(price.max)}`) : ''
-  const huntLabel = busy ? 'Starting…' : errors.length && !anyway ? `Fix ${errors.length} error${errors.length > 1 ? 's' : ''} first` : web ? `${mg ? 'Make' : 'Hunt'} ${r?.previews || ''} take${r?.previews > 1 ? 's' : ''}${priceText ? ` · ${priceText}` : ''}` : oneFinal ? `Render one final · ${form.finalMp} MP` : `Hunt ${r?.previews || ''} preview${r?.previews > 1 ? 's' : ''}`
+  const huntLabel = busy ? 'Starting…' : errors.length && !anyway ? `Fix ${errors.length} error${errors.length > 1 ? 's' : ''} first` : web ? `${mg || hfSeedance ? 'Make' : 'Hunt'} ${r?.previews || ''} take${r?.previews > 1 ? 's' : ''}${priceText ? ` · ${priceText}` : ''}` : oneFinal ? `Render one final · ${form.finalMp} MP` : `Hunt ${r?.previews || ''} preview${r?.previews > 1 ? 's' : ''}`
   const canHunt = !(busy || !form.prompt.trim() || !r || blocked || (errors.length > 0 && !anyway))
 
   // Folding steps and the jump bar: each step's one-line summary, for its folded head and its chip
@@ -797,7 +803,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
       <div className="create-layout">
         <div className="create-steps">
           <section {...stepBox('kind')}>
-            <StepHead n={1} fold={foldOf('kind')} title="What kind of shot" sub={lx ? 'LTX 2.5, on this PC: quick takes with sound, good for cartoons and animation. It starts from words, or from a first frame (and a last).' : mg ? 'MAGI-2 renders 1080p takes with sound on your Higgsfield plan or API key, priced before it runs. It starts from words, your references, or a first frame (and a last).' : sd ? 'Seedance 2.5 renders on your Comfy.org credits, through ComfyUI. It starts from words, your references, a first frame, or a clip to carry on.' : 'How H3 starts: from words, from your pictures and clips, from a first frame, or carrying a video on.'} subPlain={mg ? 'MAGI-2 makes the video online, on your Higgsfield plan or key. Start from words, your own pictures, clips or sounds, or a first picture.' : sd ? 'Seedance makes the video online and uses your Comfy credits. Start from words, your own pictures or clips, a first picture, or a video to carry on.' : 'Pick how the video starts: from words, from your own pictures and clips, from a first picture, or carrying on a video.'} />
+            <StepHead n={1} fold={foldOf('kind')} title="What kind of shot" sub={lx ? 'LTX 2.5, on this PC: quick takes with sound, good for cartoons and animation. It starts from words, or from a first frame (and a last).' : mg ? 'MAGI-2 renders 1080p takes with sound on your Higgsfield plan or key, or your Comfy credits, priced before it runs. It starts from words, your references, or a first frame (and a last).' : sd ? 'Seedance 2.5 renders on your Comfy credits or your Higgsfield plan, priced before it runs. It starts from words, your references, a first frame, or a clip to carry on.' : 'How H3 starts: from words, from your pictures and clips, from a first frame, or carrying a video on.'} subPlain={mg ? 'MAGI-2 makes the video online, on your Higgsfield plan or your Comfy credits. Start from words, your own pictures, clips or sounds, or a first picture.' : sd ? 'Seedance makes the video online, on your Comfy credits or your Higgsfield plan. Start from words, your own pictures or clips, a first picture, or a video to carry on.' : 'Pick how the video starts: from words, from your own pictures and clips, from a first picture, or carrying on a video.'} />
             <ModelPicker engine={form.engine} status={provStatus} open={pickerOpen} setOpen={setPickerOpen} onPick={switchEngine} go={go} />
             <div className="mode-cards create-modes">
               {MODES.filter(([id]) => (!lx || LX_HINTS[id]) && (!mg || MG_HINTS[id])).map(([id, label, hint, plain]) => (
@@ -1117,7 +1123,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
           </section>
 
           <section {...stepBox('shape')}>
-            <StepHead n={steps.shape} fold={foldOf('shape')} title="Shape and size" sub={mg ? 'Every MAGI-2 take is 1080p and final as it is. Make one take, or up to three to pick from.' : sd ? 'Hunt with cheap Draft takes, then finish the one you pick. Or render 720p or 1080p takes straight away.' : oneFinal ? `One take, finished at ${form.finalMp} MP straight away. No previews to pick from.` : 'The previews are small and quick; the one you pick is finished at full size.'} subPlain={mg ? 'Each take is a finished full HD video. Make one, or a few to choose from.' : sd ? 'Try a few cheap rough takes first, then finish the one you like. Or make sharp 720p or 1080p takes straight away.' : oneFinal ? 'One video, made at full size straight away.' : 'You get a few small, quick versions first. The one you like is then made again at full size.'} />
+            <StepHead n={steps.shape} fold={foldOf('shape')} title="Shape and size" sub={mg ? 'Every MAGI-2 take is 1080p and final as it is. Make one take, or up to three to pick from.' : hfSeedance ? 'On your Higgsfield plan every Seedance take is 720p or 1080p and final as it is. Make one take, or up to three to pick from.' : sd ? 'Hunt with cheap Draft takes, then finish the one you pick. Or render 720p or 1080p takes straight away.' : oneFinal ? `One take, finished at ${form.finalMp} MP straight away. No previews to pick from.` : 'The previews are small and quick; the one you pick is finished at full size.'} subPlain={mg ? 'Each take is a finished full HD video. Make one, or a few to choose from.' : hfSeedance ? 'Each take is a finished 720p or 1080p video. Make one, or a few to choose from.' : sd ? 'Try a few cheap rough takes first, then finish the one you like. Or make sharp 720p or 1080p takes straight away.' : oneFinal ? 'One video, made at full size straight away.' : 'You get a few small, quick versions first. The one you like is then made again at full size.'} />
             <div className="aspect-tiles" role="radiogroup" aria-label="Aspect ratio">
               {form.mode === 'frames' && (
                 <button role="radio" aria-checked={!!form.matchPhoto} disabled={!picShape} title={picShape ? `Same as photo: the first frame's own shape, ${picShape.width} × ${picShape.height}` : 'Same as photo: add a first frame to use its shape'} className={`aspect-tile photo-tile ${form.matchPhoto ? 'on' : ''}`} onClick={() => set({ matchPhoto: true })}>
@@ -1161,7 +1167,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 <div className="create-field">
                   <span className="create-label mono">Quality</span>
                   <div className="segmented">
-                    {tiersShown.map(([id, label, hint]) => (
+                    {tiersShown.filter(([id]) => !hfSeedance || ['720p', '1080p'].includes(id)).map(([id, label, hint]) => (
                       <button key={id} className={form.tier === id ? 'on' : ''} onClick={() => set({ tier: id })} title={hint}>
                         {label}
                       </button>
@@ -1169,7 +1175,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                   </div>
                   <span className="dim small">
                     {TIERS.find(([id]) => id === form.tier)?.[2]}
-                    {tiersHere && !tiersHere.includes('flash480') && ' Seedance 2.5 Flash comes with a newer ComfyUI (Settings → Setup → Updates).'}
+                    {hfSeedance ? ' On your Higgsfield plan: 720p or 1080p, final as it is.' : tiersHere && !tiersHere.includes('flash480') && ' Seedance 2.5 Flash comes with a newer ComfyUI (Settings → Setup → Updates).'}
                   </span>
                 </div>
                 )}
@@ -1189,10 +1195,10 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                   <div className="create-field">
                     <span className="create-label mono">Pays with</span>
                     {routes.length > 1 ? (
-                      <div className="segmented" role="radiogroup" aria-label="Pays with">
+                      <div className="segmented wrap" role="radiogroup" aria-label="Pays with">
                         {routes.map((rt) => (
                           <button key={rt.payer} role="radio" aria-checked={route.payer === rt.payer} className={route.payer === rt.payer ? 'on' : ''} onClick={() => set({ payer: rt.payer })}>
-                            {PROVIDERS[rt.provider].short}
+                            {PROVIDERS[rt.provider].tab}
                           </button>
                         ))}
                       </div>
@@ -1222,8 +1228,8 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 </div>
                 <div className="create-field">
                   <span className="create-label mono">Price</span>
-                  <span className="sd-price">{noRoute ? 'Add a provider first' : price ? price.label : 'Working it out…'}</span>
-                  <span className="dim small">{mg ? (payer === 'plan' ? 'Higgsfield’s price, 2.5 credits a second, from your plan. You confirm before anything runs.' : 'Higgsfield’s price, $0.08 a second, billed to your Higgsfield key. You confirm before anything runs.') : 'ComfyUI’s own price, on your Comfy.org credits. You confirm before anything runs.'}</span>
+                  <span className="sd-price">{noRoute ? 'Add a provider first' : comfyDown ? 'Start ComfyUI to see it' : price ? price.label : 'Working it out…'}</span>
+                  <span className="dim small">{route?.provider === 'hf-plan' ? (mg ? 'Higgsfield’s price, 2.5 credits a second, from your plan.' : 'Higgsfield’s own price, from your plan.') : route?.provider === 'hf-key' ? 'Higgsfield’s price, $0.08 a second, billed to your Higgsfield key.' : 'ComfyUI’s own price, on your Comfy.org credits.'} You confirm before anything runs.</span>
                 </div>
               </div>
             )}
@@ -1445,7 +1451,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 {web && (
                   <div>
                     <dt>Price</dt>
-                    <dd>{noRoute ? 'Add a provider first' : price ? price.label : '…'}</dd>
+                    <dd>{noRoute ? 'Add a provider first' : comfyDown ? 'Start ComfyUI to see it' : price ? price.label : '…'}</dd>
                   </div>
                 )}
               </>
@@ -1484,7 +1490,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 {r.previews} {web || oneFinal ? 'take' : 'preview'}{r.previews > 1 ? 's' : ''} · {r.width} × {r.height} · {r.seconds} s · {sd ? 'Seedance 2.5' : r.model}
                 {h3 && plan.mode && plan.mode !== form.mode ? ' · References (for the @ pictures)' : ''}
               </span>
-              <span className="mono dim">{web ? (noRoute ? 'Add a provider first' : price ? price.label : 'Working out the price…') : lx ? `${r.frames} frames · finish with LTX's 2× upscale → ${plan.finish.width} × ${plan.finish.height}` : oneFinal ? `${r.frames} frames · one final at ${form.finalMp} MP → ${plan.finish.width} × ${plan.finish.height}` : `${r.frames} frames · finish at ${finishLabel(finishFor(finishSpeed, { upscale2x: setup?.caps?.upscale2x !== false }))} → ${plan.finish.width} × ${plan.finish.height}`}</span>
+              <span className="mono dim">{web ? (noRoute ? 'Add a provider first' : comfyDown ? 'Start ComfyUI to see the price' : price ? price.label : 'Working out the price…') : lx ? `${r.frames} frames · finish with LTX's 2× upscale → ${plan.finish.width} × ${plan.finish.height}` : oneFinal ? `${r.frames} frames · one final at ${form.finalMp} MP → ${plan.finish.width} × ${plan.finish.height}` : `${r.frames} frames · finish at ${finishLabel(finishFor(finishSpeed, { upscale2x: setup?.caps?.upscale2x !== false }))} → ${plan.finish.width} × ${plan.finish.height}`}</span>
             </>
           ) : (
             <span className="mono pink">{planError}</span>
@@ -1568,7 +1574,7 @@ function AddProvider({ model, go }) {
   return (
     <div className="notice add-provider">
       <p>
-        {modelOf(model).name} needs a provider: {list.map((p) => p.name).join(' or ')}. Add one in Settings → Providers, then come back. You see the price and say yes before anything is spent.
+        {modelOf(model).name} needs a provider: {orList(list.map((p) => p.name))}. Add one in Settings → Providers, then come back. You see the price and say yes before anything is spent.
       </p>
       <div className="speak-line">
         {list.map((p, i) => (
