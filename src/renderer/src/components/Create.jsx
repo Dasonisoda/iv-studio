@@ -612,6 +612,24 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
     })
   }
 
+  // Add to queue (service/queue.js): the same run, lined up to start when its lane has room, so the next idea can be
+  // written now. A paid one is quoted now and waits for its OK in the render tray (Start all); nothing is spent here.
+  const [queuing, setQueuing] = useState(false)
+  async function addToQueue() {
+    setQueuing(true)
+    try {
+      const quote = web ? await window.ivstudio.render.price(request) : null
+      const label = form.projectName.trim() || form.prompt.replace(/\s+/g, ' ').trim().slice(0, 80)
+      const item = await window.ivstudio.runQueue.add({ ...request, projectId: form.projectId || undefined, projectName: form.projectName || undefined }, { price: quote, label })
+      window.ivstudio.createMemory.saveLast('video', form).catch(() => {})
+      notify(item.paid ? 'Queued. It waits for your OK: open the render tray and press Start all.' : 'Queued. It starts as soon as ComfyUI is free.', 'info')
+    } catch (err) {
+      notify(err.message)
+    } finally {
+      setQueuing(false)
+    }
+  }
+
   async function hunt() {
     setBusy(true)
     try {
@@ -1474,9 +1492,14 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
               Add a provider
             </button>
           ) : (
-            <button className="btn btn-primary shot-card-go" disabled={!canHunt} onClick={hunt}>
-              {huntLabel}
-            </button>
+            <>
+              <button className="btn btn-primary shot-card-go" disabled={!canHunt} onClick={hunt}>
+                {huntLabel}
+              </button>
+              <button className="btn shot-card-queue" disabled={!canHunt || queuing} onClick={addToQueue} title="Line it up: it starts when its turn comes, and you can write the next one now">
+                {queuing ? 'Queuing…' : 'Add to queue'}
+              </button>
+            </>
           )}
         </aside>
       </div>
@@ -1506,9 +1529,14 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
             Add a provider
           </button>
         ) : (
-          <button className="btn btn-primary" disabled={!canHunt} onClick={hunt}>
-            {huntLabel}
-          </button>
+          <>
+            <button className="btn btn-primary" disabled={!canHunt} onClick={hunt}>
+              {huntLabel}
+            </button>
+            <button className="btn create-dock-queue" disabled={!canHunt || queuing} onClick={addToQueue} title="Line it up: it starts when its turn comes">
+              {queuing ? 'Queuing…' : 'Add to queue'}
+            </button>
+          </>
         )}
       </section>
       {editItem && <MediaEditor item={editItem} shotAspect={form.aspect} hint={editing === 'voice' ? 'Keep just the line to lip-sync. Write the same words in the prompt.' : editHint[form.mode]} onApply={applyEdit} onClose={() => setEditing(null)} notify={notify} />}

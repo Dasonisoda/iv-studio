@@ -10,6 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { confirmTotals, DEFAULT_LIMITS, laneOf, MAX_OPEN, okFor, planLimit, Queue, spendFits } from '../src/service/queue.js'
 import { fromVolume, savesOf } from '../src/service/volumerescue.js'
+import { confirmPlan, priceWords, shortLabel, statusWords, whereWords } from '../src/service/queuemath.js'
 import { HiggsfieldPlan } from '../src/service/higgsfieldcli.js'
 import { Studio } from '../src/service/studio.js'
 import { MAGI } from '../src/service/magi.js'
@@ -313,6 +314,76 @@ await ok('a run whose job was deleted is failed, not re-sent', async () => {
   assert.equal(r.q.get(a.id).status, 'failed')
   await r.q.tick()
   assert.equal(r.calls.length, 1)
+})
+
+await ok('a run whose price shows nothing can’t wait in the queue (Make asks about that first)', () => {
+  const r = rig()
+  assert.throws(() => r.q.add({ engine: SEEDANCE, prompt: 'x', previews: 1 }, { price: { paid: true, max: 1, unknown: ['Some node'] } }), /shows no price/)
+})
+
+// ---------- the window's words and the combined confirm (queuemath.js, RenderHub.jsx) ----------
+const item = (over) => ({ id: 'q1', label: 'A run', status: 'needs_ok', paid: true, takes: 1, input: { engine: SEEDANCE, payer: 'plan' }, lane: 'hf-plan', price: { credits: 35 }, ...over })
+
+await ok('each run says where it runs and what it costs in its own money', () => {
+  assert.equal(whereWords(item()), 'Higgsfield plan')
+  assert.equal(whereWords(item({ lane: 'comfyui', input: { engine: MAGI, payer: 'comfy' } })), 'Comfy credits')
+  assert.equal(whereWords(item({ lane: 'comfyui', paid: false, input: { engine: 'h3' } })), 'This PC')
+  assert.equal(priceWords(item()), '35 credits')
+  assert.equal(priceWords(item({ lane: 'comfyui', price: { max: 0.572 } })), 'up to $0.57')
+  assert.equal(priceWords(item({ paid: false })), 'Free')
+  assert.match(statusWords(item({ status: 'unsure' })), /check your account/)
+  assert.match(statusWords(item({ error: 'Higgsfield now asks 40 credits' })), /again: Higgsfield now asks 40/)
+})
+
+await ok('Start all: one row per run with its own price, a total per money, and each run’s own OK', () => {
+  const items = [
+    item({ id: 'a', label: 'The kiln', takes: 2, price: { credits: 256 } }),
+    item({ id: 'b', label: 'The wheel', input: { engine: MAGI, payer: 'plan' }, takes: 2, price: { credits: 40 } }),
+    item({ id: 'c', label: 'Rain run', lane: 'comfyui', input: { engine: MAGI, payer: 'comfy' }, price: { max: 0.572 } }),
+    item({ id: 'd', label: 'Not this one', status: 'waiting', price: { credits: 35 } }),
+    item({ id: 'e', label: 'Free', paid: false, lane: 'comfyui', input: { engine: 'h3' }, status: 'waiting', price: null })
+  ]
+  const p = confirmPlan(items, { comfyUsd: 8.69, hfCredits: 8373 })
+  assert.equal(p.title, 'Start 3 paid runs?')
+  assert.equal(p.confirm, 'Start all · up to $0.57 + 296 credits', 'two totals, never added together')
+  assert.deepEqual(p.approve, [
+    { id: 'c', spend: { approvedUsd: 0.572 } },
+    { id: 'a', spend: { approvedCredits: 256, provider: 'higgsfield-plan' } },
+    { id: 'b', spend: { approvedCredits: 40, provider: 'higgsfield-plan' } }
+  ])
+  const rows = Object.fromEntries(p.details)
+  assert.equal(rows['Comfy credits'], 'up to $0.57 in all ($8.69 left)')
+  assert.equal(rows['Higgsfield plan'], '296 credits in all (8,373 credits left)')
+  assert.equal(rows['2 · Seedance 2.5'], 'The kiln · 2 takes · 256 credits')
+  assert.equal(shortLabel('A potter lifts a glowing blue bowl out of the kiln and laughs, then turns to the window.'), 'A potter lifts a glowing blue bowl out of the kiln and…')
+  assert.equal(new Set(p.details.map(([k]) => k)).size, p.details.length, 'every row its own label')
+})
+
+await ok('Start all: a money without enough left keeps its runs waiting and says so; the others still start', () => {
+  const items = [item({ id: 'a', price: { credits: 300 } }), item({ id: 'c', lane: 'comfyui', input: { engine: MAGI, payer: 'comfy' }, price: { max: 0.572 } })]
+  const p = confirmPlan(items, { comfyUsd: 8.69, hfCredits: 120 })
+  assert.deepEqual(p.held, ['a'])
+  assert.deepEqual(p.approve.map((x) => x.id), ['c'])
+  assert.match(Object.fromEntries(p.details)['Higgsfield plan'], /not enough, these stay waiting/)
+  const none = confirmPlan([items[0]], { hfCredits: 120 })
+  assert.equal(none.approve.length, 0)
+  assert.equal(none.title, 'Not enough left to start these')
+})
+
+await ok('the window: Add to queue sends no OK; Start all OKs only after its confirm, with each run’s own', () => {
+  const src = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8')
+  const create = src('../src/renderer/src/components/Create.jsx')
+  const add = create.slice(create.indexOf('async function addToQueue'), create.indexOf('async function hunt'))
+  assert.match(add, /runQueue\.add\(/)
+  assert.doesNotMatch(add, /spend|approve/, 'adding never agrees to a price')
+  const hub = src('../src/renderer/src/components/RenderHub.jsx')
+  const start = hub.slice(hub.indexOf('async function startAll'), hub.indexOf('return (', hub.indexOf('async function startAll')))
+  assert.ok(start.indexOf('await ask(') > 0 && start.indexOf('q.approve(') > start.indexOf('await ask('), 'the OK goes only after the confirm')
+  assert.match(start, /if \(yes && plan\.approve\.length\)/)
+  const main = src('../src/main/index.js')
+  assert.match(main, /handle\('runqueue:add', \(input, opts = \{\}\) => \{\s*const item = runQueue\.add\(input, \{ price: opts\.price \|\| null, label: opts\.label \|\| null \}\)/, 'the main process takes no OK when adding')
+  const mcp = src('../src/mcp/server.js')
+  assert.doesNotMatch(mcp, /runqueue|runQueue|queue\.approve/, 'a chat has no way to OK a queued run')
 })
 
 // ---------- with the real engines: a stand-in ComfyUI and the stand-in Higgsfield CLI ----------

@@ -1,0 +1,146 @@
+// The queue's rules that need no files: lanes and their limits, which lane a run goes to, an OK's money, each item's
+// own OK and the combined confirm's sums. Shared by the service (queue.js) and the window (RenderHub.jsx, Create.jsx).
+
+export const MAX_OPEN = 30
+export const OPEN = ['needs_ok', 'waiting', 'sending', 'sent']
+export const IN_FLIGHT = ['sending', 'sent']
+export const LANES = {
+  comfyui: { name: 'ComfyUI', unit: 'runs' },
+  'hf-plan': { name: 'Higgsfield plan', unit: 'takes' },
+  'hf-key': { name: 'Higgsfield API key', unit: 'takes' }
+}
+// Videos at once per Higgsfield plan (higgsfield.ai/pricing.md, "Last updated: 2026-11-29")
+export const PLAN_VIDEOS = { free: 1, starter: 2, plus: 6, ultra: 8, team: 16, scale: 20 }
+export const planLimit = (planType) => PLAN_VIDEOS[String(planType || '').toLowerCase()] || 1
+// comfyTakes: Comfy partner-node requests at once; Comfy allows 1 to 40 by lifetime spend, 5 up to $100
+export const DEFAULT_LIMITS = { comfyui: 1, 'hf-plan': 1, 'hf-key': 1, comfyTakes: 5 }
+
+const ONLINE = ['magi2', 'seedance']
+export const takesOf = (input) => (input?.mode === 'continue' ? 1 : Math.max(1, Math.round(Number(input?.previews) || 1)))
+export const isOnline = (input) => ONLINE.includes(input?.engine)
+
+// The lane a run goes to, from Create's form
+export function laneOf(input = {}) {
+  if (input.engine === 'magi2') return input.payer === 'plan' ? 'hf-plan' : input.payer === 'comfy' ? 'comfyui' : 'hf-key'
+  if (input.engine === 'seedance') return input.payer === 'plan' ? 'hf-plan' : 'comfyui'
+  return 'comfyui'
+}
+
+// Whether an OK is in the lane's money: credits for the plan, dollars for the rest.
+export function spendFits(lane, spend) {
+  if (!spend || typeof spend !== 'object') return false
+  if (lane === 'hf-plan') return Number(spend.approvedCredits) > 0
+  return Number(spend.approvedUsd) > 0
+}
+
+// An item's own OK from its own quoted price, as Create's confirm would give it (ComfyAccount.jsx confirmSpend).
+export function okFor(item, { unknownOk = false } = {}) {
+  const p = item?.price
+  if (!item?.paid || !p) return null
+  if (item.lane === 'hf-plan') return Number(p.credits) > 0 ? { approvedCredits: Number(p.credits), provider: 'higgsfield-plan' } : null
+  if (item.lane === 'hf-key') return Number(p.max) > 0 ? { approvedUsd: Number(p.max), provider: 'higgsfield' } : null
+  return Number(p.max) > 0 ? { approvedUsd: Number(p.max), ...(unknownOk ? { unknownOk: true } : {}) } : null
+}
+
+// The combined confirm's sums, each money apart: Comfy dollars, Higgsfield key dollars, Higgsfield plan credits. Never
+// added together or converted.
+export function confirmTotals(items = []) {
+  const round = (n) => Math.round(n * 1e4) / 1e4
+  const t = { comfyUsd: 0, hfKeyUsd: 0, hfCredits: 0, free: 0, unknown: 0, items: 0 }
+  for (const it of items) {
+    t.items++
+    if (!it.paid) {
+      t.free++
+      continue
+    }
+    if (it.price?.unknown?.length) t.unknown++
+    if (it.lane === 'hf-plan') t.hfCredits += Number(it.price?.credits) || 0
+    else if (it.lane === 'hf-key') t.hfKeyUsd += Number(it.price?.max) || 0
+    else t.comfyUsd += Number(it.price?.max) || 0
+  }
+  return { ...t, comfyUsd: round(t.comfyUsd), hfKeyUsd: round(t.hfKeyUsd), hfCredits: round(t.hfCredits) }
+}
+
+// ---------- for the window ----------
+const money = (n) => `$${(Math.round(Number(n) * 100) / 100).toFixed(2)}`
+const creditWords = (n) => `${Number(n) % 1 ? Number(n).toFixed(1) : Number(n)} credits`
+// Where a run goes, in words
+export function whereWords(item) {
+  if (item.lane === 'hf-plan') return 'Higgsfield plan'
+  if (item.lane === 'hf-key') return 'Higgsfield key'
+  return isOnline(item.input) ? 'Comfy credits' : 'This PC'
+}
+export const MODEL_NAMES = { h3: 'MiniMax H3', magi2: 'MAGI-2', seedance: 'Seedance 2.5', ltx: 'LTX 2.5' }
+export const modelWords = (item) => MODEL_NAMES[item.input?.engine] || 'MiniMax H3'
+// Its price in its own money: "35 credits", "up to $0.57", "Free"
+export function priceWords(item) {
+  if (!item.paid) return 'Free'
+  const p = item.price || {}
+  if (item.lane === 'hf-plan') return Number(p.credits) > 0 ? creditWords(p.credits) : 'Price not known yet'
+  return Number(p.max) > 0 ? `${item.lane === 'comfyui' ? 'up to ' : ''}${money(p.max)}` : 'Price not known yet'
+}
+// Where it stands, in a few words
+export function statusWords(item) {
+  switch (item.status) {
+    case 'needs_ok':
+      return item.error ? `Needs your OK again: ${item.error}` : 'Waiting for your OK'
+    case 'waiting':
+      return 'Waiting its turn'
+    case 'sending':
+      return 'Starting…'
+    case 'sent':
+      return 'Started'
+    case 'done':
+      return 'Done'
+    case 'unsure':
+      return 'Not sure it started: check your account before trying again'
+    default:
+      return `Didn’t run${item.error ? `: ${item.error}` : ''}`
+  }
+}
+
+// A run's name for the confirm: whole words, about 60 characters
+export function shortLabel(label, max = 60) {
+  const t = String(label || '').replace(/\s+/g, ' ').trim()
+  if (t.length <= max) return t
+  const cut = t.slice(0, max)
+  return `${cut.slice(0, cut.lastIndexOf(' ') > max / 2 ? cut.lastIndexOf(' ') : max).replace(/[,.;:]$/, '')}…`
+}
+
+// The combined confirm for the paid runs waiting for an OK (Start all): one row per run with its own price, a total
+// per money (never added across), and what each balance allows. balances: { comfyUsd, hfCredits } when known. A money
+// whose total is more than its balance is left out: those runs keep waiting, and the confirm says so.
+// Returns { title, message, details: [[label, value]], approve: [{ id, spend }], held: [id], confirm }.
+export function confirmPlan(items = [], balances = {}) {
+  const waiting = items.filter((i) => i.paid && i.status === 'needs_ok' && okFor(i))
+  const blocks = [
+    { name: 'Comfy credits', lane: 'comfyui', total: (xs) => confirmTotals(xs).comfyUsd, words: (n) => `up to ${money(n)}`, balance: balances.comfyUsd, left: (b) => `${money(b)} left` },
+    { name: 'Higgsfield plan', lane: 'hf-plan', total: (xs) => confirmTotals(xs).hfCredits, words: creditWords, balance: balances.hfCredits, left: (b) => `${Math.floor(b).toLocaleString('en-US')} credits left` },
+    { name: 'Higgsfield key', lane: 'hf-key', total: (xs) => confirmTotals(xs).hfKeyUsd, words: money, balance: null, left: null }
+  ]
+    .map((b) => ({ ...b, items: waiting.filter((i) => i.lane === b.lane) }))
+    .filter((b) => b.items.length)
+  const details = []
+  const approve = []
+  const held = []
+  const totals = []
+  let k = 0
+  for (const b of blocks) {
+    const total = b.total(b.items)
+    const known = Number.isFinite(b.balance)
+    const short = known && b.balance < total
+    for (const it of b.items) details.push([`${++k} · ${modelWords(it)}`, `${shortLabel(it.label)} · ${it.takes} take${it.takes > 1 ? 's' : ''} · ${priceWords(it)}`])
+    details.push([`${b.name}`, `${b.words(total)} in all${known ? ` (${b.left(b.balance)})` : ''}${short ? ': not enough, these stay waiting' : ''}`])
+    if (short) held.push(...b.items.map((i) => i.id))
+    else {
+      approve.push(...b.items.map((i) => ({ id: i.id, spend: okFor(i) })))
+      totals.push(b.words(total))
+    }
+  }
+  const title = totals.length ? `Start ${approve.length} paid run${approve.length === 1 ? '' : 's'}?` : 'Not enough left to start these'
+  const message = [
+    'Each run is agreed at its own price, and IV Studio checks it again just before it starts: a run whose price went up stops and asks again. Comfy credits and Higgsfield credits are counted apart.',
+    'A take that has started can’t be stopped on Higgsfield’s plan. A run that fails is never sent again by itself.'
+  ].join('\n')
+  return { title, message, details, approve, held, confirm: totals.length ? `Start all · ${totals.join(' + ')}` : 'OK' }
+}

@@ -26,69 +26,11 @@
 // Statuses: needs_ok · waiting · sending · sent · done · failed · unsure
 import fs from 'node:fs'
 import path from 'node:path'
-
-export const MAX_OPEN = 30
-export const OPEN = ['needs_ok', 'waiting', 'sending', 'sent']
-export const IN_FLIGHT = ['sending', 'sent']
-export const LANES = {
-  comfyui: { name: 'ComfyUI', unit: 'runs' },
-  'hf-plan': { name: 'Higgsfield plan', unit: 'takes' },
-  'hf-key': { name: 'Higgsfield API key', unit: 'takes' }
-}
-// Videos at once per Higgsfield plan (higgsfield.ai/pricing.md, "Last updated: 2026-11-29")
-export const PLAN_VIDEOS = { free: 1, starter: 2, plus: 6, ultra: 8, team: 16, scale: 20 }
-export const planLimit = (planType) => PLAN_VIDEOS[String(planType || '').toLowerCase()] || 1
-// comfyTakes: Comfy partner-node requests at once; Comfy allows 1 to 40 by lifetime spend, 5 up to $100
-export const DEFAULT_LIMITS = { comfyui: 1, 'hf-plan': 1, 'hf-key': 1, comfyTakes: 5 }
+import { MAX_OPEN, OPEN, IN_FLIGHT, LANES, DEFAULT_LIMITS, takesOf, isOnline, laneOf, spendFits } from './queuemath.js'
+export { MAX_OPEN, OPEN, IN_FLIGHT, LANES, PLAN_VIDEOS, planLimit, DEFAULT_LIMITS, takesOf, isOnline, laneOf, spendFits, okFor, confirmTotals } from './queuemath.js'
 // codes an engine throws before anything is sent: the price wasn't agreed, or a provider isn't set up
 const PRICE_CODES = ['spend_not_approved', 'needs_confirm']
 const SETUP_CODES = ['no_cli', 'signed_out', 'no_workspace', 'no_key']
-
-const ONLINE = ['magi2', 'seedance']
-export const takesOf = (input) => (input?.mode === 'continue' ? 1 : Math.max(1, Math.round(Number(input?.previews) || 1)))
-export const isOnline = (input) => ONLINE.includes(input?.engine)
-
-// The lane a run goes to, from Create's form
-export function laneOf(input = {}) {
-  if (input.engine === 'magi2') return input.payer === 'plan' ? 'hf-plan' : input.payer === 'comfy' ? 'comfyui' : 'hf-key'
-  if (input.engine === 'seedance') return input.payer === 'plan' ? 'hf-plan' : 'comfyui'
-  return 'comfyui'
-}
-
-// Whether an OK is in the lane's money: credits for the plan, dollars for the rest.
-export function spendFits(lane, spend) {
-  if (!spend || typeof spend !== 'object') return false
-  if (lane === 'hf-plan') return Number(spend.approvedCredits) > 0
-  return Number(spend.approvedUsd) > 0
-}
-
-// An item's own OK from its own quoted price, as Create's confirm would give it (ComfyAccount.jsx confirmSpend).
-export function okFor(item, { unknownOk = false } = {}) {
-  const p = item?.price
-  if (!item?.paid || !p) return null
-  if (item.lane === 'hf-plan') return Number(p.credits) > 0 ? { approvedCredits: Number(p.credits), provider: 'higgsfield-plan' } : null
-  if (item.lane === 'hf-key') return Number(p.max) > 0 ? { approvedUsd: Number(p.max), provider: 'higgsfield' } : null
-  return Number(p.max) > 0 ? { approvedUsd: Number(p.max), ...(unknownOk ? { unknownOk: true } : {}) } : null
-}
-
-// The combined confirm's sums, each money apart: Comfy dollars, Higgsfield key dollars, Higgsfield plan credits. Never
-// added together or converted.
-export function confirmTotals(items = []) {
-  const round = (n) => Math.round(n * 1e4) / 1e4
-  const t = { comfyUsd: 0, hfKeyUsd: 0, hfCredits: 0, free: 0, unknown: 0, items: 0 }
-  for (const it of items) {
-    t.items++
-    if (!it.paid) {
-      t.free++
-      continue
-    }
-    if (it.price?.unknown?.length) t.unknown++
-    if (it.lane === 'hf-plan') t.hfCredits += Number(it.price?.credits) || 0
-    else if (it.lane === 'hf-key') t.hfKeyUsd += Number(it.price?.max) || 0
-    else t.comfyUsd += Number(it.price?.max) || 0
-  }
-  return { ...t, comfyUsd: round(t.comfyUsd), hfKeyUsd: round(t.hfKeyUsd), hfCredits: round(t.hfCredits) }
-}
 
 export class Queue {
   // start(input) -> the job a run makes (Studio.generatePreviews); refresh(jobId) -> that job now (Studio.refreshJob).
@@ -162,6 +104,7 @@ export class Queue {
     const paid = isOnline(clean) || !!price?.paid
     const takes = takesOf(clean)
     const lim = { ...DEFAULT_LIMITS, ...this.limits() }
+    if (price?.unknown?.length) throw new Error(`${price.unknown.join(', ')} shows no price, so this run can’t wait in the queue. Start it with Make, which asks about that first.`)
     if (lane === 'comfyui' && isOnline(clean) && takes > lim.comfyTakes)
       throw new Error(`This run has ${takes} takes, more than your Comfy account runs at once (${lim.comfyTakes}). Make fewer takes, or raise the limit in Settings → Providers.`)
     const at = this.clock()
@@ -302,7 +245,7 @@ export class Queue {
       try {
         job = await this.refresh(it.jobId)
       } catch (err) {
-        if (/no such|not found|deleted/i.test(err?.message || '')) this.save({ ...it, status: 'failed', error: 'Its run was deleted.', doneAt: this.now() })
+        if (/^No job |no such|not found|deleted/i.test(err?.message || '')) this.save({ ...it, status: 'failed', error: 'Its run was deleted.', doneAt: this.now() })
         continue
       }
       if (job?.status === 'success') this.save({ ...it, status: 'done', charged: job.plan?.cost || null, note: job.note || null, doneAt: this.now() })

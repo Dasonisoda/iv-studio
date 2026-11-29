@@ -19821,6 +19821,110 @@ html.chat-window body {
 .rm .render-tray-pill.busy .render-tray-dot {
   animation: none;
 }
+/* the queue in the tray (RenderHub.jsx QueueList): lanes, each run's price and state, Start all */
+.render-tray-queue {
+  border-bottom: 1px solid var(--line-strong);
+}
+.render-tray-queue-ok {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: rgba(var(--accent-rgb), 0.08);
+  border-bottom: 1px solid var(--line);
+}
+.render-tray-queue-ok .btn {
+  min-height: 36px;
+}
+.render-tray-lane-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  justify-content: space-between;
+  padding: 8px 12px 4px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.render-tray-held {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: baseline;
+  padding: 4px 12px 8px;
+  color: var(--paper-dim);
+}
+.render-tray-status {
+  color: var(--paper-dim);
+  overflow-wrap: anywhere;
+}
+.render-tray-row.queue-needs_ok .render-tray-status,
+.render-tray-row.queue-unsure .render-tray-status {
+  color: var(--red);
+}
+.render-tray-row.queue-done .render-tray-name {
+  color: var(--red);
+}
+.render-tray-row.queue-failed {
+  opacity: 0.65;
+}
+.render-tray-actions .lora-chip-x {
+  min-width: 28px;
+  min-height: 28px;
+}
+/* Create's Add to queue: beside Make, quieter */
+.shot-card-queue {
+  width: 100%;
+  padding: 10px;
+  margin-top: 8px;
+}
+.go-dock .create-dock-queue {
+  padding: 16px 18px;
+}
+@media (max-width: 700px) {
+  .render-tray-actions .lora-chip-x,
+  .render-tray-actions .btn,
+  .render-tray-actions .link-btn,
+  .render-tray-head .link-btn,
+  .render-tray-held .link-btn,
+  .render-tray-head .render-tray-close,
+  .render-tray-queue-ok .btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .create-dock {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .create-dock .go-info {
+    flex: 1 1 100%;
+  }
+  .create-dock .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    padding: 12px 10px;
+    white-space: normal;
+  }
+}
+/* the tray (and its ready drops) sit above Create's bottom bar instead of on its buttons */
+@media (max-width: 1359px) {
+  .app:has(.create-dock) .render-tray {
+    bottom: 96px;
+  }
+  .app:has(.create-dock) .ready-drops {
+    bottom: 142px;
+  }
+}
+@media (max-width: 700px) {
+  .app:has(.create-dock) .render-tray {
+    bottom: 150px;
+  }
+  .app:has(.create-dock) .ready-drops {
+    bottom: 196px;
+  }
+}
 
 /* Create → Shape and size → Quick finals: One final setups in one click */
 .quick-final-row {

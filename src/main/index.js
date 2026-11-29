@@ -91,6 +91,7 @@ import { afterPrompt, getBalance } from '../service/comfyaccount'
 import { budgetOf, readLedger, spentToday, startSpendDesk, todayLabel } from '../service/spending'
 import { listRecipes, removeRecipe } from '../service/recipes'
 import { Batches, batchReport, batchState } from '../service/batches'
+import { planLimit, Queue } from '../service/queue'
 import { makeDailies } from '../service/dailies'
 import { infoFor, priceGraph } from '../service/pricing'
 import { checkKey as checkComfyCloudKey, COMFY_CLOUD, summarise as summariseComfyCloud } from '../service/comfycloud'
@@ -3182,6 +3183,80 @@ app.whenReady().then(() => {
     const job = await studio.generatePreviews(request)
     pending.add(job.id)
     return job
+  })
+  // The queue (queue.js): runs lined up across this PC and the person's providers, each started as its lane has room,
+  // each with its own agreed price (multi-queue phase 2). Kept in DATA/queue, so a restart loses nothing. Only the
+  // window can OK a paid run (runqueue:approve); the MCP server has no way in.
+  let hfPlanType = null // the Higgsfield plan (ultra...), for how many takes it runs at once
+  let hfPlanAsked = 0
+  let comfyReady = null // null, or why ComfyUI can't take a queued run now
+  let queueAwake = null
+  let queueTicking = false
+  const runQueue = new Queue({
+    dir: path.join(DATA, 'queue'),
+    start: async (input) => {
+      if (!['seedance', 'magi2'].includes(input?.engine)) await freeVoices()
+      const job = await studio.generatePreviews(input)
+      pending.add(job.id)
+      // the window follows it like any render (RenderHub.jsx), without a pop-up for each
+      send('runqueue:started', job)
+      return job
+    },
+    // the pump keeps every started run fresh; the queue only reads where each one stands
+    refresh: async (id) => studio.getJob(id),
+    limits: () => ({ 'hf-plan': planLimit(hfPlanType) }),
+    ready: (lane) => (lane === 'comfyui' ? comfyReady : null),
+    onChange: (items) => send('runqueue:update', { items, lanes: runQueue.lanes() })
+  })
+  // after a restart, the runs already started are followed again
+  for (const it of runQueue.list()) if (it.status === 'sent' && it.jobId) pending.add(it.jobId)
+  async function tickQueue() {
+    if (queueTicking) return
+    queueTicking = true
+    try {
+      // the PC stays up while anything waits or runs (the screen may still turn off)
+      const busy = runQueue.busy()
+      if (busy && queueAwake === null) queueAwake = powerSaveBlocker.start('prevent-app-suspension')
+      if (!busy && queueAwake !== null) (powerSaveBlocker.stop(queueAwake), (queueAwake = null))
+      if (!busy) return
+      await runQueue.refreshAll()
+      const waiting = (lane) => runQueue.list().some((i) => i.lane === lane && i.status === 'waiting')
+      if (waiting('comfyui')) comfyReady = await studio.comfy.queue().then(
+        () => null,
+        () => 'ComfyUI isn’t answering yet. Queued runs here start once it is.'
+      )
+      if (waiting('hf-plan') && !hfPlanType && Date.now() - hfPlanAsked > 10 * 60 * 1000) {
+        hfPlanAsked = Date.now()
+        hfPlanType = (await studio.higgsfieldCli?.()?.account().catch(() => null))?.plan || null
+      }
+      await runQueue.tick()
+    } finally {
+      queueTicking = false
+    }
+  }
+  setInterval(() => tickQueue().catch(() => {}), 4000)
+  const queueState = () => ({ items: runQueue.list(), lanes: runQueue.lanes() })
+  handle('runqueue:list', () => queueState())
+  // input: Create's request for one run; opts: { price (its quote), label }. No OK here: Start all gives it.
+  handle('runqueue:add', (input, opts = {}) => {
+    const item = runQueue.add(input, { price: opts.price || null, label: opts.label || null })
+    tickQueue().catch(() => {})
+    return item
+  })
+  // [{ id, spend }] from the window's combined confirm, each run's own OK
+  handle('runqueue:approve', (list) => {
+    for (const { id, spend } of list || []) runQueue.approve(id, spend)
+    tickQueue().catch(() => {})
+    return queueState()
+  })
+  handle('runqueue:remove', (id) => (runQueue.remove(id), queueState()))
+  handle('runqueue:move', (id, by) => (runQueue.move(id, by), queueState()))
+  // a provider set up again (signed in, key added): its held lane may start again
+  handle('runqueue:resume', (lane) => (runQueue.resume(lane), tickQueue().catch(() => {}), queueState()))
+  // finished, failed and not-sure runs off the list (their shots stay)
+  handle('runqueue:clear', () => {
+    for (const it of runQueue.list()) if (['done', 'failed', 'unsure'].includes(it.status)) runQueue.remove(it.id)
+    return queueState()
   })
   handle('render:finish', async (opts) => {
     if (!['seedance', 'magi2'].includes(studio.getJob(opts.jobId)?.plan?.engine) || opts.way === 'local') await freeVoices()
