@@ -3,7 +3,7 @@ import { fileUrl } from './edit/model'
 import { againRequest, imageState, isQuiet, isRunning, jobsState, jobTitle, nextSteps, noSet, publishRenders, readyFx, readyWords, renderPopupOn as popupOn, revealMedia, setRenderPrefs, startRender, track, videoState } from '../renders'
 import { reducedMotion } from '../a11y'
 import { ask } from './Confirm'
-import { confirmPlan, LANES, modelWords, priceWords, statusWords, whereWords } from '../../../service/queuemath'
+import { confirmPlan, LANES, modelWords, priceWords, stageTone, statusTone, statusWords, whereWords } from '../../../service/queuemath'
 
 // The game only loads when someone presses Play
 const FrameHunt = lazy(() => import('./FrameHunt'))
@@ -490,7 +490,7 @@ function RenderTray({ queue, setQueue, notify, renders, onOpen, onCancel, onDism
                 <span className="render-tray-name" title={r.name}>
                   {r.name}
                 </span>
-                <span className="mono small dim">{words(r.state)}</span>
+                <span className={`tray-tag ${stageTone(r.state.stage)}`}>{words(r.state)}</span>
                 {isRunning(r) && (
                   <span className="render-tray-bar">
                     <span style={{ width: `${Math.max(4, r.state.pct || 0)}%` }} />
@@ -605,7 +605,7 @@ function QueueList({ queue, setQueue, notify }) {
                     <span className="mono small dim">
                       {modelWords(it)} · {whereWords(it)} · {priceWords(it)}
                     </span>
-                    <span className="small render-tray-status">{statusWords(it)}</span>
+                    <span className={`tray-tag render-tray-status ${statusTone(it)}`}>{statusWords(it)}</span>
                   </div>
                   <div className="render-tray-actions">
                     {lined && (

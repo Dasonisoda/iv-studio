@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { confirmTotals, DEFAULT_LIMITS, laneOf, MAX_OPEN, okFor, planLimit, Queue, spendFits } from '../src/service/queue.js'
 import { fromVolume, savesOf } from '../src/service/volumerescue.js'
-import { confirmPlan, priceWords, shortLabel, statusWords, whereWords } from '../src/service/queuemath.js'
+import { confirmPlan, priceWords, shortLabel, stageTone, statusTone, statusWords, whereWords } from '../src/service/queuemath.js'
 import { HiggsfieldPlan } from '../src/service/higgsfieldcli.js'
 import { Studio } from '../src/service/studio.js'
 import { MAGI } from '../src/service/magi.js'
@@ -333,6 +333,19 @@ await ok('each run says where it runs and what it costs in its own money', () =>
   assert.equal(priceWords(item({ paid: false })), 'Free')
   assert.match(statusWords(item({ status: 'unsure' })), /check your account/)
   assert.match(statusWords(item({ error: 'Higgsfield now asks 40 credits' })), /again: Higgsfield now asks 40/)
+})
+
+await ok('the tray colours each state: finished is green, never red; red only when something went wrong', () => {
+  assert.equal(statusTone(item({ status: 'done' })), 'ok')
+  assert.equal(stageTone('done'), 'ok')
+  assert.equal(statusTone(item({ status: 'sent' })), 'busy')
+  assert.equal(statusTone(item({ status: 'needs_ok' })), 'ask')
+  assert.equal(statusTone(item({ status: 'waiting' })), 'idle')
+  for (const status of ['failed', 'unsure']) assert.equal(statusTone(item({ status })), 'bad')
+  assert.equal(stageTone('failed'), 'bad')
+  const css = fs.readFileSync(new URL('../src/renderer/src/studio.css', import.meta.url), 'utf8')
+  assert.doesNotMatch(css, /done \.render-tray-name \{\s*color: var\(--red\)/)
+  assert.match(css, /\.tray-tag\.ok \{\s*--t: #6ee7a8/)
 })
 
 await ok('Start all: one row per run with its own price, a total per money, and each run’s own OK', () => {

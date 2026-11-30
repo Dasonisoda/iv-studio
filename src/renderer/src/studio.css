@@ -19786,9 +19786,6 @@ html.chat-window body {
 .render-tray-row:last-child {
   border-bottom: 0;
 }
-.render-tray-row.done .render-tray-name {
-  color: var(--red);
-}
 .render-tray-row.failed {
   opacity: 0.65;
 }
@@ -19802,6 +19799,71 @@ html.chat-window body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--paper);
+  font-weight: 700;
+}
+/* where a render or queued run stands, as a coloured tag: green done, accent going, amber waiting on you, plain
+   waiting its turn, red didn't run. Finished is never red: red means something went wrong. */
+.tray-tag {
+  --t: var(--paper-dim);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  justify-self: start;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--t) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--t) 12%, transparent);
+  color: var(--t);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.tray-tag::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  transform: translateY(-1px);
+}
+.tray-tag.ok {
+  --t: #6ee7a8;
+}
+.tray-tag.ok::before {
+  content: '✓';
+  width: auto;
+  height: auto;
+  background: none;
+  transform: none;
+}
+.tray-tag.busy {
+  --t: var(--red-hi);
+}
+.tray-tag.ask {
+  --t: #f2c46d;
+}
+.tray-tag.bad {
+  --t: #ff6b6b;
+}
+.tray-tag.busy::before {
+  animation: tray-tag-pulse 1.4s ease-in-out infinite;
+}
+@keyframes tray-tag-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+.rm .tray-tag.busy::before {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tray-tag.busy::before {
+    animation: none;
+  }
 }
 .render-tray-bar {
   height: 3px;
@@ -19854,17 +19916,6 @@ html.chat-window body {
   align-items: baseline;
   padding: 4px 12px 8px;
   color: var(--paper-dim);
-}
-.render-tray-status {
-  color: var(--paper-dim);
-  overflow-wrap: anywhere;
-}
-.render-tray-row.queue-needs_ok .render-tray-status,
-.render-tray-row.queue-unsure .render-tray-status {
-  color: var(--red);
-}
-.render-tray-row.queue-done .render-tray-name {
-  color: var(--red);
 }
 .render-tray-row.queue-failed {
   opacity: 0.65;

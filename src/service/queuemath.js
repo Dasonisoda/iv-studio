@@ -98,6 +98,25 @@ export function statusWords(item) {
       return `Didn’t run${item.error ? `: ${item.error}` : ''}`
   }
 }
+// Its tag's colour in the tray: ok (done, green), busy (going, the accent), ask (waiting on the person, amber),
+// idle (waiting its turn, plain), bad (didn't run or not sure, red). Finished is never red.
+export function statusTone(item) {
+  switch (item.status) {
+    case 'done':
+      return 'ok'
+    case 'sending':
+    case 'sent':
+      return 'busy'
+    case 'needs_ok':
+      return 'ask'
+    case 'waiting':
+      return 'idle'
+    default:
+      return 'bad'
+  }
+}
+// The same for a render's stage
+export const stageTone = (stage) => (stage === 'done' ? 'ok' : stage === 'failed' ? 'bad' : stage === 'running' || stage === 'finishing' ? 'busy' : 'idle')
 
 // A run's name for the confirm: whole words, about 60 characters
 export function shortLabel(label, max = 60) {
