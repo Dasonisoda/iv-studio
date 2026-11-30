@@ -21351,7 +21351,7 @@ html.chat-window body {
   display: grid;
   gap: 14px;
 }
-.brand-logo {
+.ad-brand-logo {
   display: grid;
   place-items: center;
   width: 140px;
@@ -21365,14 +21365,14 @@ html.chat-window body {
   cursor: pointer;
   transition: border-color 0.2s, transform 0.2s;
 }
-.brand-logo:hover {
+.ad-brand-logo:hover {
   border-color: var(--red);
   transform: translateY(-2px);
 }
-.brand-logo {
+.ad-brand-logo {
   overflow: hidden;
 }
-.brand-logo img {
+.ad-brand-logo img {
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -21464,7 +21464,7 @@ html.chat-window body {
   animation: none;
 }
 .rm .ad-picture-add,
-.rm .brand-logo {
+.rm .ad-brand-logo {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -21475,7 +21475,7 @@ html.chat-window body {
     animation: none;
   }
   .ad-picture-add,
-  .brand-logo {
+  .ad-brand-logo {
     transition: none;
   }
 }

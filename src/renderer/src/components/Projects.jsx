@@ -1225,7 +1225,7 @@ function BrandKit({ v, act }) {
       <p className="wiz-help">For the end card: your logo, your colours and the call to action, set as real text.</p>
       <div className="brand-kit">
         <div className="brand-fields">
-          <button type="button" className="brand-logo" onClick={pickLogo}>
+          <button type="button" className="ad-brand-logo" onClick={pickLogo}>
             {b.logo ? <img src={fileUrl(b.logo)} alt="Your logo" /> : <span className="small">+ Your logo</span>}
           </button>
           <div className="brand-colors">
