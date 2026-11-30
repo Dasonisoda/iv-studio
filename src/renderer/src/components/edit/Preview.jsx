@@ -74,7 +74,7 @@ export default function Preview({ clips, media, tracks, format, time, playing, r
       const lines = tx.content.split('\n')
       const lh = size * 1.15
       const block = lh * lines.length
-      const y0 = { top: H * 0.08, center: (H - block) / 2, bottom: H * 0.92 - block }[tx.position || 'bottom']
+      const y0 = { top: H * 0.08, center: (H - block) / 2, lower: H * 0.74 - block, bottom: H * 0.92 - block }[tx.position || 'bottom']
       if (tx.box) {
         const w = Math.max(...lines.map((l) => g.measureText(l).width)) + size * 0.7
         g.fillStyle = 'rgba(0,0,0,0.55)'

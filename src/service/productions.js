@@ -26,7 +26,7 @@ import { parseScript, sceneText } from './screenplay.js'
 import { applyOps } from './timeline.js'
 import { canUse, NAMES, PAID, promptTarget, shotVideo } from './filmmodels.js'
 import { referenceLabels, writeSeedance } from './seedwriter.js'
-import { AD_RULES, adBrief, adLogline, adUser, inventedClaims, PLATFORMS } from './adbrief.js'
+import { AD_RULES, adBrief, adLogline, adUser, ctaLine, inventedClaims, PLATFORMS } from './adbrief.js'
 
 const now = () => new Date().toISOString()
 const id6 = () => randomUUID().slice(0, 6)
@@ -373,7 +373,8 @@ export function asFirstFrame(prompt) {
 // furnished room (outside: EXT. scenes, see isOutside).
 export const isOutside = (sc) => sc?.inside === false || /^\s*EXT\b/i.test(sc?.heading || '')
 
-export function withRoom(prompt, { place, description, people = [], sketch = true, room = true, previs = null, outside = false, outfits = {} }) {
+// things: [{ name }] whose picture follows the people's (a commercial's product photo), each kept exactly as it is
+export function withRoom(prompt, { place, description, people = [], sketch = true, room = true, previs = null, outside = false, outfits = {}, things = [] }) {
   const body = String(prompt || '').trim().replace(`${FIRST_FRAME}\n\n`, '')
   const field = (name) => (body.match(new RegExp(`${name}:\\s*([\\s\\S]*?)(?=\\n\\s*\\n\\s*(?:overall_soundscape|non_diegetic_music):|$)`)) || [])[1]?.trim()
   const shots = (field('integrated_multimodal_description') ?? body).replace(/\s+(\[Shot \d+\])/g, '\n$1')
@@ -382,7 +383,9 @@ export function withRoom(prompt, { place, description, people = [], sketch = tru
   const sk = sketch ? ++k : 0
   const rm = room ? ++k : 0
   const face = people.map(() => ++k)
+  const thing = things.map(() => ++k)
   const subject = (i) => i + 1 + (room ? 1 : 0)
+  const thingSubject = (i) => subject(people.length) + i
   const opens = [sk && `begins from <Picture ${sk}>`, rm && 'stays in <Subject 1> for the whole shot'].filter(Boolean).join(' and ')
   const where = [sk && `The shot begins from <Picture ${sk}>`, rm && `takes place in <Subject 1>, the place in <Picture ${rm}>, throughout`].filter(Boolean).join(' and ')
   return [
@@ -390,6 +393,7 @@ export function withRoom(prompt, { place, description, people = [], sketch = tru
     ...(sk ? [`<Picture ${sk}> is the first frame of [Shot 1], the storyboard sketch of this shot.`] : []),
     ...(rm ? [`<Subject 1> is the place in <Picture ${rm}>: ${place || 'the set'}${description ? `, ${description.replace(/[.\s]+$/, '')}` : ''}.`] : []),
     ...people.map((name, i) => `<Subject ${subject(i)}> is ${name}, the person in <Picture ${face[i]}>.`),
+    ...things.map((t, i) => `<Subject ${thingSubject(i)}> is ${t.name}, the product in <Picture ${thing[i]}>.`),
     '',
     'summary:',
     `[${sk ? 'keyframe completion + ' : ''}reference generation] The target video ${opens || 'is one shot'}.${people.length ? ` ${people.map((name, i) => `${name} is <Subject ${subject(i)}>`).join(' and ')}.` : ''}${previs ? ' Its camera move and blocking follow <Video 1>.' : ''}`,
@@ -404,6 +408,7 @@ export function withRoom(prompt, { place, description, people = [], sketch = tru
       const kept = o ? `${name}'s face and hair, and ${name} wears ${o} throughout; pose, light and background follow the shot` : `${name}'s face and hair only; pose, clothes, light and background follow the shot`
       return `<Subject ${subject(i)}> (appears in ${inShots}): partially_preserved - ${kept}, and the picture itself never appears as a frame.`
     }),
+    ...things.map((t, i) => `<Subject ${thingSubject(i)}> (appears in ${inShots}): fully_preserved - ${t.name} exactly as in the photo: its shape, colours, label and logo; how it's held, lit and placed follow the shot, and the photo itself never appears as a frame.`),
     ...(previs ? ['<Video 1> (camera movement and blocking): partially_preserved - its camera path, speed and framing, and where the people stand and walk; not its look.'] : []),
     '',
     'detailed_description:',
@@ -502,7 +507,7 @@ export class Productions {
   // studio: () => the current Studio. voices: () => the voice engine (or null). images: () => Images (sketches).
   // edits: Edits. localCopy(file): an output as a file on this PC. onChange(id): a production changed
   // (breakdown progress, renders).
-  constructor({ dataDir, studio, voices = () => null, images = () => null, previs = () => null, catalog = () => null, edits, localCopy, onChange = () => {}, model = () => DEFAULT_LOCAL_MODEL, writer = () => ({ engine: 'local' }) }) {
+  constructor({ dataDir, studio, voices = () => null, images = () => null, previs = () => null, catalog = () => null, edits, localCopy, onChange = () => {}, model = () => DEFAULT_LOCAL_MODEL, writer = () => ({ engine: 'local' }), capture = null }) {
     this.dir = path.join(dataDir, 'productions')
     this.studio = studio
     this.voices = voices
@@ -516,6 +521,7 @@ export class Productions {
     this.writer = writer // the prompt writer chosen in Settings ({ engine, model }), for each shot's H3 prompt
     this.seedWriter = writeSeedance // MAGI-2 and Seedance shots' writer (seedwriter.js); tests put a stand-in here
     this.askWriter = askWriter // the writer for a commercial's script (filmcraft.js); tests put a stand-in here
+    this.capture = capture // (url, outDir) -> a captured website (sitecapture.js), for a commercial's "Start from my website"
     this.running = new Map() // production id -> breakdown promise
     this.writing = new Set() // production ids whose script is being written
     this.filming = new Map() // production id -> { speaking: shot id or null, waiting: Set of shot ids } while lines are said
@@ -766,6 +772,74 @@ export class Productions {
     return this.setScript(p.id, scriptText(out))
   }
 
+  // A commercial's product in a shot: its photos (two at most) when the shot names the product, or the word product,
+  // or it's the last shot (the call to action shows it). [{ name, file }]
+  productIn(p, sh) {
+    if (p.kind !== 'ad') return []
+    const a = adBrief(p.ad)
+    const pics = a.product.pictures.filter((f) => fs.existsSync(f)).slice(0, 2)
+    if (!pics.length || !a.product.name) return []
+    const text = [sh.action, sh.staging, sh.camera, sh.ends, sh.line].filter(Boolean).join(' ').toLowerCase()
+    const words = a.product.name.toLowerCase().split(/\s+/).filter((w) => w.length > 2)
+    const last = p.scenes.at(-1)?.shots.at(-1)?.id === sh.id
+    const named = text.includes(a.product.name.toLowerCase()) || words.some((w) => new RegExp(`\\b${w.replace(/[^\w]/g, '')}\\b`).test(text)) || /\bproduct\b/.test(text)
+    return named || last ? pics.map((file) => ({ name: a.product.name, file })) : []
+  }
+
+  // "Start from my website": the site is read (sitecapture.js, through the window) and fills the commercial's brief
+  // and brand kit with the site's own words, pictures, logo and colours. Nothing is invented: the product's line is
+  // the site's own description, and every field stays the person's to change.
+  async fromWebsite(id, url) {
+    const p = this.get(id)
+    if (p.kind !== 'ad') throw new Error('Only a commercial starts from a website.')
+    if (!this.capture) throw new Error('Reading a website needs the IV Studio window.')
+    const site = await this.capture(url, path.join(this.dir, id, 'site'))
+    const a = adBrief(p.ad)
+    const host = (() => {
+      try {
+        return new URL(site.url || site.requested).hostname.replace(/^www\./, '')
+      } catch {
+        return ''
+      }
+    })()
+    const name = String(site.siteName || site.title || host || '').split(/\s+[|\-–—]\s+/)[0].trim().slice(0, 80)
+    const logo = (site.captures || []).find((c) => c.name === 'logo')?.file || null
+    const hex = (c) => {
+      const m = String(c || '').match(/^#([0-9a-f]{6})$/i) || String(c || '').match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i)
+      if (m && m.length === 2) return `#${m[1]}`.toLowerCase()
+      if (m) return `#${m[1]}${m[1]}${m[2]}${m[2]}${m[3]}${m[3]}`.toLowerCase()
+      const rgb = String(c || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/)
+      return rgb ? `#${rgb.slice(1, 4).map((x) => Number(x).toString(16).padStart(2, '0')).join('')}` : null
+    }
+    const colors = [...new Set([site.themeColor, ...(site.colors || []).map((c) => (typeof c === 'string' ? c : c?.color || c?.value))].map(hex).filter(Boolean))].slice(0, 2)
+    const font = (site.fonts || []).map((f) => String(typeof f === 'string' ? f : f?.family || '').split(',')[0].replace(/["']/g, '').trim()).find(Boolean) || a.brand.font
+    const ad = {
+      product: { name: a.product.name || name, what: a.product.what || String(site.description || '').trim().slice(0, 300), pictures: a.product.pictures.length ? a.product.pictures : (site.images || []).filter((i) => i.file && !/logo|icon|favicon/i.test(`${i.src || ''} ${i.alt || ''}`)).map((i) => i.file).slice(0, 4) },
+      cta: { link: a.cta.link || host },
+      brand: { logo: a.brand.logo || logo, colors: a.brand.colors.length ? a.brand.colors : colors, font: a.brand.font || font }
+    }
+    const q = this.update(id, { ad: { ...ad, site: undefined } })
+    return this.write({ ...q, ad: { ...q.ad, site: { url: site.url || url, capturedAt: site.capturedAt || now() } } })
+  }
+
+  // A commercial's end card as a picture: the main brand colour with the logo (the call to action goes over it as a
+  // real title in the edit). Made with ffmpeg; null when there's no ffmpeg.
+  async endCardPicture(p) {
+    if (!this.edits?.ffmpeg) return null
+    const a = adBrief(p.ad)
+    const [w, h] = { '16:9': [1920, 1080], '9:16': [1080, 1920], '1:1': [1080, 1080] }[p.aspect] || [1920, 1080]
+    const dir = path.join(this.dir, p.id)
+    fs.mkdirSync(dir, { recursive: true })
+    const out = path.join(dir, `endcard-${p.aspect.replace(':', 'x')}.png`)
+    const c1 = (a.brand.colors[0] || '#f44859').replace('#', '0x')
+    const logo = a.brand.logo && fs.existsSync(a.brand.logo) ? a.brand.logo : null
+    const args = ['-y', '-f', 'lavfi', '-i', `color=c=${c1}:s=${w}x${h}:d=1`]
+    if (logo) args.push('-i', logo, '-filter_complex', `[1:v]scale=w=${Math.round(w * 0.42)}:h=${Math.round(h * 0.28)}:force_original_aspect_ratio=decrease[l];[0:v][l]overlay=(W-w)/2:(H-h)/2-H*0.1`)
+    args.push('-frames:v', '1', out)
+    await this.edits.run(args)
+    return out
+  }
+
   // ---------- breakdown ----------
   // Breaks every scene without shots (or all of them, with redo) into shots and writes each shot's H3 prompt.
   // Runs in the background; progress is in production.breakdown. Returns at once.
@@ -980,16 +1054,17 @@ export class Productions {
     if (PAID.includes(target)) {
       const loc = p.locations.find((l) => l.name.toLowerCase() === (sc.location || '').toLowerCase())
       const place = placePicture(loc, sh)
-      const media = place && fs.existsSync(place) ? [{ kind: 'picture', file: place }] : []
+      const product = this.productIn(p, sh)
+      const media = [...(place && fs.existsSync(place) ? [{ kind: 'picture', file: place }] : []), ...product.map((x) => ({ kind: 'picture', file: x.file }))]
       const face = ch ? this.facePicture(ch) : null
       const voiceLine = sh.voiceLine?.file && fs.existsSync(sh.voiceLine.file) ? sh.voiceLine.file : null
       const mode = media.length || face || voiceLine ? 'reference' : 'text'
-      const refs = referenceLabels({ mode, media, face, character: ch, voiceLine }).map((l) => (l.what === "the person's picture" && l.file === place ? { ...l, what: `the place: ${loc?.name || 'where it happens'}` } : l))
+      const refs = referenceLabels({ mode, media, face, character: ch, voiceLine }).map((l) => (l.what === "the person's picture" && l.file === place ? { ...l, what: `the place: ${loc?.name || 'where it happens'}` } : l.what === "the person's picture" && product.some((x) => x.file === l.file) ? { ...l, what: `the product: ${product[0].name}, kept exactly as in the photo` } : l))
       const engine = isHarness(w.engine) ? w.engine : 'local'
       const said = await this.seedWriter({
         engine,
         model: engine === 'local' ? this.model() : w.model,
-        idea: idea.replace(' It is one continuous take with no cuts: write a single [Shot 1].', target === 'magi2' ? ' It is one continuous take with no cuts.' : ' It is one shot: one continuous take unless the action says to cut.') + (place ? ` The place's picture shows ${loc?.name || 'where it happens'}.` : ''),
+        idea: idea.replace(' It is one continuous take with no cuts: write a single [Shot 1].', target === 'magi2' ? ' It is one continuous take with no cuts.' : ' It is one shot: one continuous take unless the action says to cut.') + (place ? ` The place's picture shows ${loc?.name || 'where it happens'}.` : '') + (product.length ? ` The product's photo shows ${product[0].name}: keep it exactly as it is.` : ''),
         mode,
         seconds: Math.max(4, sh.seconds),
         character: ch,
@@ -1502,14 +1577,16 @@ export class Productions {
     // the shot's character comes from its LoRA; anyone else in the cast on screen comes from their face picture, and
     // a made-up person's drawn face always comes along (References mode), or H3 makes up a new face each shot
     const faces = this.onScreen(p, sh).filter((x) => x.ch.id !== sh.character)
-    const reference = room || clip || faces.some((x) => x.made)
+    // a commercial's product, when the shot shows it: its photo, kept exactly (productIn)
+    const product = this.productIn(p, sh)
+    const reference = room || clip || faces.some((x) => x.made) || product.length > 0
     const others = reference ? faces : []
     const input = {
       projectId,
       mode: reference ? 'reference' : sketch ? 'frames' : 'text',
-      prompt: reference ? withRoom(said, { place: loc?.name, description: loc?.description, people: others.map((x) => x.ch.name.split(/\s+/)[0]), outfits: Object.fromEntries(others.map((x) => [first(x.ch.name), this.outfitOf(p, x.ch.name)])), sketch: !!sketch, room: !!room, previs: clip ? sh.stage : null, outside: isOutside(sc) }) : sketch ? asFirstFrame(said) : said,
+      prompt: reference ? withRoom(said, { place: loc?.name, description: loc?.description, people: others.map((x) => x.ch.name.split(/\s+/)[0]), outfits: Object.fromEntries(others.map((x) => [first(x.ch.name), this.outfitOf(p, x.ch.name)])), sketch: !!sketch, room: !!room, previs: clip ? sh.stage : null, outside: isOutside(sc), things: product.map((x) => ({ name: x.name })) }) : sketch ? asFirstFrame(said) : said,
       media: reference
-        ? [...(sketch ? [{ kind: 'picture', file: sketch }] : []), ...(room ? [{ kind: 'picture', file: room }] : []), ...others.map((x) => ({ kind: 'picture', file: x.face })), ...(clip ? [{ kind: 'video', file: clip.file, hasAudio: false }] : [])]
+        ? [...(sketch ? [{ kind: 'picture', file: sketch }] : []), ...(room ? [{ kind: 'picture', file: room }] : []), ...others.map((x) => ({ kind: 'picture', file: x.face })), ...product.map((x) => ({ kind: 'picture', file: x.file })), ...(clip ? [{ kind: 'video', file: clip.file, hasAudio: false }] : [])]
         : sketch
           ? [{ kind: 'picture', file: sketch }]
           : [],
@@ -1674,7 +1751,9 @@ export class Productions {
     if (!e) e = this.edits.create(`${v.name} · rough cut`)
     e.settings = { ...e.settings, format: FORMAT_FOR[v.aspect] || '1080p', fps: 24 }
     const media = { ...e.media }
-    const ops = [...e.clips.filter((c) => c.track === 'V1').map((c) => ({ op: 'remove_clip', clip: c.id }))]
+    // V1 is rebuilt; so are the titles the cut put there before (a commercial's captions and call to action), not anyone's own
+    const ours = new Set(e.cutTitles || [])
+    const ops = [...e.clips.filter((c) => c.track === 'V1' || (c.track === 'T1' && ours.has(c.id))).map((c) => ({ op: 'remove_clip', clip: c.id }))]
     const missing = []
     let at = 0
     let placed = 0
@@ -1702,11 +1781,32 @@ export class Productions {
           if (fresh > 0.5 && fresh < m.duration) from = +(m.duration - fresh).toFixed(3)
         }
         ops.push({ op: 'add_clip', media: m.id, track: 'V1', start: at, in: from, out: m.duration })
+        // a vertical commercial's spoken lines as captions, above the apps' buttons (most watch with the sound off)
+        if (v.kind === 'ad' && v.aspect === '9:16' && String(sh.line || '').trim()) ops.push({ op: 'add_title', content: sh.line.trim(), start: at, duration: +(m.duration - from).toFixed(3), size: 5, position: 'lower', color: '#ffffff', box: true, fadeIn: 0.1, fadeOut: 0.1 })
         at += m.duration - from
         placed++
       }
+    // a commercial ends on its end card: the brand colour and logo, with the call to action as real text over it
+    if (v.kind === 'ad' && placed) {
+      const a = adBrief(v.ad)
+      const card = await this.endCardPicture(v).catch(() => null)
+      if (card) {
+        let cm = Object.values(media).find((x) => x.path === card)
+        if (!cm) {
+          cm = await this.edits.addMedia(card, { type: 'iv', label: 'End card', production: v.id })
+          media[cm.id] = cm
+        }
+        ops.push({ op: 'add_clip', media: cm.id, track: 'V1', start: at, out: 3, fadeIn: 0.25 })
+      }
+      const vertical = v.aspect === '9:16'
+      const color = a.brand.colors[1] || '#f4ecdc'
+      if (!a.brand.logo && a.product.name) ops.push({ op: 'add_title', content: a.product.name, start: at, duration: 3, size: 10, position: 'center', color, fadeIn: 0.3, fadeOut: 0 })
+      const cta = ctaLine(a)
+      if (cta) ops.push({ op: 'add_title', content: cta, start: +(at + 0.3).toFixed(3), duration: 2.7, size: vertical ? 5 : 6, position: vertical ? 'lower' : 'bottom', color, fadeIn: 0.3, fadeOut: 0 })
+      at += 3
+    }
     const r = applyOps({ ...e, media }, ops)
-    Object.assign(e, { clips: r.clips, media: r.media, tracks: r.tracks, markers: r.markers })
+    Object.assign(e, { clips: r.clips, media: r.media, tracks: r.tracks, markers: r.markers, cutTitles: r.results.filter((x) => x.op === 'add_title').map((x) => x.clip) })
     this.edits.write(e)
     this.patch(id, (q) => (q.editId = e.id))
     return { editId: e.id, placed, missing, seconds: +at.toFixed(2) }

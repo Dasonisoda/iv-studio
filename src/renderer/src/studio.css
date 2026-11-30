@@ -21500,3 +21500,80 @@ html.chat-window body {
     min-width: 44px;
   }
 }
+
+/* a commercial's website box, and the Watch player's safe zones for vertical apps */
+.ad-site {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--ink-2);
+  color: var(--paper-dim);
+}
+.ad-site input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+}
+.wiz-watch {
+  position: relative;
+}
+.wiz-safe {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  margin: auto;
+  height: 100%;
+  max-width: 100%;
+  aspect-ratio: 9 / 16;
+  pointer-events: none;
+  animation: shot-step-fwd 0.25s ease-out;
+}
+.wiz-safe > span {
+  position: absolute;
+  background: repeating-linear-gradient(135deg, rgba(242, 196, 109, 0.22) 0 8px, rgba(242, 196, 109, 0.1) 8px 16px);
+  outline: 1px dashed rgba(242, 196, 109, 0.75);
+}
+.wiz-safe-top {
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 10%;
+}
+.wiz-safe-side {
+  right: 0;
+  top: 36%;
+  width: 16%;
+  height: 40%;
+}
+.wiz-safe-bottom {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 26%;
+}
+.rm .wiz-safe {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wiz-safe {
+    animation: none;
+  }
+}
+@media (max-width: 700px) {
+  .ad-site {
+    flex-wrap: wrap;
+  }
+  .ad-site input,
+  .ad-site .btn {
+    min-height: 44px;
+  }
+  .ad-site .btn {
+    flex: 1 1 100%;
+  }
+}

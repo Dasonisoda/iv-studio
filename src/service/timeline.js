@@ -128,7 +128,8 @@ function check(c, media, tracks) {
   if (c.fadeIn < 0 || c.fadeOut < 0 || c.fadeIn + c.fadeOut > clipLength(c) + 1e-6) throw new Error('Fades must fit inside the clip.')
   if (c.volume !== undefined && (c.volume < 0 || c.volume > 4)) throw new Error('Volume runs from 0 to 4 (1 = as recorded).')
   if (c.track === 'T1' && !String(c.text?.content || '').trim()) throw new Error('A title needs some text.')
-  if (c.text && !['top', 'center', 'bottom'].includes(c.text.position)) throw new Error('Title position is top, center or bottom.')
+  // lower: above the bottom quarter, where TikTok, Reels and Shorts put their buttons and captions (Projects' commercials)
+  if (c.text && !['top', 'center', 'lower', 'bottom'].includes(c.text.position)) throw new Error('Title position is top, center, lower or bottom.')
   return { ...c, start: round(c.start), in: round(c.in), out: round(c.out) }
 }
 

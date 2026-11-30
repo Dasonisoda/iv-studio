@@ -189,7 +189,7 @@ export class Edits {
       const tf = path.join(textDir, `title${k}.txt`)
       fs.writeFileSync(tf, c.text.content)
       const size = Math.round((c.text.size || 8) * H / 100)
-      const y = { top: `h*0.08`, center: `(h-text_h)/2`, bottom: `h*0.92-text_h` }[c.text.position || 'bottom']
+      const y = { top: `h*0.08`, center: `(h-text_h)/2`, lower: `h*0.74-text_h`, bottom: `h*0.92-text_h` }[c.text.position || 'bottom']
       const a = `if(lt(t-${c.start},${c.fadeIn || 0.001}),(t-${c.start})/${c.fadeIn || 0.001},if(gt(t,${clipEnd(c) - (c.fadeOut || 0.001)}),(${clipEnd(c)}-t)/${c.fadeOut || 0.001},1))`
       const font = titleFont(c.text.content, this.fontFile).replace(/\\/g, '/').replace(':', '\\:')
       const tfile = tf.replace(/\\/g, '/').replace(':', '\\:')

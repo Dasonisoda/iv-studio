@@ -469,7 +469,7 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
           Show me everything
         </button>
       </div>
-      {v.step === 'idea' && (v.kind === 'ad' ? <AdIdea key={`ad${everything}`} {...ctx} /> : <Idea key={`idea${everything}`} {...ctx} />)}
+      {v.step === 'idea' && (v.kind === 'ad' ? <AdIdea key={`ad${everything}${v.ad?.site?.capturedAt || ''}`} {...ctx} /> : <Idea key={`idea${everything}`} {...ctx} />)}
       {v.step === 'story' && <Story {...ctx} />}
       {v.step === 'cast' && <Cast key={`cast${everything}`} {...ctx} />}
       {v.step === 'board' && <Board {...ctx} mode="board" />}
@@ -626,6 +626,15 @@ function AdIdea({ v, act, setStep, everything, onDone }) {
     if (onDone) onDone()
     else setStep('story')
   }
+  // "Start from my website": the site's own name, words, pictures, logo and colours fill what's still empty
+  const [site, setSite] = useState(a.site?.url || '')
+  const [reading, setReading] = useState(false)
+  const readSite = async () => {
+    if (!site.trim()) return
+    setReading(true)
+    await act(() => P().fromWebsite(v.id, site.trim()), (q) => `Read ${q?.ad?.site?.url || 'your website'}. Check every word: it’s what the site says.`)
+    setReading(false)
+  }
   const parts = [
     {
       key: 'product',
@@ -634,6 +643,13 @@ function AdIdea({ v, act, setStep, everything, onDone }) {
       node: (
         <>
           <h2 className="wiz-q">What are you selling?</h2>
+          <div className="ad-site">
+            <WizIcon name="screen" size={18} />
+            <input value={site} placeholder="Have a website? Paste its address" aria-label="Your website" onChange={(e) => setSite(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && readSite()} />
+            <button className="btn btn-small" disabled={!site.trim() || reading} onClick={readSite}>
+              {reading ? 'Reading it…' : 'Fill it in from my site'}
+            </button>
+          </div>
           <input className="wiz-big-line" value={name} autoFocus={!everything} placeholder="Its name, e.g. Kiln Club" aria-label="Product name" onChange={(e) => setName(e.target.value)} onBlur={keepText} />
           <textarea className="wiz-big" rows={2} value={what} placeholder="What it is, in a line: pottery classes for beginners in Leeds" aria-label="What it is" onChange={(e) => setWhat(e.target.value)} onBlur={keepText} />
           <div className="ad-pictures">
@@ -2191,6 +2207,9 @@ function Takes({ v, sh, act, onClose, onOpen }) {
 
 // ---------- 6 · Watch ----------
 function Watch({ v, act, openEdit, setStep, notify }) {
+  // a vertical commercial: where TikTok, Reels and Shorts cover the picture with their own buttons and captions
+  const vertical = v.kind === 'ad' && v.aspect === '9:16'
+  const [safe, setSafe] = useState(false)
   const shots = v.scenes.flatMap((s) => s.shots)
   const pieces = shots.map((sh) => {
     const st = sh.state
@@ -2231,6 +2250,13 @@ function Watch({ v, act, openEdit, setStep, notify }) {
     <section className="wiz-page wide">
       <div className="wiz-watch" style={{ '--ratio': ratio(v.aspect) }}>
         <video key={cur.take.path || cur.take.url} className="wiz-watch-video" src={src(cur.take)} autoPlay={at > 0} controls playsInline onEnded={() => at + 1 < playable.length && setAt(at + 1)} />
+        {safe && (
+          <span className="wiz-safe" aria-hidden="true">
+            <span className="wiz-safe-top" />
+            <span className="wiz-safe-side" />
+            <span className="wiz-safe-bottom" />
+          </span>
+        )}
       </div>
       <div className="wiz-strip">
         {pieces.map((p) => {
@@ -2247,6 +2273,12 @@ function Watch({ v, act, openEdit, setStep, notify }) {
         {previewsOnly > 0 ? ` · ${plural(previewsOnly, 'shot')} still a quick preview: pick its take on Film it to finish it` : ''}
       </p>
       <div className="wiz-watch-acts">
+        {vertical && (
+          <button className={`wiz-switch small ${safe ? 'on' : ''}`} role="switch" aria-checked={safe} onClick={() => setSafe(!safe)} title="Where TikTok, Reels and Shorts put their buttons and captions: keep faces, the product and words out of the shaded parts">
+            <span className="wiz-switch-knob" aria-hidden="true" />
+            Safe zones
+          </button>
+        )}
         <button className="btn btn-primary" disabled={exporting} onClick={exportFilm}>
           {exporting ? 'Saving the film…' : 'Save the film as a video'}
         </button>

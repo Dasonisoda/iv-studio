@@ -116,7 +116,7 @@ export default function Inspector({ clip, media, meta, settings, markers, selMar
         <>
           <textarea rows={3} value={clip.text.content} onChange={(e) => set({ text: { ...clip.text, content: e.target.value } })} />
           <div className="segmented ed-seg">
-            {['top', 'center', 'bottom'].map((p) => (
+            {['top', 'center', 'lower', 'bottom'].map((p) => (
               <button key={p} className={clip.text.position === p ? 'on' : ''} onClick={() => set({ text: { ...clip.text, position: p } })}>
                 {p}
               </button>

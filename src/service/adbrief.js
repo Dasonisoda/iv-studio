@@ -37,7 +37,8 @@ export function adBrief(raw = {}) {
     product: { name: str(r.product?.name, 80), what: str(r.product?.what, 300), pictures: (Array.isArray(r.product?.pictures) ? r.product.pictures : []).map((x) => str(x, 600)).filter(Boolean).slice(0, 8) },
     cta: { action, words: str(r.cta?.words ?? CTAS[action].words, 120), link: str(r.cta?.link, 200) },
     platform,
-    brand: { logo: str(r.brand?.logo, 600) || null, colors, font: str(r.brand?.font, 60) }
+    brand: { logo: str(r.brand?.logo, 600) || null, colors, font: str(r.brand?.font, 60) },
+    ...(r.site?.url ? { site: { url: str(r.site.url, 400), capturedAt: str(r.site.capturedAt, 40) } } : {})
   }
 }
 
