@@ -20963,3 +20963,274 @@ html.chat-window body {
     min-height: 44px;
   }
 }
+
+/* a finished step's questions, reopened from its tab */
+.step-pop {
+  width: min(860px, 100%);
+}
+.step-pop .wiz-ask {
+  min-height: 0;
+}
+.step-pop .wiz-foot {
+  margin-top: 16px;
+}
+
+/* ---------- the wizard, premium (Matthew, 2026-11-30): icons (WizIcons.jsx) and small motions that guide ----------
+   Every motion here stops with Reduce motion (the app's .rm or the system's setting), at the end of this block. */
+.wiz-icon {
+  display: block;
+  flex: none;
+}
+/* the badge over each question: a soft tile that settles in, then the icon does its one small thing */
+.wiz-ask-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  color: var(--red-hi);
+  background: radial-gradient(120% 120% at 30% 20%, rgba(var(--accent-rgb), 0.28), rgba(var(--accent-rgb), 0.08) 60%, transparent);
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  box-shadow: 0 10px 30px rgba(var(--accent-rgb), 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  animation: wiz-badge-in 0.5s cubic-bezier(0.2, 0.9, 0.25, 1.2) both;
+}
+.wiz-ask-icon.small {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  margin-bottom: 8px;
+  animation: none;
+}
+.wiz-ask .wiz-ask-icon .wi-spark {
+  animation: wi-flicker 1.6s ease-in-out 0.45s 2;
+}
+.wiz-ask .wiz-ask-icon .wi-hand {
+  transform-origin: 12px 13px;
+  animation: wi-tick 0.9s cubic-bezier(0.3, 1.4, 0.5, 1) 0.4s both;
+}
+.wiz-ask .wiz-ask-icon .wi-iris {
+  transform-origin: 12px 12px;
+  animation: wi-turn 1.1s cubic-bezier(0.2, 0.8, 0.2, 1) 0.35s both;
+}
+.wiz-ask .wiz-ask-icon .wi-wear path,
+.wiz-ask .wiz-ask-icon.wi-wear path {
+  transform-origin: 12px 4px;
+}
+.wiz-ask .wiz-ask-icon svg {
+  animation: wi-rise 0.55s cubic-bezier(0.2, 0.9, 0.25, 1.2) 0.12s both;
+}
+/* the line above the questions fills as you go */
+.wiz-ask-progress {
+  height: 3px;
+  margin: 0 0 22px;
+  border-radius: 99px;
+  background: var(--line);
+  overflow: hidden;
+}
+.wiz-ask-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--red), var(--red-hi));
+  box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.6);
+  transition: width 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* format cards come in one after another; the chosen one gets a tick that pops */
+.wiz-ask .wiz-choice {
+  position: relative;
+  animation: shot-step-fwd 0.36s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(var(--n, 0) * 70ms + 80ms);
+  transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s;
+}
+.wiz-ask .wiz-choice:hover {
+  transform: translateY(-3px);
+}
+.wiz-choice.on {
+  box-shadow: 0 0 0 1px var(--red), 0 14px 34px rgba(var(--accent-rgb), 0.18);
+}
+.wiz-choice-check {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--red);
+  color: var(--cream);
+  animation: wiz-pop 0.35s cubic-bezier(0.2, 0.9, 0.25, 1.4) both;
+}
+.wiz-ask .wiz-pills button {
+  transition: transform 0.18s, background 0.18s, border-color 0.18s, color 0.18s;
+}
+.wiz-ask .wiz-pills button:hover {
+  transform: translateY(-2px);
+}
+/* ticks draw themselves */
+.wi-check path {
+  stroke-dasharray: 22;
+  stroke-dashoffset: 0;
+  animation: wi-draw 0.45s ease-out both;
+}
+/* the film's step tabs: an icon in each circle */
+.wiz-step-n {
+  transition: transform 0.25s, background 0.25s, border-color 0.25s, color 0.25s, box-shadow 0.25s;
+}
+.wiz-step-btn.on .wiz-step-n {
+  box-shadow: 0 0 0 4px rgba(var(--accent-rgb), 0.18), 0 6px 18px rgba(var(--accent-rgb), 0.35);
+  transform: scale(1.06);
+}
+.wiz-step-btn:hover .wiz-step-n {
+  transform: translateY(-1px) scale(1.04);
+}
+.shot-step-n .wiz-icon {
+  width: 14px;
+  height: 14px;
+}
+.shot-step.on .shot-step-n {
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.2);
+}
+/* What are you making?: the icon tiles answer the pointer */
+.proj-kind-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 15px;
+  background: radial-gradient(120% 120% at 30% 20%, rgba(var(--accent-rgb), 0.3), rgba(var(--accent-rgb), 0.08) 65%, transparent);
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  transition: transform 0.25s cubic-bezier(0.2, 0.9, 0.25, 1.3), box-shadow 0.25s;
+}
+.proj-kind:hover .proj-kind-icon,
+.proj-kind:focus-visible .proj-kind-icon {
+  transform: translateY(-2px) rotate(-4deg) scale(1.06);
+  box-shadow: 0 10px 26px rgba(var(--accent-rgb), 0.3);
+}
+.proj-kind:hover .wi-beam {
+  animation: wi-flicker 0.9s ease-in-out infinite;
+}
+.proj-kind:hover .wi-note {
+  transform-origin: 17.5px 16px;
+  animation: wi-bounce 0.7s ease-in-out infinite;
+}
+.proj-kind-go {
+  transition: transform 0.2s;
+}
+.proj-kind:hover .proj-kind-go {
+  transform: translateX(4px);
+}
+.proj-kind::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(60% 50% at 20% 0%, rgba(var(--accent-rgb), 0.12), transparent 70%);
+  opacity: 0;
+  transition: opacity 0.25s;
+  pointer-events: none;
+}
+.proj-kind {
+  position: relative;
+  overflow: hidden;
+}
+.proj-kind:hover::before {
+  opacity: 1;
+}
+/* the shot pop-up's model cards: the suggested one glows softly once */
+.shot-model.suggested:not(.on) {
+  animation: wiz-glow 1.6s ease-in-out 0.3s 1;
+}
+@keyframes wiz-badge-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.7) rotate(-8deg);
+  }
+}
+@keyframes wi-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.85);
+  }
+}
+@keyframes wiz-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+}
+@keyframes wi-draw {
+  from {
+    stroke-dashoffset: 22;
+  }
+}
+@keyframes wi-flicker {
+  50% {
+    opacity: 0.25;
+  }
+}
+@keyframes wi-tick {
+  from {
+    transform: rotate(-120deg);
+  }
+}
+@keyframes wi-turn {
+  from {
+    transform: rotate(-60deg);
+  }
+}
+@keyframes wi-bounce {
+  50% {
+    transform: translateY(-1.5px);
+  }
+}
+@keyframes wiz-glow {
+  50% {
+    box-shadow: 0 0 0 1px rgba(110, 231, 168, 0.55), 0 10px 30px rgba(110, 231, 168, 0.16);
+  }
+}
+/* Reduce motion: everything above stands still */
+.rm .wiz-ask-icon,
+.rm .wiz-ask-icon svg,
+.rm .wiz-ask-icon .wi-spark,
+.rm .wiz-ask-icon .wi-hand,
+.rm .wiz-ask-icon .wi-iris,
+.rm .wiz-ask .wiz-choice,
+.rm .wiz-choice-check,
+.rm .wi-check path,
+.rm .proj-kind .wi-beam,
+.rm .proj-kind .wi-note,
+.rm .shot-model.suggested {
+  animation: none !important;
+}
+.rm .wiz-ask-progress span,
+.rm .wiz-ask .wiz-choice,
+.rm .wiz-ask .wiz-pills button,
+.rm .wiz-step-n,
+.rm .proj-kind-icon,
+.rm .proj-kind-go,
+.rm .proj-kind::before {
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wiz-ask-icon,
+  .wiz-ask-icon svg,
+  .wiz-ask-icon .wi-spark,
+  .wiz-ask-icon .wi-hand,
+  .wiz-ask-icon .wi-iris,
+  .wiz-ask .wiz-choice,
+  .wiz-choice-check,
+  .wi-check path,
+  .proj-kind .wi-beam,
+  .proj-kind .wi-note,
+  .shot-model.suggested {
+    animation: none !important;
+  }
+  .wiz-ask-progress span,
+  .wiz-ask .wiz-choice,
+  .wiz-ask .wiz-pills button,
+  .wiz-step-n,
+  .proj-kind-icon,
+  .proj-kind-go,
+  .proj-kind::before {
+    transition: none !important;
+  }
+}

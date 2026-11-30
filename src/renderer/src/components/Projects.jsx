@@ -18,12 +18,15 @@ import { track } from '../renders'
 import { ToolWriter } from './PromptWriter'
 import { useAccount } from './ComfyAccount'
 import { useHiggsfieldPlan } from './Providers'
+import WizIcon from './WizIcons'
 import { applySuggestions, canUse, costWords, estimate as aboutPrice, filmMix, NAMES, PAID, PAYERS, priceWords, promptTarget, ROUTES, SHORT, shotVideo, suggest } from '../../../service/filmmodels'
 
 // Projects: a short film made step by step (src/service/productions.js). The list of films, and one film as a
 // six-step wizard: Idea, Story, Cast and places, Storyboard, Film it, Watch. The storyboard is the heart of it:
 // every shot is a panel with a sketch, its action and its line, and the same board fills in with takes.
 const P = () => window.ivstudio.productions
+// each step's icon in its tab (WizIcons.jsx)
+const STEP_ICONS = { idea: 'idea', story: 'story', cast: 'cast', board: 'board', film: 'clapper', watch: 'play' }
 const STEPS = [
   ['idea', 'Idea'],
   ['story', 'Story'],
@@ -125,6 +128,11 @@ function Asked({ parts, back, done, doneLabel, everything, hint }) {
       <>
         {shown.map((p) => (
           <div key={p.key} className="wiz-ask-all">
+            {p.icon && (
+              <span className="wiz-ask-icon small">
+                <WizIcon name={p.icon} size={20} />
+              </span>
+            )}
             {p.node}
           </div>
         ))}
@@ -137,7 +145,15 @@ function Asked({ parts, back, done, doneLabel, everything, hint }) {
   const goTo = (n) => (setDir(n > at ? 1 : -1), setI(n))
   return (
     <>
+      <div className="wiz-ask-progress" role="progressbar" aria-valuemin={1} aria-valuemax={shown.length} aria-valuenow={at + 1} aria-label="Questions">
+        <span style={{ width: `${((at + 1) / shown.length) * 100}%` }} />
+      </div>
       <div key={p.key} className={`wiz-ask ${dir > 0 ? 'fwd' : 'back'}`}>
+        {p.icon && (
+          <span className="wiz-ask-icon">
+            <WizIcon name={p.icon} size={28} />
+          </span>
+        )}
         {p.node}
       </div>
       <div className="wiz-foot wiz-ask-foot">
@@ -187,9 +203,9 @@ const SORT_FILMS = [
 // "What are you making?" (wizard plan W1): three cards. A short film opens the film wizard; a music video opens the music
 // video page and a commercial starts from your website (Website sizzle) until they move into this wizard (W2, W3).
 const KINDS = [
-  { id: 'film', name: 'Short film', sub: 'An idea or a script, scene by scene.', icon: '▶' },
-  { id: 'ad', name: 'Commercial', sub: 'Your product, your message, a call to action.', icon: '◆', soon: 'Start from your website now. The full commercial path is coming next.', action: 'Start from my website' },
-  { id: 'mv', name: 'Music video', sub: 'A song, cut into scenes on the beat.', icon: '♪', soon: 'Opens the music video maker. It moves in here soon.', action: 'Pick a song' }
+  { id: 'film', name: 'Short film', sub: 'An idea or a script, scene by scene.', icon: 'film' },
+  { id: 'ad', name: 'Commercial', sub: 'Your product, your message, a call to action.', icon: 'ad', soon: 'Start from your website now. The full commercial path is coming next.', action: 'Start from my website' },
+  { id: 'mv', name: 'Music video', sub: 'A song, cut into scenes on the beat.', icon: 'music', soon: 'Opens the music video maker. It moves in here soon.', action: 'Pick a song' }
 ]
 function NewProject({ busy, onFilm, go, onClose }) {
   useEffect(() => {
@@ -211,7 +227,7 @@ function NewProject({ busy, onFilm, go, onClose }) {
           {KINDS.map((k, n) => (
             <button key={k.id} type="button" className={`proj-kind proj-kind-${k.id}`} style={{ '--n': n }} disabled={busy && k.id === 'film'} onClick={() => pick(k)}>
               <span className="proj-kind-icon" aria-hidden="true">
-                {k.icon}
+                <WizIcon name={k.icon} size={26} />
               </span>
               <span className="proj-kind-name">{k.name}</span>
               <span className="small proj-kind-sub">{k.sub}</span>
@@ -364,6 +380,8 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
   const top = useRef(null)
   const timer = useRef(null)
   const [everything, setEverything] = useEverything()
+  // a finished Idea or Cast step, reopened from its tab as a pop-up of its questions (wizard plan W1)
+  const [reopen, setReopen] = useState(null)
   const load = () => P().get(productionId).then(setV, (err) => notify(err.message))
   useEffect(() => {
     load()
@@ -396,10 +414,11 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
   const ctx = { v, setV, act, load, notify, go, openShot, openEdit, characters, setStep, filmShotToCreate, everything }
   const t = v.totals
   const filmed = t.finished + t.pick
+  // each tab says what was chosen there
   const status = {
-    idea: v.logline ? v.aspect : '',
+    idea: v.logline ? `${clock(v.targetSeconds)} · ${FORMATS.find(([a]) => a === v.aspect)?.[1] || v.aspect}` : '',
     story: v.scenes.length ? plural(v.scenes.length, 'scene') : '',
-    cast: v.cast.length ? `${v.cast.length} cast` : '',
+    cast: v.cast.length || v.locations.length ? [v.cast.length && `${v.cast.length} cast`, v.locations.length && plural(v.locations.length, 'place')].filter(Boolean).join(' · ') : '',
     board: t.shots ? plural(t.shots, 'panel') : '',
     film: t.shots && filmed ? `${filmed} of ${t.shots}` : '',
     watch: v.editId ? 'cut' : ''
@@ -411,8 +430,10 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
       </Hero>
       <nav className="wiz-steps" aria-label="Steps">
         {STEPS.map(([id, label], i) => (
-          <button key={id} className={`wiz-step-btn ${i === at ? 'on' : i < at ? 'done' : ''}`} aria-current={i === at ? 'step' : undefined} onClick={() => setStep(id)}>
-            <span className="wiz-step-n">{i < at ? '✓' : i + 1}</span>
+          <button key={id} className={`wiz-step-btn ${i === at ? 'on' : i < at ? 'done' : ''}`} aria-current={i === at ? 'step' : undefined} title={!everything && i < at && REOPEN[id] ? `Change ${label.toLowerCase()} without leaving this step` : undefined} onClick={() => (!everything && i < at && REOPEN[id] ? setReopen(id) : setStep(id))}>
+            <span className="wiz-step-n" aria-label={i < at ? 'done' : `step ${i + 1}`}>
+              <WizIcon name={i < at ? 'check' : STEP_ICONS[id]} size={16} />
+            </span>
             <span className="wiz-step-text">
               <span className="wiz-step-label">{label}</span>
               <span className="wiz-step-status mono">{status[id] || ' '}</span>
@@ -444,6 +465,11 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
       {v.step === 'board' && <Board {...ctx} mode="board" />}
       {v.step === 'film' && <Board {...ctx} mode="film" />}
       {v.step === 'watch' && <Watch {...ctx} />}
+      {reopen && (
+        <StepPop title={REOPEN[reopen]} onClose={() => setReopen(null)} onWhole={() => (setReopen(null), setStep(reopen))}>
+          {reopen === 'idea' ? <Idea {...ctx} onDone={() => setReopen(null)} /> : <Cast {...ctx} onDone={() => setReopen(null)} />}
+        </StepPop>
+      )}
     </div>
   )
 }
@@ -468,18 +494,48 @@ function Foot({ back, next, label, disabled, hint, busy }) {
   )
 }
 
+// The steps a finished tab reopens as a pop-up, and its title
+const REOPEN = { idea: 'Your idea', cast: 'Cast and places' }
+function StepPop({ title, onClose, onWhole, children }) {
+  useEffect(() => {
+    const key = (e) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [])
+  return (
+    <div className="modal-backdrop shot-pop-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="shot-pop step-pop" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="shot-pop-head">
+          <span className="wiz-scene-n">{title}</span>
+          <span className="shot-pop-tools">
+            <button className="link-btn mono small" onClick={onWhole}>
+              Open the whole step
+            </button>
+            <button className="lora-chip-x" aria-label="Close" onClick={onClose}>
+              ×
+            </button>
+          </span>
+        </div>
+        {children}
+      </div>
+    </div>
+  )
+}
+
 // ---------- 1 · Idea ----------
 // What it's about, where people watch it, how long: one question per screen on the first pass.
-function Idea({ v, act, setStep, everything }) {
+function Idea({ v, act, setStep, everything, onDone }) {
   const [logline, setLogline] = useState(v.logline || '')
   const save = (patch) => act(() => P().update(v.id, patch))
   const next = async () => {
     if (logline !== v.logline) await save({ logline })
-    setStep('story')
+    if (onDone) onDone()
+    else setStep('story')
   }
   const parts = [
     {
       key: 'about',
+      icon: 'idea',
       ready: !!logline.trim(),
       node: (
         <>
@@ -491,12 +547,18 @@ function Idea({ v, act, setStep, everything }) {
     },
     {
       key: 'where',
+      icon: 'screen',
       node: (
         <>
           <h2 className="wiz-q">Where will people watch it?</h2>
           <div className="wiz-choices">
-            {FORMATS.map(([a, label, sub]) => (
-              <button key={a} className={`wiz-choice ${v.aspect === a ? 'on' : ''}`} onClick={() => save({ aspect: a })}>
+            {FORMATS.map(([a, label, sub], n) => (
+              <button key={a} className={`wiz-choice ${v.aspect === a ? 'on' : ''}`} style={{ '--n': n }} onClick={() => save({ aspect: a })}>
+                {v.aspect === a && (
+                  <span className="wiz-choice-check">
+                    <WizIcon name="check" size={16} />
+                  </span>
+                )}
                 <span className="wiz-frame-box">
                   <span className={`wiz-frame ${a === '16:9' ? '' : 'tall'}`} style={{ aspectRatio: ratio(a) }} />
                 </span>
@@ -510,6 +572,7 @@ function Idea({ v, act, setStep, everything }) {
     },
     {
       key: 'long',
+      icon: 'clock',
       node: (
         <>
           <h2 className="wiz-q">How long?</h2>
@@ -527,7 +590,7 @@ function Idea({ v, act, setStep, everything }) {
   ]
   return (
     <section className="wiz-page">
-      <Asked parts={parts} done={next} doneLabel="Next: the story" everything={everything} hint={logline.trim() ? '' : 'Say what it’s about to go on.'} />
+      <Asked parts={parts} done={next} doneLabel={onDone ? 'Done' : 'Next: the story'} everything={everything && !onDone} hint={logline.trim() ? '' : 'Say what it’s about to go on.'} />
     </section>
   )
 }
@@ -653,7 +716,7 @@ function Story({ v, act, notify, setStep }) {
 }
 
 // ---------- 3 · Cast and places ----------
-function Cast({ v, act, characters, notify, go, setStep, everything }) {
+function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
   const face = useFaces()
   const [picking, setPicking] = useState(false)
   const [look, setLook] = useState(v.look?.notes || '')
@@ -723,6 +786,13 @@ function Cast({ v, act, characters, notify, go, setStep, everything }) {
         </div>
       )
   const preset = LOOKS.find(([, t]) => t === look)
+  // on to the storyboard: with no shots yet, planning and sketching start by themselves (wizard plan W1); the board
+  // shows them coming in, and says so if the writer couldn't
+  const toBoard = async () => {
+    const empty = v.scenes.length > 0 && v.scenes.every((sc) => !sc.shots.length) && v.breakdown?.state !== 'running'
+    setStep('board')
+    if (empty) act(() => P().breakDown(v.id, { sketch: true }), 'Planning your storyboard. Each panel gets a sketch as it’s planned.')
+  }
   // who plays each role (and, with everything on, what they wear)
   const roleCards = (withOutfit) => (
     <div className="wiz-cast">
@@ -776,6 +846,7 @@ function Cast({ v, act, characters, notify, go, setStep, everything }) {
   const parts = [
     {
       key: 'who',
+      icon: 'cast',
       node: (
         <>
           <h2 className="wiz-q">Who's in it?</h2>
@@ -813,6 +884,7 @@ function Cast({ v, act, characters, notify, go, setStep, everything }) {
     !everything &&
       wears.length > 0 && {
         key: 'wear',
+        icon: 'wear',
         node: (
           <>
             <h2 className="wiz-q">What do they wear?</h2>
@@ -837,6 +909,7 @@ function Cast({ v, act, characters, notify, go, setStep, everything }) {
       },
     {
       key: 'where',
+      icon: 'place',
       node: (
         <>
           <h2 className="wiz-q">Where does it happen?</h2>
@@ -885,6 +958,7 @@ function Cast({ v, act, characters, notify, go, setStep, everything }) {
     },
     {
       key: 'look',
+      icon: 'look',
       node: (
         <>
           <h2 className="wiz-q">What should it look like?</h2>
@@ -955,7 +1029,7 @@ function Cast({ v, act, characters, notify, go, setStep, everything }) {
   ]
   return (
     <section className="wiz-page">
-      <Asked parts={parts} back={() => setStep('story')} done={() => setStep('board')} doneLabel="Next: the storyboard" everything={everything} />
+      <Asked parts={parts} back={onDone ? undefined : () => setStep('story')} done={onDone || toBoard} doneLabel={onDone ? 'Done' : 'Next: the storyboard'} everything={everything && !onDone} />
     </section>
   )
 }
@@ -1556,6 +1630,7 @@ function ShotModel({ v, sc, sh, ready, edit, act, sceneId }) {
 
 // A shot, opened from the board: a pop-up in five short steps (What happens, Who's in it, Camera, Filmed with,
 // Fine-tune), one question at a time, with its sketch or take on top and its actions beside it.
+const SHOT_ICONS = { what: 'idea', who: 'cast', camera: 'camera', model: 'models', fine: 'tune' }
 const SHOT_STEPS = [
   ['what', 'What happens'],
   ['who', 'Who’s in it'],
@@ -1832,7 +1907,9 @@ function ShotDrawer({ v, sceneId, sh, act, ready, characters, face, openShot, to
         <nav className="shot-steps" role="tablist" aria-label="Steps">
           {SHOT_STEPS.map(([id, label], k) => (
             <button key={id} type="button" role="tab" aria-selected={k === step} className={`shot-step ${k === step ? 'on' : ''} ${k < step ? 'done' : ''}`} onClick={() => goStep(k)}>
-              <span className="shot-step-n mono">{k + 1}</span>
+              <span className="shot-step-n" aria-label={k < step ? 'done' : `step ${k + 1}`}>
+                <WizIcon name={k < step ? 'check' : SHOT_ICONS[id]} size={14} />
+              </span>
               <span className="shot-step-label">{label}</span>
             </button>
           ))}
