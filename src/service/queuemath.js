@@ -79,8 +79,13 @@ export function priceWords(item) {
   if (item.lane === 'hf-plan') return Number(p.credits) > 0 ? creditWords(p.credits) : 'Price not known yet'
   return Number(p.max) > 0 ? `${item.lane === 'comfyui' ? 'up to ' : ''}${money(p.max)}` : 'Price not known yet'
 }
+// An H3 run on this PC that is starting while the window asks for MiniMax H3's terms (asked once, before the first
+// H3 render) is waiting on that answer, not stuck. ctx.termsAsking: the window has the terms box open.
+export const waitsOnTerms = (item, ctx = {}) => !!ctx.termsAsking && item.status === 'sending' && item.lane === 'comfyui' && !isOnline(item.input) && item.input?.engine !== 'ltx'
+export const TERMS_WAIT = 'Waiting for you to agree to MiniMax H3’s terms (the box in this window)'
 // Where it stands, in a few words
-export function statusWords(item) {
+export function statusWords(item, ctx = {}) {
+  if (waitsOnTerms(item, ctx)) return TERMS_WAIT
   switch (item.status) {
     case 'needs_ok':
       return item.error ? `Needs your OK again: ${item.error}` : 'Waiting for your OK'
@@ -100,7 +105,8 @@ export function statusWords(item) {
 }
 // Its tag's colour in the tray: ok (done, green), busy (going, the accent), ask (waiting on the person, amber),
 // idle (waiting its turn, plain), bad (didn't run or not sure, red). Finished is never red.
-export function statusTone(item) {
+export function statusTone(item, ctx = {}) {
+  if (waitsOnTerms(item, ctx)) return 'ask'
   switch (item.status) {
     case 'done':
       return 'ok'
@@ -117,6 +123,22 @@ export function statusTone(item) {
 }
 // The same for a render's stage
 export const stageTone = (stage) => (stage === 'done' ? 'ok' : stage === 'failed' ? 'bad' : stage === 'running' || stage === 'finishing' ? 'busy' : 'idle')
+
+// A run's name in the tray when no shot name was given: the prompt as a person reads it. H3's section names,
+// [Shot N] labels, {char}, (S1) and the reference role line come out (2026-11-30: an unnamed H3 run read
+// "integrated_multimodal_description: [Shot 1] A white stone…").
+export function runLabel(prompt, { name, character } = {}) {
+  if (String(name || '').trim()) return String(name).trim()
+  const t = String(prompt || '')
+    .split(/\n\s*(?:overall_soundscape|non_diegetic_music|subject_definitions|summary|retention_analysis)\s*:/i)[0]
+    .replace(/^\s*(?:integrated_multimodal_description|detailed_description)\s*:\s*/i, '')
+    .replace(/\[Shot \d+\]\s*/gi, '')
+    .replace(/@image\d+ defines[^.]*\.\s*(?:Do not use the image background\.\s*)?/gi, '')
+    .replace(/\{char\}/g, character || 'The character')
+    .replace(/\s*\(S\d+\)/g, '')
+    .replace(/<\/?d>/g, '"')
+  return shortLabel(t, 80) || 'A run'
+}
 
 // A run's name for the confirm: whole words, about 60 characters
 export function shortLabel(label, max = 60) {

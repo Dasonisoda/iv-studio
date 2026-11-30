@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { confirmTotals, DEFAULT_LIMITS, laneOf, MAX_OPEN, okFor, planLimit, Queue, spendFits } from '../src/service/queue.js'
 import { fromVolume, savesOf } from '../src/service/volumerescue.js'
-import { confirmPlan, priceWords, shortLabel, stageTone, statusTone, statusWords, whereWords } from '../src/service/queuemath.js'
+import { confirmPlan, priceWords, shortLabel, stageTone, statusTone, runLabel, statusWords, TERMS_WAIT, whereWords } from '../src/service/queuemath.js'
 import { HiggsfieldPlan } from '../src/service/higgsfieldcli.js'
 import { Studio } from '../src/service/studio.js'
 import { MAGI } from '../src/service/magi.js'
@@ -346,6 +346,37 @@ await ok('the tray colours each state: finished is green, never red; red only wh
   const css = fs.readFileSync(new URL('../src/renderer/src/studio.css', import.meta.url), 'utf8')
   assert.doesNotMatch(css, /done \.render-tray-name \{\s*color: var\(--red\)/)
   assert.match(css, /\.tray-tag\.ok \{\s*--t: #6ee7a8/)
+})
+
+await ok('an H3 run held by the one-time MiniMax H3 terms box says so in the tray (real run 2026-11-30)', () => {
+  const h3 = item({ status: 'sending', lane: 'comfyui', paid: false, input: { engine: 'h3' } })
+  assert.equal(statusWords(h3), 'Starting…')
+  assert.equal(statusWords(h3, { termsAsking: true }), TERMS_WAIT)
+  assert.equal(statusTone(h3, { termsAsking: true }), 'ask')
+  // only H3 on this PC waits on them: not LTX, not a paid run, not one already started
+  assert.equal(statusWords({ ...h3, input: { engine: 'ltx' } }, { termsAsking: true }), 'Starting…')
+  assert.equal(statusWords(item({ status: 'sending', lane: 'comfyui', input: { engine: MAGI, payer: 'comfy' } }), { termsAsking: true }), 'Starting…')
+  assert.equal(statusWords({ ...h3, status: 'sent' }, { termsAsking: true }), 'Started')
+  const hub = fs.readFileSync(new URL('../src/renderer/src/components/RenderHub.jsx', import.meta.url), 'utf8')
+  assert.match(hub, /t\.onAsk\?\.\(\(\) => setTermsAsking\(true\)\)/)
+  assert.match(hub, /statusWords\(it, ctx\)/)
+})
+
+await ok('Create never shows the last provider’s price after Pays with changes (real run 2026-11-30)', () => {
+  const create = fs.readFileSync(new URL('../src/renderer/src/components/Create.jsx', import.meta.url), 'utf8')
+  assert.match(create, /const priceFor = `\$\{form\.engine\}\|\$\{route\?\.provider \|\| ''\}\|\$\{route\?\.payer \|\| ''\}`/)
+  assert.match(create, /const price = quoted\?\.for === priceFor \? quoted\.price : null/)
+  assert.match(create, /setPrice\(p \? \{ for: priceFor, price: p \} : null\)/)
+})
+
+await ok('an unnamed run is called by its prompt as a person reads it, not H3’s section names', () => {
+  const h3 = 'integrated_multimodal_description: [Shot 1] A white stone lighthouse on a rocky headland at dusk. {char} (S1) says: <d>Look.</d>\noverall_soundscape: Wind.\nnon_diegetic_music: N/A'
+  assert.equal(runLabel(h3, { character: 'Tess' }), 'A white stone lighthouse on a rocky headland at dusk. Tess says: "Look."')
+  assert.equal(runLabel('@image1 defines Tess’s face, hair and build. Do not use the image background.\n\nTess runs through rain.'), 'Tess runs through rain.')
+  assert.equal(runLabel(h3, { name: '  The wheel ' }), 'The wheel')
+  assert.equal(runLabel(''), 'A run')
+  assert.ok(runLabel('word '.repeat(40)).length <= 81)
+  assert.match(fs.readFileSync(new URL('../src/renderer/src/components/Create.jsx', import.meta.url), 'utf8'), /const label = runLabel\(form\.prompt, \{ name: form\.projectName/)
 })
 
 await ok('Start all: one row per run with its own price, a total per money, and each run’s own OK', () => {

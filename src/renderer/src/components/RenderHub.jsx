@@ -535,6 +535,17 @@ function RenderTray({ queue, setQueue, notify, renders, onOpen, onCancel, onDism
 // price and where it stands, and Start all for the paid ones (one confirm, each money apart: queuemath.js confirmPlan)
 function QueueList({ queue, setQueue, notify }) {
   const q = window.ivstudio.runQueue
+  // MiniMax H3's terms box (H3Terms.jsx) holds the first H3 run until it's answered; its row says so
+  const [termsAsking, setTermsAsking] = useState(false)
+  useEffect(() => {
+    const t = window.ivstudio.terms
+    if (!t) return
+    t.state?.().then((s) => setTermsAsking(!!s?.asking), () => {})
+    const offAsk = t.onAsk?.(() => setTermsAsking(true))
+    const offChanged = t.onChanged?.((s) => setTermsAsking(!!s?.asking))
+    return () => (offAsk?.(), offChanged?.())
+  }, [])
+  const ctx = { termsAsking }
   const act = (p) => p.then(setQueue, (err) => notify?.(err.message))
   const needOk = queue.items.filter((i) => i.status === 'needs_ok')
   const finished = queue.items.filter((i) => ['done', 'failed', 'unsure'].includes(i.status))
@@ -605,7 +616,7 @@ function QueueList({ queue, setQueue, notify }) {
                     <span className="mono small dim">
                       {modelWords(it)} · {whereWords(it)} · {priceWords(it)}
                     </span>
-                    <span className={`tray-tag render-tray-status ${statusTone(it)}`}>{statusWords(it)}</span>
+                    <span className={`tray-tag render-tray-status ${statusTone(it, ctx)}`}>{statusWords(it, ctx)}</span>
                   </div>
                   <div className="render-tray-actions">
                     {lined && (

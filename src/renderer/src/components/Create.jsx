@@ -13,6 +13,7 @@ import { fileUrl } from './edit/model'
 import { AspectGlyph, DropIcon, SeedPick, showStep, StepHead, StepJump, useFolds } from './CreateKit'
 import { pretty as refmodTitle, RefModIcon, RefModPicker } from './CharacterSources'
 import { lintSeedance } from '../../../service/seedlint'
+import { runLabel } from '../../../service/queuemath'
 import { confirmSpend, credits, dollars, useAccount } from './ComfyAccount'
 import { openProviders, useHiggsfieldPlan } from './Providers'
 import { characterLine, hasRoute, modelOf, MORE_MODELS, orList, PROVIDERS, pickRoute, providersFor, readyRoutes, routeLine, stillChecking } from '../providers'
@@ -397,7 +398,12 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
   // the shot has a spoken line (or a voice line): a reference video's mouth can't be softened then (softmouth.js)
   const talks = !!form.voiceLine || /<d>[\s\S]*?\S[\s\S]*?<\/d>/.test(form.prompt || '')
   // Seedance: what the hunt would cost, from ComfyUI's own price for each take (pricing.js)
-  const [price, setPrice] = useState(null)
+  // Each quote is kept with the model and provider it was for, and shown only while they're still picked: switching
+  // Pays with shows "Working it out…" until the new provider answers, never the old one's price (2026-11-30: Seedance
+  // switched to the Higgsfield plan read "about $0.74" from Comfy for a few seconds before 35 credits).
+  const [quoted, setPrice] = useState(null)
+  const priceFor = `${form.engine}|${route?.provider || ''}|${route?.payer || ''}`
+  const price = quoted?.for === priceFor ? quoted.price : null
   // the banner bar's idea, handed to the prompt writer below when Write it for me is pressed
   // kept when switching to Image and back (GitHub #62)
   const [quickIdea, setQuickIdea] = useKeptText('create:quick')
@@ -409,11 +415,11 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
     const t = setTimeout(() => {
       window.ivstudio.render
         .price({ ...request, prompt: request.prompt || 'x' })
-        .then((p) => live && setPrice(p))
+        .then((p) => live && setPrice(p ? { for: priceFor, price: p } : null))
         .catch(() => live && setPrice(null))
     }, 250)
     return () => ((live = false), clearTimeout(t))
-  }, [request, web, route?.payer])
+  }, [request, web, route?.payer, priceFor])
 
   useEffect(() => {
     let live = true
@@ -619,7 +625,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
     setQueuing(true)
     try {
       const quote = web ? await window.ivstudio.render.price(request) : null
-      const label = form.projectName.trim() || form.prompt.replace(/\s+/g, ' ').trim().slice(0, 80)
+      const label = runLabel(form.prompt, { name: form.projectName, character: charName?.split(' ')[0] })
       const item = await window.ivstudio.runQueue.add({ ...request, projectId: form.projectId || undefined, projectName: form.projectName || undefined }, { price: quote, label })
       window.ivstudio.createMemory.saveLast('video', form).catch(() => {})
       notify(item.paid ? 'Queued. It waits for your OK: open the render tray and press Start all.' : 'Queued. It starts as soon as ComfyUI is free.', 'info')
