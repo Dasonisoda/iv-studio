@@ -72,7 +72,7 @@ await ok('prompts are written for each scene’s model; a paid scene waits for t
   assert.equal(asked[1].seconds, 11)
   const m = mvs.get('mv1')
   assert.deepEqual(m.scenes.map((s) => [s.prompt, s.promptFor || null]), [['h3 prompt', 'h3'], ['', null], ['magi2 prompt', 'magi2']])
-  await assert.rejects(mvs.hunt('mv1', 2), /picked for MAGI-2: paid scenes film through the queue in a later build/)
+  await assert.rejects(mvs.hunt('mv1', 2), /picked for MAGI-2, a paid model: film it from the IV Studio window, which shows its price/)
   fs.rmSync(dir, { recursive: true, force: true })
 })
 

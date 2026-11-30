@@ -139,7 +139,20 @@ const PATHS = {
     </>
   ),
   check: <path d="m5 12.5 4.2 4.2L19 7" />,
-  spark: <path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6" />
+  spark: <path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6" />,
+  // the paid confirm (PaidConfirm.jsx): money, and a shot that wasn't lined up
+  coin: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M14.6 9.2c-.5-.8-1.5-1.3-2.6-1.3-1.5 0-2.6.8-2.6 2s1.2 1.7 2.6 2 2.6.9 2.6 2.1-1.1 2-2.6 2c-1.2 0-2.2-.5-2.7-1.4M12 6.4v1.5M12 16.1v1.5" />
+    </>
+  ),
+  alert: (
+    <>
+      <path d="M10.3 4.2 2.9 17.4c-.7 1.3.2 2.8 1.7 2.8h14.8c1.5 0 2.4-1.5 1.7-2.8L13.7 4.2c-.7-1.3-2.7-1.3-3.4 0Z" />
+      <path d="M12 9.5v4.2M12 16.6v.2" />
+    </>
+  )
 }
 
 export default function WizIcon({ name, size = 24, className = '' }) {

@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld('ivstudio', {
     speak: call('productions:speak'),
     render: call('productions:render'),
     renderScene: call('productions:renderScene'),
+    queuePaid: call('productions:queuePaid'),
     finish: call('productions:finish'),
     roughCut: call('productions:roughCut'),
     animatic: call('productions:animatic'),
@@ -206,7 +207,7 @@ contextBridge.exposeInMainWorld('ivstudio', {
     make: call('reels:make')
   },
   // Music video (src/service/musicvideo.js)
-  musicVideos: { list: call('mv:list'), get: call('mv:get'), create: call('mv:create'), save: call('mv:save'), edit: call('mv:edit'), map: call('mv:map'), remove: call('mv:delete'), hunt: call('mv:hunt'), huntAll: call('mv:huntAll'), finish: call('mv:finish'), write: call('mv:write'), assemble: call('mv:assemble'), addRef: call('mv:addRef'), updateRef: call('mv:updateRef'), removeRef: call('mv:removeRef') },
+  musicVideos: { list: call('mv:list'), get: call('mv:get'), create: call('mv:create'), save: call('mv:save'), edit: call('mv:edit'), map: call('mv:map'), remove: call('mv:delete'), hunt: call('mv:hunt'), huntAll: call('mv:huntAll'), queuePaid: call('mv:queuePaid'), finish: call('mv:finish'), write: call('mv:write'), assemble: call('mv:assemble'), addRef: call('mv:addRef'), updateRef: call('mv:updateRef'), removeRef: call('mv:removeRef') },
   // Keyframes (src/service/keyframes.js)
   // Animal Cam (src/service/animalcam.js)
   animalcam: { list: call('ac:list'), get: call('ac:get'), create: call('ac:create'), save: call('ac:save'), setPhoto: call('ac:setPhoto'), setSheet: call('ac:setSheet'), makeSheet: call('ac:makeSheet'), draftBeats: call('ac:draftBeats'), ideas: call('ac:ideas'), check: call('ac:check'), hunt: call('ac:hunt'), finish: call('ac:finish'), phone: call('ac:phone'), assemble: call('ac:assemble'), saveCharacter: call('ac:saveCharacter'), remove: call('ac:delete') },

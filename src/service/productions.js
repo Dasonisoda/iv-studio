@@ -26,15 +26,16 @@ import { parseScript, sceneText } from './screenplay.js'
 import { applyOps } from './timeline.js'
 import { canUse, NAMES, PAID, promptTarget, shotVideo } from './filmmodels.js'
 import { referenceLabels, writeSeedance } from './seedwriter.js'
-import { AD_RULES, adBrief, adLogline, adUser, BEAT_IDS, ctaLine, inventedClaims, PLATFORMS } from './adbrief.js'
+import { AD_BEATS, AD_RULES, adBrief, adLogline, adUser, BEAT_IDS, beatsOf, ctaLine, inventedClaims, PLATFORMS } from './adbrief.js'
 
 const now = () => new Date().toISOString()
 const id6 = () => randomUUID().slice(0, 6)
 const first = (x) => String(x || '').split(/\s+/)[0].toLowerCase() // people match by first name
 // the film's video model (MiniMax H3 by default, or LTX 2.5, GitHub #34) and each shot's own pick: filmmodels.js shotVideo
-// a paid pick films from the queue (film-timeline plan phase F3), not from Film it yet
+// a paid pick films through the queue (film-timeline plan phase F3, builders plan B3): queuePaid prices it and lines it
+// up, and only the window's confirm gives it its OK. Film it here films the free shots.
 const paidPick = (p, sh) => PAID.includes(shotVideo(p, sh).engine)
-const PAID_LATER = (p, sh) => `This shot is picked for ${NAMES[shotVideo(p, sh).engine]}: paid shots film through the queue in a later build. Pick MiniMax H3 or LTX 2.5 to film it now.`
+const PAID_LATER = (p, sh) => `This shot is picked for ${NAMES[shotVideo(p, sh).engine]}, a paid model: film it from Film it in the IV Studio window, which shows its price and asks for an OK first.`
 // a shot's own seed when it has one, else a new one each time it's filmed
 const shotSeed = (sh) => (Number.isInteger(sh?.seed) ? sh.seed : Math.floor(Math.random() * 1e9))
 // a script's cue in capitals ("KEEPER") reads as a name ("Keeper")
@@ -507,9 +508,10 @@ export class Productions {
   // studio: () => the current Studio. voices: () => the voice engine (or null). images: () => Images (sketches).
   // edits: Edits. localCopy(file): an output as a file on this PC. onChange(id): a production changed
   // (breakdown progress, renders).
-  constructor({ dataDir, studio, voices = () => null, images = () => null, previs = () => null, catalog = () => null, edits, localCopy, onChange = () => {}, model = () => DEFAULT_LOCAL_MODEL, writer = () => ({ engine: 'local' }), capture = null }) {
+  constructor({ dataDir, studio, voices = () => null, images = () => null, previs = () => null, catalog = () => null, edits, localCopy, onChange = () => {}, model = () => DEFAULT_LOCAL_MODEL, writer = () => ({ engine: 'local' }), capture = null, queue = () => null }) {
     this.dir = path.join(dataDir, 'productions')
     this.studio = studio
+    this.queue = queue // the queue (queue.js), for paid shots: queuePaid lines them up, the window OKs them
     this.voices = voices
     this.previs = previs // the staging board in motion (previs.js), for shots whose camera arcs
     this.images = images
@@ -1666,6 +1668,151 @@ export class Productions {
       film: { id, name: p.name, scene: p.scenes.indexOf(sc) + 1, shot: sc.shots.indexOf(cur) + 1 }
     }
   }
+  // ---------- paid shots through the queue (film-timeline plan phase F3, builders plan B3) ----------
+  // What a paid shot sends: Create's request for MAGI-2 or Seedance 2.5 on the shot's payer. Its prompt is the one
+  // written for that model (F2), with the pictures that prompt names (promptRefs: the place, the product) in the same
+  // order; the engine adds the character's face and the voice line after them, as when it was written. One take: a
+  // paid take is final as it is (the plan's default for open question 5). No project yet: the run makes the shot's
+  // project when it starts (projectName), so a cancelled confirm leaves nothing behind.
+  paidRequest(p, sc, sh) {
+    const v = shotVideo(p, sh)
+    const ok = canUse(p, sc, sh, v.engine, v.payer)
+    if (!ok.ok) throw new Error(ok.why)
+    if (!v.payer) throw new Error(`Pick how ${NAMES[v.engine]} is paid for first (Comfy credits or your Higgsfield plan).`)
+    if (sh.continues && sc.shots.indexOf(sh) > 0) throw new Error(`Carrying a take on with ${NAMES[v.engine]} isn’t built yet: film this shot with MiniMax H3.`)
+    if (!String(sh.prompt || '').trim()) throw new Error('This shot has no prompt yet. Write it first.')
+    if (this.writtenForOther(p, sh)) throw new Error(`Its prompt was written for ${NAMES[sh.promptFor || 'h3']}: write it again for ${NAMES[v.engine]} first.`)
+    const ch = this.character(sh.character)
+    const face = ch ? this.facePicture(ch) : null
+    const refs = sh.promptRefs || []
+    const media = refs.filter((r) => r.kind === 'picture' && r.file && r.file !== face && fs.existsSync(r.file)).map((r) => ({ kind: 'picture', file: r.file }))
+    const voiceLine = refs.some((r) => r.kind === 'audio') && sh.voiceLine?.file && fs.existsSync(sh.voiceLine.file) ? sh.voiceLine.file : null
+    let projectId = sh.projectId || null
+    try {
+      if (projectId) this.studio().getProject(projectId)
+    } catch {
+      projectId = null
+    }
+    return {
+      ...(projectId ? { projectId } : { projectName: `${p.name} · ${sc.location || sc.heading} · ${sc.shots.indexOf(sh) + 1}` }),
+      engine: v.engine,
+      payer: v.payer,
+      mode: refs.length ? 'reference' : 'text',
+      prompt: sh.prompt,
+      media,
+      character: sh.character || 'none',
+      seconds: Math.min(30, Math.max(4, Math.ceil(Number(sh.seconds) || 5))),
+      aspect: p.aspect,
+      previews: 1,
+      // Seedance at 720p: a final as it is (its 480p Draft needs a paid finish, and the plan makes 720p or 1080p)
+      ...(v.engine === 'seedance' ? { tier: '720p' } : {}),
+      seed: shotSeed(sh),
+      ...(voiceLine ? { voiceLine } : {})
+    }
+  }
+  // A paid shot's name in the queue and the confirm: the film, the scene and the shot ("Kiln Club · Shot 1 · Hook" for
+  // a commercial, whose shots go by the ad's five parts).
+  storyLabel(p, sc, sh) {
+    if (p.kind === 'ad') {
+      const all = p.scenes.flatMap((s) => s.shots)
+      const n = all.findIndex((x) => x.id === sh.id)
+      const beat = AD_BEATS.find((b) => b.id === beatsOf(all, p.ad)[n])
+      return `${p.name} · Shot ${n + 1}${beat ? ` · ${beat.name}` : ''}`
+    }
+    return `${p.name} · Scene ${p.scenes.indexOf(sc) + 1} · Shot ${sc.shots.indexOf(sh) + 1}`
+  }
+  // Film it's paid shots: each one priced and put in the queue, waiting for the window's OK (its combined confirm).
+  // Nothing is sent or spent here. shotIds: those shots (filming one again); else every paid shot of the scene (or the
+  // film) with a prompt, nothing filmed and not already queued. A shot that can't go is held, saying why.
+  // Returns { items, held: [{ shotId, label, why }] }.
+  async queuePaid(id, { sceneId = null, shotIds = null } = {}) {
+    const queue = this.queue()
+    if (!queue) throw new Error('The queue isn’t running, so paid shots can’t be lined up.')
+    this.settleQueued(id)
+    const p = this.get(id)
+    const out = { items: [], held: [] }
+    for (const sc of p.scenes) {
+      if (sceneId && sc.id !== sceneId) continue
+      for (const sh of sc.shots) {
+        if (shotIds ? !shotIds.includes(sh.id) : !paidPick(p, sh) || !String(sh.prompt || '').trim() || this.shotState(sh).status !== 'ready') continue
+        const label = this.storyLabel(p, sc, sh)
+        const open = this.queuedState(sh)
+        if (open && open.status === 'queued') {
+          out.held.push({ shotId: sh.id, label, why: 'It is in the queue already.' })
+          continue
+        }
+        if (shotIds && ['rendering', 'finishing'].includes(this.shotState(sh).status)) {
+          out.held.push({ shotId: sh.id, label, why: 'It is being filmed.' })
+          continue
+        }
+        try {
+          if (!paidPick(p, sh)) throw new Error('It is picked for a free model: Film it films it on this PC.')
+          const input = this.paidRequest(p, sc, sh)
+          const price = await this.studio().priceRender(input)
+          const item = queue.add(input, { price, label })
+          this.patch(id, (q) => (this.find(q, sh.id).sh.queued = item.id))
+          out.items.push(item)
+        } catch (err) {
+          out.held.push({ shotId: sh.id, label, why: err.message })
+        }
+      }
+    }
+    if (out.items.length) this.onChange(id)
+    return out
+  }
+  // The queue item a shot waits on (sh.queued), or null once it's gone
+  queuedItem(sh) {
+    if (!sh?.queued) return null
+    try {
+      return this.queue()?.get(sh.queued) || null
+    } catch {
+      return null
+    }
+  }
+  // A queued shot's state until its run starts: 'queued' (waiting for the OK, or its turn), or 'error' when it didn't
+  // run or may have (check the account). Null once its run has started: the shot's own jobs say where it is.
+  queuedState(sh) {
+    const it = this.queuedItem(sh)
+    if (!it || ['sent', 'done'].includes(it.status)) return null
+    if (['failed', 'unsure'].includes(it.status)) return { status: 'error', error: it.error || 'It didn’t run.', queue: it.status }
+    return { status: 'queued', queue: it.status, why: it.status === 'needs_ok' ? (it.error ? `Needs your OK again: ${it.error}` : 'Waiting for your OK') : it.status === 'sending' ? 'Starting…' : 'Waiting its turn' }
+  }
+  // Where each queued shot's run went: a started run's project becomes the shot's (its takes are the shot's takes), and
+  // a run taken off the queue (or cancelled at the confirm) frees the shot to be filmed again.
+  settleQueued(id) {
+    const p = this.get(id)
+    if (!this.queue()) return p
+    const changes = []
+    for (const sc of p.scenes)
+      for (const sh of sc.shots) {
+        if (!sh.queued) continue
+        const it = this.queuedItem(sh)
+        if (!it) changes.push([sh.id, { queued: null }])
+        else if (['sent', 'done'].includes(it.status) || (it.projectId && it.projectId !== sh.projectId)) changes.push([sh.id, { projectId: it.projectId || sh.projectId, ...(['sent', 'done'].includes(it.status) ? { queued: null } : {}) }])
+      }
+    if (!changes.length) return p
+    return this.patch(id, (q) => {
+      for (const [shotId, ch] of changes) {
+        const t = this.find(q, shotId).sh
+        if (ch.projectId) t.projectId = ch.projectId
+        if (ch.queued === null) delete t.queued
+      }
+    })
+  }
+  // A paid shot's one take lands finished: a MAGI-2 or Seedance take is final as it is, so it's recorded as the shot's
+  // final (free, no render). Several takes wait for Pick a take.
+  async paidFinals(p) {
+    for (const sc of p.scenes)
+      for (const sh of sc.shots) {
+        if (!sh.projectId) continue
+        const st = this.shotState(sh)
+        if (st.status !== 'pick' || !PAID.includes(st.engine) || st.candidates.length !== 1) continue
+        await this.studio()
+          .finishCandidate({ jobId: st.previewsJob, candidate: Number(st.candidates[0].n) || 1, way: 'take' })
+          .catch(() => {})
+      }
+  }
+
   // Previews for every shot in a scene (or, with no sceneId, the whole film) that has a prompt and nothing
   // rendered yet.
   async renderScene(id, sceneId, opts = {}) {
@@ -1690,7 +1837,8 @@ export class Productions {
     const { sh } = this.find(p, shotId)
     const st = this.shotState(sh)
     if (!st.previewsJob || st.previewsStatus !== 'success') throw new Error('Render its previews first.')
-    const job = await this.studio().finishCandidate({ jobId: st.previewsJob, candidate: Number(candidate), megapixels, upscale2x, fps: 0, audio: sh.voiceLine ? 'voice' : 'pass' })
+    // a MAGI-2 or Seedance take is final as it is: picking it records it, free and at once
+    const job = PAID.includes(st.engine) ? await this.studio().finishCandidate({ jobId: st.previewsJob, candidate: Number(candidate), way: 'take' }) : await this.studio().finishCandidate({ jobId: st.previewsJob, candidate: Number(candidate), megapixels, upscale2x, fps: 0, audio: sh.voiceLine ? 'voice' : 'pass' })
     this.onChange(id)
     return job
   }
@@ -1710,7 +1858,7 @@ export class Productions {
     // a finish counts only for the newest hunt: new takes mean the shot is being redone, so an older finished take
     // (still in Shots) no longer stands for it in the cut or as what a one-take shot carries on from
     const fin = [last('finish')].find((f) => f && (!pv || f.parent === pv.id || String(f.createdAt) > String(pv.createdAt)))
-    const out = { previewsJob: pv?.id || null, previewsStatus: pv?.status || null, finishJob: fin?.id || null, finishStatus: fin?.status || null }
+    const out = { previewsJob: pv?.id || null, previewsStatus: pv?.status || null, finishJob: fin?.id || null, finishStatus: fin?.status || null, engine: pv?.plan?.engine || null }
     out.candidates = pv?.status === 'success' ? (pv.outputs || []).filter((o) => o.kind === 'preview').map((o) => ({ n: o.candidate, url: o.url, path: o.path })) : []
     const finalOut = fin?.status === 'success' ? (fin.outputs || []).find((o) => o.kind === 'final') || (fin.outputs || []).find((o) => /before_dlss$/.test(o.kind)) : null
     if (finalOut) out.final = { url: finalOut.url, path: finalOut.path }
@@ -1721,6 +1869,7 @@ export class Productions {
   }
   // Moves unfinished jobs on (asks ComfyUI) and returns the production with each shot's state.
   async view(id) {
+    this.settleQueued(id)
     const p = await this.refreshSketches(this.get(id))
     const studio = this.studio()
     for (const sc of p.scenes)
@@ -1728,8 +1877,9 @@ export class Productions {
         if (sh.projectId)
           for (const j of studio.listJobs(sh.projectId))
             if (!DONE.includes(j.status)) await studio.refreshJob(j.id).catch(() => {})
+    await this.paidFinals(p)
     const run = this.filming.get(id)
-    const stateOf = (sh) => (run?.speaking === sh.id ? { status: 'speaking' } : run?.waiting.has(sh.id) && !sh.projectId ? { status: 'queued' } : this.shotState(sh))
+    const stateOf = (sh) => (run?.speaking === sh.id ? { status: 'speaking' } : run?.waiting.has(sh.id) && !sh.projectId ? { status: 'queued' } : this.queuedState(sh) || this.shotState(sh))
     const scenes = p.scenes.map((sc) => ({ ...sc, shots: sc.shots.map((sh) => ({ ...sh, state: stateOf(sh) })) }))
     const all = scenes.flatMap((s) => s.shots)
     const count = (st) => all.filter((s) => s.state.status === st).length

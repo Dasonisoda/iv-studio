@@ -14,7 +14,7 @@ import { findBeats } from './reel.js'
 import { applyOps } from './timeline.js'
 import { resolveFrames } from './plan.js'
 import { handleOf } from './cast.js'
-import { NAMES, PAID, sceneCanUse } from './filmmodels.js'
+import { NAMES, PAID, sceneCanUse, sceneVideo } from './filmmodels.js'
 
 export const MV_MAX = 15 // H3's longest shot, s
 export const MV_MIN = 2 // a shorter scene is merged into its neighbour
@@ -290,8 +290,10 @@ export class MusicVideos {
   // studio: Studio (projects, jobs, generatePreviews, finishCandidate, characters); edits: Edits (ffmpeg, media,
   // create, write)
   // (studio may be a function returning the current Studio: the app makes a new one when it switches to the cloud)
-  constructor({ dataDir, studio, edits }) {
+  // queue: () => the queue (queue.js), for paid scenes (queuePaid lines them up; only the window OKs them)
+  constructor({ dataDir, studio, edits, queue = () => null }) {
     this.dir = path.join(dataDir, 'musicvideos')
+    this.queue = queue
     this.studioOf = typeof studio === 'function' ? studio : () => studio
     this.edits = edits
   }
@@ -473,7 +475,7 @@ export class MusicVideos {
     const scene = m.scenes[i]
     if (!scene) throw new Error(`No scene ${i + 1}.`)
     if (!scene.prompt.trim()) throw new Error(`Scene ${i + 1} has no prompt yet. Write one, or press Write.`)
-    if (PAID.includes(scene.video?.engine)) throw new Error(`Scene ${i + 1} is picked for ${NAMES[scene.video.engine]}: paid scenes film through the queue in a later build. Pick MiniMax H3 to film it now.`)
+    if (PAID.includes(scene.video?.engine)) throw new Error(`Scene ${i + 1} is picked for ${NAMES[scene.video.engine]}, a paid model: film it from the IV Studio window, which shows its price and asks for an OK first.`)
     if (!m.projectId) m.projectId = this.studio.createProject(`${m.name} (music video)`, null, null, 'musicvideo').id
     const who = sceneWho(m, scene)
     const voiceLine = await this.sceneAudio(m, scene)
@@ -512,10 +514,126 @@ export class MusicVideos {
       if (!s.prompt.trim()) skipped.push({ index: i, why: 'no prompt' })
       else if (s.state.fresh) skipped.push({ index: i, why: 'already finished' })
       else if (s.state.busy) skipped.push({ index: i, why: 'rendering' })
-      else if (PAID.includes(s.video?.engine)) skipped.push({ index: i, why: 'a paid model: films through the queue soon' })
+      else if (PAID.includes(s.video?.engine)) skipped.push({ index: i, why: 'a paid model: it films through the queue, with an OK on its price' })
       else started.push({ index: i, jobId: (await this.hunt(id, i, opts)).id })
     }
     return { started, skipped }
+  }
+
+  // ---------- paid scenes through the queue (builders plan B3) ----------
+  // What a paid scene sends: Create's request for MAGI-2 or Seedance 2.5 on its payer, with its prompt written for
+  // that model, its first picture as the first frame (else words), its lead character, and one take (final as it is).
+  // The song isn't sent: the edit lays it over the take (whether a paid model can lip-sync to it is untested).
+  paidRequest(m, scene, i) {
+    const v = sceneVideo(scene)
+    const ok = sceneCanUse(scene, v.engine, v.payer)
+    if (!ok.ok) throw new Error(ok.why)
+    if (!v.payer) throw new Error(`Pick how ${NAMES[v.engine]} is paid for first (Comfy credits or your Higgsfield plan).`)
+    if (!scene.prompt.trim()) throw new Error(`Scene ${i + 1} has no prompt yet. Write one, or press Write.`)
+    if ((scene.promptFor || 'h3') !== v.engine) throw new Error(`Its prompt was written for ${NAMES[scene.promptFor || 'h3']}: write it again for ${NAMES[v.engine]} first.`)
+    const who = sceneWho(m, scene)
+    const picture = (scene.media || []).find((x) => x.kind === 'picture' && x.file && fs.existsSync(x.file))
+    return {
+      ...(m.projectId ? { projectId: m.projectId } : { projectName: `${m.name} (music video)` }),
+      engine: v.engine,
+      payer: v.payer,
+      mode: picture ? 'frames' : 'text',
+      prompt: scene.prompt,
+      media: picture ? [{ kind: 'picture', file: picture.file }] : [],
+      character: who.lead?.character || 'none',
+      seconds: Math.min(30, Math.max(4, Math.ceil(round3(scene.end - scene.start)))),
+      aspect: m.aspect,
+      previews: 1,
+      // Seedance at 720p: a final as it is (its 480p Draft needs a paid finish, and the plan makes 720p or 1080p)
+      ...(v.engine === 'seedance' ? { tier: '720p' } : {})
+    }
+  }
+  // Paid scenes, each priced and put in the queue, waiting for the window's OK. Nothing is sent or spent here.
+  // only: those scene indexes; else every paid scene with a prompt that isn't finished, filming or queued.
+  // Returns { items, held: [{ index, label, why }] }.
+  async queuePaid(id, { only = null } = {}) {
+    const queue = this.queue()
+    if (!queue) throw new Error('The queue isn’t running, so paid scenes can’t be lined up.')
+    const v = await this.refresh(id)
+    const out = { items: [], held: [] }
+    for (const [i, s] of v.scenes.entries()) {
+      if (only ? !only.includes(i) : !PAID.includes(sceneVideo(s).engine) || !s.prompt.trim() || s.state.fresh) continue
+      const label = `${v.name} · Scene ${i + 1}`
+      if (s.state.queued) {
+        out.held.push({ index: i, label, why: 'It is in the queue already.' })
+        continue
+      }
+      if (s.state.busy) {
+        out.held.push({ index: i, label, why: 'It is being filmed.' })
+        continue
+      }
+      try {
+        if (!PAID.includes(sceneVideo(s).engine)) throw new Error('It is picked for MiniMax H3: Hunt films it on this PC.')
+        const m = this.get(id)
+        const scene = m.scenes[i]
+        const input = this.paidRequest(m, scene, i)
+        const price = await this.studio.priceRender(input)
+        const item = queue.add(input, { price, label })
+        const fresh = this.get(id)
+        fresh.sceneJobs[scene.id] = { previews: null, finish: null, queued: item.id, key: sceneKey(fresh, scene) }
+        this.write(fresh)
+        out.items.push(item)
+      } catch (err) {
+        out.held.push({ index: i, label, why: err.message })
+      }
+    }
+    return out
+  }
+  queuedItem(rec) {
+    if (!rec?.queued) return null
+    try {
+      return this.queue()?.get(rec.queued) || null
+    } catch {
+      return null
+    }
+  }
+  // Where each queued scene's run went: a started run becomes the scene's previews (and the music video's project its
+  // project); one taken off the queue frees the scene. Then a paid scene's one take is recorded as its final (a MAGI-2
+  // or Seedance take is final as it is), free.
+  async settleQueued(id) {
+    const m = this.get(id)
+    if (!this.queue()) return
+    let changed = false
+    for (const [sid, rec] of Object.entries(m.sceneJobs || {})) {
+      if (!rec?.queued) continue
+      const it = this.queuedItem(rec)
+      if (!it) delete m.sceneJobs[sid], (changed = true)
+      else if (['sent', 'done'].includes(it.status) && it.jobId) {
+        rec.previews = it.jobId
+        delete rec.queued
+        if (!m.jobs.includes(it.jobId)) m.jobs.push(it.jobId)
+        if (!m.projectId && it.projectId) m.projectId = it.projectId
+        changed = true
+      }
+    }
+    if (changed) this.write(m)
+  }
+  async paidFinals(id) {
+    const m = this.get(id)
+    let changed = false
+    for (const scene of m.scenes) {
+      const rec = m.sceneJobs[scene.id]
+      if (!rec?.previews || rec.finish) continue
+      let j
+      try {
+        j = this.studio.getJob(rec.previews, { refresh: false })
+      } catch {
+        continue
+      }
+      const takes = (j.outputs || []).filter((o) => o.kind === 'preview')
+      if (j.status !== 'success' || !PAID.includes(j.plan?.engine) || takes.length !== 1) continue
+      const f = await this.studio.finishCandidate({ jobId: j.id, candidate: Number(takes[0].candidate) || 1, way: 'take' }).catch(() => null)
+      if (!f) continue
+      rec.finish = f.id
+      m.jobs.push(f.id)
+      changed = true
+    }
+    if (changed) this.write(m)
   }
 
   // Finish scene i's picked take (candidate), keeping its stretch of the song as the sound.
@@ -524,7 +642,12 @@ export class MusicVideos {
     const scene = m.scenes[i]
     const rec = scene && m.sceneJobs[scene.id]
     if (!rec?.previews) throw new Error(`Hunt scene ${i + 1} first.`)
-    const j = await this.studio.finishCandidate({ jobId: rec.previews, candidate: Number(candidate), audio: 'voice', ...(speed ? { speed } : {}) })
+    let paid = false
+    try {
+      paid = PAID.includes(this.studio.getJob(rec.previews, { refresh: false }).plan?.engine)
+    } catch {}
+    // a MAGI-2 or Seedance take is final as it is: picking it records it, free and at once
+    const j = paid ? await this.studio.finishCandidate({ jobId: rec.previews, candidate: Number(candidate), way: 'take' }) : await this.studio.finishCandidate({ jobId: rec.previews, candidate: Number(candidate), audio: 'voice', ...(speed ? { speed } : {}) })
     rec.finish = j.id
     rec.key = sceneKey(m, scene)
     m.jobs.push(j.id)
@@ -576,19 +699,25 @@ export class MusicVideos {
       const keyNow = sceneKey(m, s)
       const fresh = !!(clip && rec.key === keyNow)
       const busy = (previews && !done(previews)) || (finish && !done(finish))
-      return { ...s, seconds: round3(s.end - s.start), state: { previews, finish, clip, fresh, changed: !!rec.key && rec.key !== keyNow, busy: !!busy } }
+      // a paid scene waiting in the queue (for its OK, or its turn), or one that didn't run from there
+      const it = !previews ? this.queuedItem(rec) : null
+      const queued = it && !['failed', 'unsure', 'sent', 'done'].includes(it.status) ? { status: it.status, why: it.status === 'needs_ok' ? (it.error ? `Needs your OK again: ${it.error}` : 'Waiting for your OK') : it.status === 'sending' ? 'Starting…' : 'Waiting its turn' } : null
+      const queueError = it && ['failed', 'unsure'].includes(it.status) ? it.error || 'It didn’t run.' : null
+      return { ...s, seconds: round3(s.end - s.start), state: { previews, finish, clip, fresh, changed: !!rec.key && rec.key !== keyNow, busy: !!busy || !!queued, queued, queueError } }
     })
     return { ...m, scenes, finished: scenes.filter((s) => s.state.fresh).length }
   }
 
   // view after asking ComfyUI about any of the music video's jobs that haven't finished.
   async refresh(id) {
+    await this.settleQueued(id)
     for (const jid of this.get(id).jobs) {
       try {
         const j = this.studio.getJob(jid, { refresh: false })
         if (!['success', 'error', 'cancelled'].includes(j.status)) await this.studio.refreshJob(jid)
       } catch {}
     }
+    await this.paidFinals(id)
     return this.view(id)
   }
 

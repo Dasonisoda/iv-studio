@@ -1283,7 +1283,9 @@ app.whenReady().then(() => {
   })
   handle('editgen:cancel', (id, genId) => editgen.cancel(id, genId))
   // ---------- Projects (a short film from script to rough cut) ----------
-  const productions = new Productions({ dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, previs: () => previs, catalog: () => catalog, edits, localCopy, onChange: (id) => send('productions:changed', { id }), model: () => readSettings(BASE).ollamaModel || undefined, writer: () => writerOf(toolSettings(readSettings(BASE), 'films')), capture: (url, outDir) => captureSite({ url, browser: shinobi.browser(), outDir }) })
+  // the queue (runQueue, made further down) for paid shots and scenes; null until it exists
+  const queueRef = { q: null }
+  const productions = new Productions({ queue: () => queueRef.q, dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, previs: () => previs, catalog: () => catalog, edits, localCopy, onChange: (id) => send('productions:changed', { id }), model: () => readSettings(BASE).ollamaModel || undefined, writer: () => writerOf(toolSettings(readSettings(BASE), 'films')), capture: (url, outDir) => captureSite({ url, browser: shinobi.browser(), outDir }) })
   ivWorkspace = workspaceHost({appId:'studio',dataDir:DATA,disabled:INCOGNITO,receive:(h,w)=>receiveStudio(h,w,productions)})
   ivWorkspace.capture(pendingWorkspaceArgs);ivWorkspace.ready()
   handle('workspace:call',(method,args)=>{if(!Object.hasOwn(ivWorkspace.api,method))throw Error('Unknown workspace action.');return ivWorkspace.api[method](args||{})})
@@ -1309,6 +1311,8 @@ app.whenReady().then(() => {
     pending.add(j.id)
     return j
   })
+  // Film it's paid shots, priced and lined up in the queue for the window's one confirm (nothing sent or spent here)
+  handle('productions:queuePaid', (id, opts) => productions.queuePaid(id, opts))
   handle('productions:renderScene', async (id, sceneId, opts) => {
     const jobs = await productions.renderScene(id, sceneId, opts)
     for (const j of jobs) pending.add(j.id)
@@ -3040,7 +3044,7 @@ app.whenReady().then(() => {
   handle('sequences:linkRun', (id, opts) => studio.linkShotRun(id, opts))
   // Music video: a song cut into scenes on its bars, each an H3 shot on its own stretch of the song, laid over the
   // song as an edit (Workflows → Music video; src/service/musicvideo.js)
-  const musicVideos = new MusicVideos({ dataDir: DATA, studio: () => studio, edits })
+  const musicVideos = new MusicVideos({ dataDir: DATA, studio: () => studio, edits, queue: () => queueRef.q })
   const mvWriter = (request) => {
     // Music video's own writer (its menu), else Settings → Prompt writer's
     const w = writerFor(toolSettings(readSettings(BASE), 'musicvideo'), request)
@@ -3060,6 +3064,7 @@ app.whenReady().then(() => {
     return r
   })
   handle('mv:finish', (id, index, opts) => track(musicVideos.finish(id, index, opts)))
+  handle('mv:queuePaid', (id, opts) => musicVideos.queuePaid(id, opts))
   handle('mv:write', (id, opts) => musicVideos.writePrompts(id, opts, mvWriter))
   handle('mv:assemble', (id, opts) => musicVideos.assemble(id, opts))
   handle('mv:addRef', (id, ref) => (musicVideos.addRef(id, ref), musicVideos.view(id)))
@@ -3211,6 +3216,7 @@ app.whenReady().then(() => {
     ready: (lane) => (lane === 'comfyui' ? comfyReady : null),
     onChange: (items) => send('runqueue:update', { items, lanes: runQueue.lanes() })
   })
+  queueRef.q = runQueue
   // after a restart, the runs already started are followed again
   for (const it of runQueue.list()) if (it.status === 'sent' && it.jobId) pending.add(it.jobId)
   async function tickQueue() {

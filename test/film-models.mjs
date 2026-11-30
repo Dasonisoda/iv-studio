@@ -176,7 +176,7 @@ await ok('the film service saves a pick, refuses one the shot can’t use, and F
   assert.equal(jobs.length, 1)
   assert.equal(sent.length, 1)
   assert.equal(sent[0].prompt.startsWith('prompt 1'), true)
-  await assert.rejects(films.render(p.id, ids[2]), /picked for Seedance 2\.5: paid shots film through the queue in a later build/)
+  await assert.rejects(films.render(p.id, ids[2]), /picked for Seedance 2\.5, a paid model: film it from Film it in the IV Studio window, which shows its price/)
   assert.equal(sent.length, 1, 'nothing was sent for a paid pick')
   // an LTX pick films with LTX in an H3 film
   films.editShot(p.id, sc.id, ids[1], { video: { engine: 'ltx' } })

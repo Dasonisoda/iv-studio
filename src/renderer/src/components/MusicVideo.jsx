@@ -11,6 +11,7 @@ import TileDelete from './TileDelete'
 import { track } from '../renders'
 import { ToolWriter } from './PromptWriter'
 import WizIcon from './WizIcons'
+import { confirmPaid } from '../paidConfirm'
 import { useAccount } from './ComfyAccount'
 import { useHiggsfieldPlan } from './Providers'
 import { estimate as aboutPrice, NAMES, PAID, PAYERS, priceWords, ROUTES, SHORT, sceneCanUse, sceneVideo as modelOfScene, suggestScene } from '../../../service/filmmodels'
@@ -317,7 +318,7 @@ function SceneModel({ s, i, singer, edit, busy, run, id }) {
           </button>
         )}
       </p>
-      {PAID.includes(cur.engine) && <p className="small dim">Paid scenes film through the queue, after one OK. Coming in the next build.</p>}
+      {PAID.includes(cur.engine) && <p className="small dim">One take, final as it is. Film it shows its price first, and it films through the queue once you OK it.</p>}
       {stale && (
         <p className="small">
           Its prompt was written for {NAMES[s.promptFor || 'h3']}.{' '}
@@ -468,6 +469,18 @@ function Editor({ id, back, notify, characters = [], jobs: live = {}, openEdit }
   const pause = () => audio.current?.pause()
   const noPrompt = v.scenes.filter((x) => !x.prompt.trim()).length
   const toHunt = v.scenes.filter((x) => x.prompt.trim() && !x.state.fresh && !x.state.busy).length
+  const paidToHunt = v.scenes.filter((x) => x.prompt.trim() && !x.state.fresh && !x.state.busy && PAID.includes(modelOfScene(x).engine)).length
+  // Hunt every scene (builders plan B3): the paid ones are priced and lined up first, with one confirm for them all;
+  // then the free ones hunt on this PC. Cancel hunts nothing.
+  const huntAll = () =>
+    run('huntAll', async () => {
+      const paid = paidToHunt ? await api().queuePaid(id, {}) : { items: [], held: [] }
+      if (paid.items.length && !(await confirmPaid(paid.items, { free: toHunt - paidToHunt, held: paid.held, noun: 'scene' }))) return notify('Nothing was filmed.', 'info')
+      const r = toHunt > paidToHunt ? await track(api().huntAll(id, {}), { open: { page: 'musicvideo', id }, what: 'video' }) : null
+      if (paid.items.length) notify(`${paid.items.length} paid scene${paid.items.length === 1 ? '' : 's'} lined up in the queue (the render tray).`, 'info')
+      else if (paid.held.length) notify(`${paid.held[0].label}: ${paid.held[0].why}`)
+      return r
+    })
   const edit = (change, label = 'scene') => run(label, () => api().edit(id, change))
 
   async function assemble() {
@@ -508,7 +521,7 @@ function Editor({ id, back, notify, characters = [], jobs: live = {}, openEdit }
           <button className="btn btn-small" disabled={!!busy || !noPrompt} onClick={() => run('write', () => api().write(id, {}).then((r) => r.video))} title="The writer chosen in Settings writes every scene that has no prompt yet">
             {busy === 'write' ? 'Writing…' : noPrompt ? `✦ Write ${noPrompt} scene${noPrompt === 1 ? '' : 's'}` : '✦ All written'}
           </button>
-          <button className="btn btn-small" disabled={!!busy || !toHunt} onClick={() => run('huntAll', () => track(api().huntAll(id, {}), { open: { page: 'musicvideo', id }, what: 'video' }))} title="Hunt takes for every written scene that isn't finished, one after another on this PC">
+          <button className="btn btn-small" disabled={!!busy || !toHunt} onClick={huntAll} title={paidToHunt ? 'Hunt takes for every written scene that isn’t finished: the paid ones after one confirm of their prices, through the queue' : 'Hunt takes for every written scene that isn’t finished, one after another on this PC'}>
             {busy === 'huntAll' ? 'Starting…' : `Hunt ${toHunt || ''} scene${toHunt === 1 ? '' : 's'}`.replace('  ', ' ')}
           </button>
           <button className="btn btn-small btn-primary" disabled={!!busy || !v.finished} onClick={assemble} title="The finished scenes over the song, as an edit">
@@ -856,9 +869,26 @@ function ScenePanel({ v, s, i, n, setSel, live, busy, run, edit, id, notify, fac
         <button className="btn btn-small" disabled={!!busy} onClick={() => run('write', () => api().write(id, { only: [i] }).then((r) => r.video))}>
           {busy === 'write' ? 'Writing…' : s.prompt.trim() ? '✦ Write it again' : '✦ Write'}
         </button>
-        <button className="btn btn-primary" disabled={!!busy || !s.prompt.trim() || s.state.busy || PAID.includes(modelOfScene(s).engine)} title={PAID.includes(modelOfScene(s).engine) ? 'Paid scenes film through the queue in the next build' : undefined} onClick={() => run('hunt', () => track(api().hunt(id, i, {}), { open: { page: 'musicvideo', id }, what: 'video' }))}>
-          {s.state.busy ? 'Rendering…' : pj ? 'Hunt new takes' : 'Hunt takes'}
-        </button>
+        {PAID.includes(modelOfScene(s).engine) ? (
+          <button
+            className="btn btn-primary"
+            disabled={!!busy || !s.prompt.trim() || s.state.busy}
+            title="One take on the paid model, final as it is: its price is shown first"
+            onClick={() =>
+              run('hunt', async () => {
+                const r = await api().queuePaid(id, { only: [i] })
+                if (!r.items.length) throw new Error(r.held[0]?.why || 'It couldn’t be lined up.')
+                notify((await confirmPaid(r.items, { noun: 'scene' })) ? 'Lined up in the queue: it films when its turn comes (the render tray).' : 'Nothing was filmed.', 'info')
+              })
+            }
+          >
+            {s.state.queued ? s.state.queued.why : s.state.busy ? 'Rendering…' : pj ? 'Film it again · paid' : 'Film it · paid'}
+          </button>
+        ) : (
+          <button className="btn btn-primary" disabled={!!busy || !s.prompt.trim() || s.state.busy} onClick={() => run('hunt', () => track(api().hunt(id, i, {}), { open: { page: 'musicvideo', id }, what: 'video' }))}>
+            {s.state.busy ? 'Rendering…' : pj ? 'Hunt new takes' : 'Hunt takes'}
+          </button>
+        )}
         <span className="mv-scene2-tools">
           <button className="link-btn mono small" disabled={!!busy || s.seconds < 4} onClick={() => edit(atHead ? { op: 'split', index: i, at: time } : { op: 'split', index: i })} title={atHead ? 'Split at the playhead' : 'Split on the bar nearest the middle'}>
             {atHead ? `Split at ${clock(time)}` : 'Split in two'}
@@ -872,6 +902,7 @@ function ScenePanel({ v, s, i, n, setSel, live, busy, run, edit, id, notify, fac
       <Progress job={pj} />
       <Progress job={fj} />
       {pj?.status === 'error' && <Failure job={pj} notify={notify} />}
+      {s.state.queueError && <p className="small pink">From the queue: {s.state.queueError}</p>}
       {fj?.status === 'error' && <Failure job={fj} notify={notify} />}
 
       {takes.length > 0 && !s.state.fresh && (

@@ -45,7 +45,8 @@ export const promptTarget = (film, sh) => shotVideo(film, sh).engine
 export function estimate(engine, payer, seconds = 5, takes = 1) {
   const r = RATE[`${engine}:${payer}`]
   if (!r) return null
-  const s = Math.max(LENGTH[engine]?.[0] || 1, Number(seconds) || 5) * Math.max(1, takes)
+  // a paid take is made in whole seconds, rounded up so it covers the shot (what the builders send)
+  const s = Math.max(LENGTH[engine]?.[0] || 1, Math.ceil(Number(seconds) || 5)) * Math.max(1, takes)
   return r.credits != null ? { credits: Math.round(r.credits * s * 10) / 10 } : { usd: Math.round(r.usd * s * 1000) / 1000 }
 }
 export function priceWords(p) {

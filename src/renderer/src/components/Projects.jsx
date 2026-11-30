@@ -19,6 +19,7 @@ import { ToolWriter } from './PromptWriter'
 import { useAccount } from './ComfyAccount'
 import { useHiggsfieldPlan } from './Providers'
 import WizIcon from './WizIcons'
+import { confirmPaid } from '../paidConfirm'
 import { AD_BEATS, AD_LENGTHS, adBrief, BEAT_IDS, beatsOf, CTAS, ctaLine, PLATFORMS } from '../../../service/adbrief'
 import { applySuggestions, canUse, costWords, estimate as aboutPrice, filmMix, NAMES, PAID, PAYERS, priceWords, promptTarget, ROUTES, SHORT, shotVideo, suggest } from '../../../service/filmmodels'
 
@@ -1580,9 +1581,25 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
   const unsketched = all.filter((s) => !s.sketch && !s.sketchSet).length
   const plan = () => act(() => P().breakDown(v.id, { sketch: true }), 'Planning the shots. Each panel gets a sketch when its shot is planned.')
   const ready = useFilmProviders()
-  // a shot picked for a paid model waits for the queue (plan phase F3): Film it leaves it for now
-  const paidLater = all.filter((s) => s.prompt && !s.projectId && PAID.includes(shotVideo(v, s).engine))
+  // a shot picked for a paid model films through the queue (builders plan B3): Film it prices it and asks once
+  const paidLater = all.filter((s) => s.prompt && !s.projectId && PAID.includes(shotVideo(v, s).engine) && s.state?.status === 'ready')
   const toFilm = all.filter((s) => s.prompt && !s.projectId && !PAID.includes(shotVideo(v, s).engine))
+  const toGo = toFilm.length + paidLater.length
+  // Film it (a scene, or the whole film): the paid shots are priced and lined up first, with one confirm for them all;
+  // then the free ones film on this PC. Cancel films nothing.
+  const filmIt = (sceneId = null) =>
+    act(
+      async () => {
+        const inScene = (s) => !sceneId || v.scenes.find((x) => x.id === sceneId)?.shots.some((y) => y.id === s.id)
+        const free = toFilm.filter(inScene)
+        const paid = paidLater.some(inScene) ? await P().queuePaid(v.id, { sceneId }) : { items: [], held: [] }
+        if (paid.items.length && !(await confirmPaid(paid.items, { free: free.length, held: paid.held }))) return 'Nothing was filmed.'
+        const jobs = free.length ? await track(P().renderScene(v.id, sceneId, { previews, fromSketch }), { open: { page: 'project', id: v.id }, what: 'shot' }) : []
+        const said = [jobs?.length ? `Filming ${plural(jobs.length, 'shot')} on this PC` : '', paid.items.length ? `${plural(paid.items.length, 'paid shot')} lined up in the queue (the render tray)` : '', !paid.items.length && paid.held.length ? `${paid.held[0].label}: ${paid.held[0].why.replace(/\.$/, '')}` : '']
+        return `${said.filter(Boolean).join('. ') || 'Nothing to film'}.`
+      },
+      (said) => said
+    )
   const shotAt = open && v.scenes.find((s) => s.id === open.sceneId)?.shots.find((s) => s.id === open.shotId)
   const takesShot = takes && all.find((s) => s.id === takes)
   const film = mode === 'film'
@@ -1652,8 +1669,8 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
                 </button>
               ))}
             </div>
-            <button className="btn btn-primary" disabled={!toFilm.length || !!v.filming} onClick={() => act(() => track(P().renderScene(v.id, null, { previews, fromSketch }), { open: { page: 'project', id: v.id }, what: 'shot' }), (jobs) => `Filming ${plural(jobs.length, 'shot')}.`)}>
-              {v.filming ? 'Getting the shots ready…' : toFilm.length ? `Film ${toFilm.length === all.length ? 'every shot' : `the ${plural(toFilm.length, 'shot')} left`} · about ${estimate(toFilm, previews)} min` : 'Every shot is filmed'}
+            <button className="btn btn-primary" disabled={!toGo || !!v.filming} onClick={() => filmIt(null)}>
+              {v.filming ? 'Getting the shots ready…' : toGo ? `Film ${toGo === all.length ? 'every shot' : `the ${plural(toGo, 'shot')} left`}${toFilm.length ? ` · about ${estimate(toFilm, previews)} min` : ''}${paidLater.length ? ` · ${paidLater.length} paid` : ''}` : 'Every shot is filmed'}
             </button>
           </div>
         </div>
@@ -1712,7 +1729,7 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
         </details>
       )}
       <FilmModels v={v} act={act} ready={ready} />
-      {film && paidLater.length > 0 && <p className="small dim">{paidLater.length === 1 ? 'One shot is' : `${paidLater.length} shots are`} picked for a paid model. Paid shots film through the queue, with one confirm, in the next build; Film it films the rest now.</p>}
+      {film && paidLater.length > 0 && <p className="small dim">{paidLater.length === 1 ? 'One shot is' : `${paidLater.length} shots are`} picked for a paid model. Film it shows {paidLater.length === 1 ? 'its price' : 'their prices'} first, in one confirm, then {paidLater.length === 1 ? 'it films' : 'they film'} through the queue: one take each, final as it is.</p>}
       {b?.sketchError && !film && <p className="small pink">Sketches: {b.sketchError}</p>}
       {b?.state === 'done' && !film && b.cutScenes?.length > 0 && (
         <p className="small pink">
@@ -1742,8 +1759,8 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
             </span>
             <span className="mono small dim">{clock(sc.shots.reduce((n, s) => n + s.seconds, 0))}</span>
             {sc.stale && <span className="mono small pink">script changed</span>}
-            {film && sc.shots.some((s) => s.prompt && !s.projectId && !PAID.includes(shotVideo(v, s).engine)) && (
-              <button className="link-btn mono small" onClick={() => act(() => track(P().renderScene(v.id, sc.id, { previews, fromSketch }), { open: { page: 'project', id: v.id }, what: 'shot' }), (jobs) => `Filming ${plural(jobs.length, 'shot')}.`)}>
+            {film && sc.shots.some((s) => s.prompt && !s.projectId && (!PAID.includes(shotVideo(v, s).engine) || s.state?.status === 'ready')) && (
+              <button className="link-btn mono small" onClick={() => filmIt(sc.id)}>
                 Film this scene
               </button>
             )}
@@ -1886,7 +1903,9 @@ function Animatic({ v, a, unvoiced, onVoice, onClose }) {
 
 function Panel({ v, sh, n, film, ch, face, onClick }) {
   const st = sh.state
-  const [label, tone] = FILM_STATE[st.status] || FILM_STATE.draft
+  const [stateLabel, tone] = FILM_STATE[st.status] || FILM_STATE.draft
+  // a paid shot in the queue says where it stands (waiting for your OK, or its turn)
+  const label = st.status === 'queued' && st.why ? st.why : stateLabel
   const video = film && (st.final || (st.candidates?.length ? st.candidates.find((c) => c.n === st.picked) || st.candidates[0] : null))
   return (
     <button className={`wiz-panel ${film ? `film ${st.status}` : ''}`} style={{ '--ratio': ratio(v.aspect) }} onClick={onClick}>
@@ -1973,7 +1992,7 @@ function ShotModel({ v, sc, sh, ready, edit, act, sceneId }) {
           </button>
         )}
       </p>
-      {PAID.includes(cur.engine) && <p className="small dim">Paid shots film through the queue, after one OK. Coming in the next build.</p>}
+      {PAID.includes(cur.engine) && <p className="small dim">One take, final as it is. Film it shows its price first, and it films through the queue once you OK it.</p>}
       {rewrite && (
         <p className="small">
           <button className="link-btn mono small" disabled={writing} onClick={async () => (setWriting(true), await act(() => P().writePrompt(v.id, sceneId, sh.id), `Prompt written for ${NAMES[promptTarget(v, sh)]}.`), setWriting(false))}>
@@ -2230,12 +2249,29 @@ function ShotDrawer({ v, sceneId, sh, act, ready, characters, face, openShot, to
           <div className="shot-pop-acts">
             {film ? (
               <>
-                {sh.prompt && !['rendering', 'finishing'].includes(st.status) && !paidNow && (
+                {sh.prompt && !['rendering', 'finishing', 'queued'].includes(st.status) && !paidNow && (
                   <button className="btn btn-small btn-primary" onClick={() => act(() => track(P().render(v.id, sh.id, { previews, fromSketch }), { open: { page: 'project', id: v.id }, what: 'shot' }), `Filming ${previews} takes.`)}>
                     {sh.projectId ? 'Film new takes' : 'Film this shot'}
                   </button>
                 )}
-                {paidNow && <span className="small dim">Paid: films through the queue, next build.</span>}
+                {paidNow && sh.prompt && !['rendering', 'finishing', 'queued'].includes(st.status) && (
+                  <button
+                    className="btn btn-small btn-primary"
+                    onClick={() =>
+                      act(
+                        async () => {
+                          const r = await P().queuePaid(v.id, { shotIds: [sh.id] })
+                          if (!r.items.length) throw new Error(r.held[0]?.why || 'It couldn’t be lined up.')
+                          return (await confirmPaid(r.items)) ? 'Lined up in the queue: it films when its turn comes (the render tray).' : 'Nothing was filmed.'
+                        },
+                        (said) => said
+                      )
+                    }
+                  >
+                    {sh.projectId ? 'Film it again · paid' : 'Film this shot · paid'}
+                  </button>
+                )}
+                {st.status === 'queued' && st.why && <span className="small dim">In the queue: {st.why.charAt(0).toLowerCase() + st.why.slice(1)}.</span>}
                 {st.candidates?.length > 0 && (
                   <button className="btn btn-small" onClick={onTakes}>
                     See the takes
