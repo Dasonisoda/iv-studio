@@ -24,12 +24,15 @@ import { DEFAULT_LOCAL_MODEL, jpegOf, writeHarness, writeLocal } from './prompte
 import { askWriter, continuityCheck, writerSees, coverageRules, promptVariants, rewritePrompt, shotListCsv, shotListMarkdown } from './filmcraft.js'
 import { parseScript, sceneText } from './screenplay.js'
 import { applyOps } from './timeline.js'
+import { canUse, NAMES, PAID, promptTarget, shotVideo } from './filmmodels.js'
 
 const now = () => new Date().toISOString()
 const id6 = () => randomUUID().slice(0, 6)
 const first = (x) => String(x || '').split(/\s+/)[0].toLowerCase() // people match by first name
-// the film's video model: MiniMax H3 (the default) or LTX 2.5 (GitHub #34)
-const videoOf = (p) => (p?.settings?.video === LTX ? LTX : 'h3')
+// the film's video model (MiniMax H3 by default, or LTX 2.5, GitHub #34) and each shot's own pick: filmmodels.js shotVideo
+// a paid pick films from the queue (film-timeline plan phase F3), not from Film it yet
+const paidPick = (p, sh) => PAID.includes(shotVideo(p, sh).engine)
+const PAID_LATER = (p, sh) => `This shot is picked for ${NAMES[shotVideo(p, sh).engine]}: paid shots film through the queue in a later build. Pick MiniMax H3 or LTX 2.5 to film it now.`
 // a shot's own seed when it has one, else a new one each time it's filmed
 const shotSeed = (sh) => (Number.isInteger(sh?.seed) ? sh.seed : Math.floor(Math.random() * 1e9))
 // a script's cue in capitals ("KEEPER") reads as a name ("Keeper")
@@ -562,7 +565,10 @@ export class Productions {
       const s = { ...(p.settings || {}), ...(patch.settings || {}) }
       if (s.speed != null && !isSpeed(s.speed)) throw new Error(`speed must be one of ${SPEED_IDS.join(', ')}, or null for each shot's own.`)
       if (s.video != null && !['h3', 'ltx'].includes(s.video)) throw new Error('video must be h3 or ltx.')
-      p.settings = { picture: typeof s.picture === 'string' && s.picture ? s.picture : 'auto', speed: s.speed || null, video: s.video || 'h3' }
+      // spend: the most a film's paid suggestions may come to, per money (filmmodels.js applySuggestions); none: never applied
+      const limit = (x) => (Number(x) > 0 ? Math.round(Number(x) * 100) / 100 : undefined)
+      const spend = Object.fromEntries(['comfyUsd', 'hfCredits', 'hfKeyUsd'].map((k) => [k, limit(s.spend?.[k])]).filter(([, x]) => x !== undefined))
+      p.settings = { picture: typeof s.picture === 'string' && s.picture ? s.picture : 'auto', speed: s.speed || null, video: s.video || 'h3', ...(Object.keys(spend).length ? { spend } : {}) }
     }
     if (!ASPECTS[p.aspect]) throw new Error(`aspect must be ${Object.keys(ASPECTS).join(', ')}.`)
     if (!STEPS.includes(p.step || 'idea')) throw new Error(`step must be ${STEPS.join(', ')}.`)
@@ -600,7 +606,7 @@ export class Productions {
 
   // A shot whose prompt was written for the other video model: H3 reads sections and tags, LTX one paragraph.
   writtenForOther(p, sh) {
-    return !!String(sh.prompt || '').trim() && (sh.promptFor || 'h3') !== videoOf(p)
+    return !!String(sh.prompt || '').trim() && (sh.promptFor || 'h3') !== promptTarget(p, sh)
   }
 
   // ---------- outfits (GitHub #37) ----------
@@ -915,14 +921,16 @@ export class Productions {
       others.length ? `Also in the shot: ${others.join(', ')}.` : '',
       sh.line ? `${sh.speaker || 'They'} says exactly these words: "${sh.line}"` : 'No one speaks.',
       lookWords(p.look) ? `Look: ${lookWords(p.look).replace(/[.\s]+$/, '')}.` : '',
+      sh.setups?.length ? `Cinematography for this shot: ${sh.setups.map((x) => x.snippet.replace(/[.\s]+$/, '')).join('. ')}.` : '',
       'It is one continuous take with no cuts: write a single [Shot 1].'
     ]
       .filter(Boolean)
       .join(' ')
     const ch = this.character(sh.character)
     const w = this.writer()
-    // an LTX 2.5 film: one plain paragraph in LTX's style, opening on the shot's sketch when it has one (ltx.js)
-    if (videoOf(p) === LTX) {
+    // an LTX 2.5 shot (the film's model, or the shot's own pick): one plain paragraph in LTX's style, opening on the
+    // shot's sketch when it has one (ltx.js)
+    if (promptTarget(p, sh) === LTX) {
       const sketch = sh.sketch && !sh.sketchStale && fs.existsSync(sh.sketch) ? sh.sketch : null
       const said = await writeLtx({ writer: w, idea: idea.replace(' It is one continuous take with no cuts: write a single [Shot 1].', ' It is one continuous take with no cuts.'), mode: sketch ? 'frames' : 'text', seconds: sh.seconds, frames: sketch ? [sketch] : [], cpu: cpu ?? (await this.studio().gpuBusy().catch(() => false)) })
       this.patch(id, (q) => {
@@ -1054,6 +1062,12 @@ export class Productions {
       if (looks && (sh.sketch || sh.sketchSet)) sh.sketchStale = true
       if (patch.prompt !== undefined && patch.prompt !== sh.prompt) remember(sh, patch.why || 'edited')
       for (const k of ['action', 'staging', 'camera', 'ends', 'characters', 'speaker', 'line', 'seconds', 'prompt', 'character', 'stage', 'continues']) if (patch[k] !== undefined) sh[k] = patch[k]
+      // the shot's own cinematography (CraftKit's picker: film stock, lens, light, move, mood), on top of the film's look
+      if (patch.setups !== undefined) {
+        const setups = (Array.isArray(patch.setups) ? patch.setups : []).filter((x) => x && x.id && x.snippet).map((x) => ({ id: String(x.id), label: String(x.label || x.id), snippet: String(x.snippet) }))
+        if (setups.length) sh.setups = setups
+        else delete sh.setups
+      }
       // a seed of the shot's own: every Film it starts from it (null: a new one each time)
       if (patch.seed !== undefined) sh.seed = patch.seed === null || patch.seed === '' ? null : Math.max(0, Math.floor(Number(patch.seed)) || 0)
       if (sh.continues && i === 0) sh.continues = false // the first shot of a scene has nothing to carry on from
@@ -1065,7 +1079,31 @@ export class Productions {
       }
       if (patch.line !== undefined || patch.character !== undefined) sh.voiceLine = null
       sh.seconds = Math.min(15, Math.max(1, Number(sh.seconds) || 5))
+      // "Filmed with" (filmmodels.js): null goes back to the film's model; a pick the shot can't use is refused, saying
+      // why (providers are checked when it's filmed)
+      if (patch.video !== undefined) {
+        if (!patch.video || !patch.video.engine) delete sh.video
+        else {
+          const { engine, payer = null } = patch.video
+          const ok = canUse(p, sc, sh, engine, payer)
+          if (!ok.ok) throw new Error(ok.why)
+          sh.video = { engine, payer: PAID.includes(engine) ? payer : null, by: patch.video.by === 'suggestion' ? 'suggestion' : 'person' }
+        }
+      }
     })
+  }
+  // Several shots' "Filmed with" at once (Use suggestions): [{ sceneId, shotId, video }]. Each is checked as editShot
+  // checks one; a pick a shot can't use is skipped and said in skipped.
+  setVideos(id, picks = []) {
+    const skipped = []
+    for (const pk of picks) {
+      try {
+        this.editShot(id, pk.sceneId, pk.shotId, { video: pk.video })
+      } catch (err) {
+        skipped.push({ shotId: pk.shotId, why: err.message })
+      }
+    }
+    return { film: this.get(id), skipped }
   }
   find(p, shotId) {
     for (const sc of p.scenes) {
@@ -1299,6 +1337,7 @@ export class Productions {
     if (this.filming.has(id)) throw new Error('This film is already being filmed. Wait for its lines to be said.')
     const { sh } = this.find(this.get(id), shotId)
     if (!sh.prompt.trim()) throw new Error('This shot has no prompt yet. Write it first.')
+    if (paidPick(this.get(id), sh)) throw new Error(PAID_LATER(this.get(id), sh))
     return (await this.filmShots(id, [shotId], opts))[0]
   }
   // A line its character has a voice for is said first (voice), while the shot shows "Saying the line".
@@ -1315,7 +1354,9 @@ export class Productions {
     try {
       for (const shotId of shotIds) {
         // LTX 2.5 speaks the words in its prompt itself, so nothing is said first
-        if (videoOf(this.get(id)) === LTX || !this.needsLine(this.find(this.get(id), shotId).sh, voice)) continue
+        const q = this.get(id)
+        const { sh: one } = this.find(q, shotId)
+        if (shotVideo(q, one).engine === LTX || !this.needsLine(one, voice)) continue
         run.speaking = shotId
         this.onChange(id)
         await this.speak(id, shotId).catch(() => {}) // without the voice engine, H3 voices the line itself
@@ -1357,8 +1398,10 @@ export class Productions {
       projectId = shot.id
       this.patch(id, (q) => (this.find(q, shotId).sh.projectId = projectId))
     }
-    // an LTX 2.5 film (GitHub #34): words, or the sketch as the first frame; no LoRAs, faces or voice lines
-    if (videoOf(p) === LTX) {
+    if (paidPick(p, sh)) throw new Error(PAID_LATER(p, sh))
+    // an LTX 2.5 shot (GitHub #34; the film's model or the shot's own pick): words, or the sketch as the first frame;
+    // no LoRAs, faces or voice lines
+    if (shotVideo(p, sh).engine === LTX) {
       const sketch = fromSketch && sh.sketch && !sh.sketchStale && fs.existsSync(sh.sketch) ? sh.sketch : null
       const spec = isSpeed(p.settings?.speed) ? SPEEDS[p.settings.speed] : null
       return {
@@ -1455,7 +1498,7 @@ export class Productions {
     const project = this.studio().getProject(projectId)
     return {
       request: { ...request, prompt: input.prompt },
-      asked: { prompt: input.prompt, mode: input.mode, media: (input.media || []).map((m) => ({ kind: m.kind, file: m.file })), voiceLine: input.voiceLine || null, engine: 'h3' },
+      asked: { prompt: input.prompt, mode: input.mode, media: (input.media || []).map((m) => ({ kind: m.kind, file: m.file })), voiceLine: input.voiceLine || null, engine: shotVideo(p, cur).engine === LTX ? LTX : 'h3' },
       projectId,
       projectName: project?.name || '',
       from: 'film',
@@ -1471,7 +1514,8 @@ export class Productions {
     if (this.filming.has(id)) throw new Error('This film is already being filmed. Wait for its lines to be said.')
     // a continuous shot waits until the shot before it has a take to carry on from
     const hasTake = (sh) => !!sh?.projectId && ['pick', 'finished', 'finishing'].includes(this.shotState(sh).status)
-    const ids = scenes.flatMap((sc) => sc.shots.filter((sh, i) => sh.prompt.trim() && !sh.projectId && (!sh.continues || hasTake(sc.shots[i - 1]))).map((sh) => sh.id))
+    // a shot picked for a paid model waits for the queue (phase F3): Film it leaves it for now
+    const ids = scenes.flatMap((sc) => sc.shots.filter((sh, i) => sh.prompt.trim() && !sh.projectId && !paidPick(p, sh) && (!sh.continues || hasTake(sc.shots[i - 1]))).map((sh) => sh.id))
     return ids.length ? this.filmShots(id, ids, opts) : []
   }
   // Finishes preview n of the shot's latest hunt (2 MP; with the voice line as its sound when it has one).

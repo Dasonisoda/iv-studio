@@ -17360,6 +17360,500 @@ html.chat-window body {
   color: var(--paper);
 }
 
+/* a model for each shot (film-timeline plan F1): the badge on each panel, the film's mix with Use suggestions, the
+   spend limits, and "Filmed with" in the shot drawer */
+.wiz-panel-model {
+  position: absolute;
+  top: 30px;
+  right: 6px;
+  padding: 2px 7px;
+  background: rgba(16, 12, 14, 0.86);
+  color: var(--paper);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.wiz-panel-model.film {
+  color: var(--paper-dim);
+}
+.wiz-panel-model.paid {
+  color: #f2c46d;
+  border: 1px solid rgba(242, 196, 109, 0.5);
+}
+.wiz-models {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+}
+.wiz-models-held {
+  flex-basis: 100%;
+  color: #f2c46d;
+}
+.wiz-spend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.wiz-spend label {
+  gap: 4px;
+}
+.wiz-spend input {
+  width: 72px;
+}
+.wiz-shot-model {
+  display: grid;
+  gap: 6px;
+}
+.wiz-shot-model select {
+  max-width: 100%;
+}
+.wiz-shot-model-why {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .wiz-models .btn,
+  .wiz-models .link-btn,
+  .wiz-shot-model select,
+  .wiz-shot-model .link-btn,
+  .wiz-spend input {
+    min-height: 44px;
+  }
+  .wiz-models .link-btn,
+  .wiz-shot-model .link-btn {
+    min-width: 44px;
+  }
+}
+
+/* a shot, opened: a pop-up in five steps (Projects.jsx ShotDrawer), one question at a time */
+.shot-pop-backdrop {
+  animation: shot-pop-fade 0.18s ease-out;
+}
+.shot-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(720px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  padding: 18px 22px 16px;
+  background: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+  animation: shot-pop-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.shot-pop > * {
+  flex-shrink: 0;
+}
+.shot-pop-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+.shot-pop-head .wiz-scene-n {
+  white-space: nowrap;
+}
+.shot-step-now {
+  display: none;
+}
+.shot-pop-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.shot-pop-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
+  gap: 14px;
+  align-items: center;
+}
+.shot-pop-frame {
+  position: relative;
+  display: grid;
+  place-items: center;
+  max-height: 220px;
+  overflow: hidden;
+  background: var(--ink-3);
+  border-radius: 10px;
+}
+.shot-pop-frame img,
+.shot-pop-frame video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.shot-pop-frame .wiz-panel-model {
+  top: 8px;
+  right: 8px;
+}
+.shot-pop-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  gap: 8px 10px;
+}
+.shot-pop-note {
+  border-radius: 10px;
+  animation: shot-step-fwd 0.22s ease-out;
+}
+/* the five steps: numbered tabs that fill in as you go */
+.shot-steps {
+  display: flex;
+  gap: 4px;
+}
+.shot-steps .shot-step {
+  flex: 1 1 auto;
+}
+.shot-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 8px;
+  border: 0;
+  border-bottom: 2px solid var(--line);
+  background: none;
+  color: var(--paper-dim);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.18s, border-color 0.18s;
+}
+.shot-step:hover {
+  color: var(--paper);
+}
+.shot-step-n {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  font-size: 11px;
+  transition: background 0.2s, border-color 0.2s, color 0.2s, transform 0.2s;
+}
+.shot-step-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shot-step.on {
+  color: var(--paper);
+  border-bottom-color: var(--red);
+}
+.shot-step.on .shot-step-n {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--cream);
+  transform: scale(1.08);
+}
+.shot-step.done .shot-step-n {
+  border-color: rgba(110, 231, 168, 0.6);
+  color: #6ee7a8;
+}
+.shot-pop-body {
+  display: grid;
+  gap: 16px;
+  min-height: 200px;
+  align-content: start;
+}
+.shot-pop-body.fwd {
+  animation: shot-step-fwd 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.shot-pop-body.back {
+  animation: shot-step-back 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.shot-q {
+  font-weight: 700;
+  font-size: 1rem;
+  color: var(--paper);
+}
+.shot-hint {
+  color: var(--paper-dim);
+  margin-top: -2px;
+}
+.shot-secs {
+  margin-left: 6px;
+  color: var(--red-hi);
+}
+.shot-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.shot-chip {
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: none;
+  color: var(--paper-dim);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s, transform 0.15s;
+}
+.shot-chip:hover {
+  color: var(--paper);
+  transform: translateY(-1px);
+}
+.shot-chip.on {
+  border-color: var(--red);
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--paper);
+}
+.shot-toggle {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.shot-fine-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+/* Filmed with: a card for each model */
+.shot-models-step {
+  display: grid;
+  gap: 12px;
+}
+.shot-models {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.shot-model {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  align-content: end;
+  min-height: 92px;
+  padding: 26px 12px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--ink-2);
+  color: var(--paper);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.18s, border-color 0.18s, box-shadow 0.18s, background 0.18s;
+}
+.shot-model:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--paper-dim);
+}
+.shot-model.on {
+  border-color: var(--red);
+  background: rgba(var(--accent-rgb), 0.12);
+  box-shadow: 0 0 0 1px var(--red), 0 8px 24px rgba(var(--accent-rgb), 0.18);
+}
+.shot-model:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.shot-model-name {
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+.shot-model-sub {
+  color: var(--paper-dim);
+}
+.shot-model.paid .shot-model-sub {
+  color: #f2c46d;
+}
+.shot-model-tag {
+  position: absolute;
+  top: 8px;
+  left: 12px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: #6ee7a8;
+  animation: shot-tag-in 0.3s ease-out;
+}
+.shot-model-payers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  animation: shot-step-fwd 0.22s ease-out;
+}
+.shot-payer {
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: none;
+  color: var(--paper-dim);
+  cursor: pointer;
+}
+.shot-payer.on {
+  border-color: #f2c46d;
+  color: var(--paper);
+}
+.shot-payer:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.shot-model-why {
+  margin: 0;
+  color: var(--paper);
+}
+.shot-model-spark {
+  color: #6ee7a8;
+}
+/* Back, the dots, Next */
+.shot-pop-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.shot-dots {
+  display: flex;
+  gap: 6px;
+}
+.shot-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  transition: width 0.25s, background 0.25s;
+}
+.shot-dots span.on {
+  width: 18px;
+  background: var(--red);
+}
+@keyframes shot-pop-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes shot-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+}
+@keyframes shot-step-fwd {
+  from {
+    opacity: 0;
+    transform: translateX(22px);
+  }
+}
+@keyframes shot-step-back {
+  from {
+    opacity: 0;
+    transform: translateX(-22px);
+  }
+}
+@keyframes shot-tag-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.rm .shot-pop,
+.rm .shot-pop-backdrop,
+.rm .shot-pop-body,
+.rm .shot-pop-note,
+.rm .shot-model-payers,
+.rm .shot-model-tag {
+  animation: none;
+}
+.rm .shot-model,
+.rm .shot-chip,
+.rm .shot-step-n,
+.rm .shot-dots span {
+  transition: none;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .shot-pop,
+  .shot-pop-backdrop,
+  .shot-pop-body,
+  .shot-pop-note,
+  .shot-model-payers,
+  .shot-model-tag {
+    animation: none;
+  }
+  .shot-model,
+  .shot-chip,
+  .shot-step-n,
+  .shot-dots span {
+    transition: none;
+  }
+}
+@media (max-width: 700px) {
+  .shot-pop-backdrop {
+    padding: 10px;
+  }
+  .shot-pop {
+    padding: 14px 14px 12px;
+    gap: 12px;
+  }
+  .shot-pop-top {
+    grid-template-columns: 1fr;
+  }
+  .shot-pop-frame {
+    max-height: 160px;
+  }
+  /* only the current step keeps its name */
+  .shot-step {
+    justify-content: center;
+    padding: 6px 2px;
+  }
+  .shot-step:not(.on) .shot-step-label {
+    display: none;
+  }
+  .shot-steps {
+    display: flex;
+  }
+  /* on a phone the tabs are numbers only; the current step's name sits under them */
+  .shot-steps .shot-step {
+    flex: 1 1 44px;
+    min-width: 44px;
+  }
+  .shot-step .shot-step-label {
+    display: none;
+  }
+  .shot-step-now {
+    display: block;
+    margin-top: -4px;
+    font-weight: 700;
+    color: var(--paper);
+    animation: shot-step-fwd 0.22s ease-out;
+  }
+  .rm .shot-step-now {
+    animation: none;
+  }
+  .shot-models {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .shot-step,
+  .shot-chip,
+  .shot-payer,
+  .shot-pop-foot .btn,
+  .shot-pop-acts .btn,
+  .shot-pop-acts .link-btn,
+  .shot-pop-tools .lora-chip-x,
+  .shot-pop-tools .link-btn,
+  .shot-model-why .link-btn,
+  .shot-models-step .link-btn,
+  .shot-model-why .link-btn {
+    min-height: 44px;
+  }
+  .shot-pop-tools .lora-chip-x {
+    min-width: 44px;
+  }
+}
+
 /* Sequences: the kind of take (GitHub #38) and what each shot sends */
 .seq-kind { display: grid; gap: 10px; margin-top: 14px; }
 .seq-refs { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; }

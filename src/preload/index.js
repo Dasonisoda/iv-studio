@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld('ivstudio', {
     breakDown: call('productions:breakDown'),
     writePrompt: call('productions:writePrompt'),
     editShot: call('productions:editShot'),
+    setVideos: call('productions:setVideos'),
     speak: call('productions:speak'),
     render: call('productions:render'),
     renderScene: call('productions:renderScene'),
