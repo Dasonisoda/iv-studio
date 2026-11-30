@@ -20699,3 +20699,263 @@ html.chat-window body {
 .render-tray-close { margin-left: 10px; min-width: 28px; min-height: 28px; }
 /* Write it for me on the Images page sits above the prompt */
 .image-writer { margin-bottom: 14px; }
+
+/* Projects, wizard plan W1: one question per screen (Asked), Show me everything, and What are you making? */
+.wiz-step-now {
+  display: none;
+  margin: -18px 0 8px;
+  font-weight: 700;
+  color: var(--paper);
+}
+.wiz-mode {
+  display: flex;
+  justify-content: flex-end;
+  margin: -6px 0 10px;
+}
+.wiz-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 0;
+  background: none;
+  color: var(--paper-dim);
+  font: inherit;
+  cursor: pointer;
+}
+.wiz-switch:hover {
+  color: var(--paper);
+}
+.wiz-switch-knob {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--ink-2);
+  transition: background 0.2s, border-color 0.2s;
+}
+.wiz-switch-knob::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--paper-dim);
+  transition: transform 0.2s, background 0.2s;
+}
+.wiz-switch.on {
+  color: var(--paper);
+}
+.wiz-switch.on .wiz-switch-knob {
+  background: rgba(var(--accent-rgb), 0.35);
+  border-color: var(--red);
+}
+.wiz-switch.on .wiz-switch-knob::after {
+  transform: translateX(14px);
+  background: var(--cream);
+}
+.wiz-ask {
+  display: grid;
+  gap: 14px;
+  min-height: 260px;
+  align-content: start;
+}
+.wiz-ask.fwd {
+  animation: shot-step-fwd 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.wiz-ask.back {
+  animation: shot-step-back 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.wiz-ask .wiz-q {
+  margin-top: 0;
+}
+.wiz-ask-all + .wiz-ask-all {
+  margin-top: 36px;
+}
+.wiz-ask-foot .shot-dots {
+  flex: 1;
+  justify-content: center;
+}
+.wiz-more-settings {
+  margin: 0 0 14px;
+}
+.wiz-more-settings > summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.wiz-wear {
+  display: grid;
+  gap: 12px;
+}
+.wiz-wear-row {
+  display: grid;
+  grid-template-columns: 40px minmax(90px, 140px) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.wiz-wear-row .small-face {
+  width: 40px;
+  height: 40px;
+}
+.wiz-wear-row textarea {
+  width: 100%;
+}
+/* What are you making? */
+.proj-new {
+  width: min(860px, 100%);
+}
+.proj-new .wiz-q {
+  margin: 0;
+}
+.proj-kinds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.proj-kind {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-height: 210px;
+  padding: 20px 18px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--ink-2);
+  color: var(--paper);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  animation: shot-step-fwd 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(var(--n) * 60ms);
+  transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s;
+}
+.proj-kind:hover:not(:disabled),
+.proj-kind:focus-visible {
+  transform: translateY(-3px);
+  border-color: var(--red);
+  box-shadow: 0 12px 30px rgba(var(--accent-rgb), 0.16);
+  outline: none;
+}
+.proj-kind-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--red-hi);
+  font-size: 18px;
+}
+.proj-kind-name {
+  font-weight: 700;
+  font-size: 1.15rem;
+}
+.proj-kind-sub {
+  color: var(--paper);
+}
+.proj-kind-go {
+  margin-top: auto;
+  color: var(--red-hi);
+}
+.rm .wiz-ask,
+.rm .proj-kind {
+  animation: none;
+}
+.rm .wiz-switch-knob,
+.rm .wiz-switch-knob::after,
+.rm .proj-kind {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wiz-ask,
+  .proj-kind {
+    animation: none;
+  }
+  .wiz-switch-knob,
+  .wiz-switch-knob::after,
+  .proj-kind {
+    transition: none;
+  }
+}
+@media (max-width: 700px) {
+  .proj-kinds {
+    grid-template-columns: 1fr;
+  }
+  .proj-kind {
+    min-height: 0;
+  }
+  .wiz-wear-row {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+  .wiz-wear-row textarea {
+    grid-column: 1 / -1;
+  }
+  .wiz-switch,
+  .wiz-ask-foot .btn,
+  .wiz-more-settings > summary,
+  .proj-new .lora-chip-x {
+    min-height: 44px;
+  }
+  .proj-new .lora-chip-x {
+    min-width: 44px;
+  }
+}
+
+/* the film's six steps on a phone: numbers, with only the current step named; the question foot fits at 320 px */
+@media (max-width: 700px) {
+  .wiz-steps {
+    display: flex;
+    gap: 4px;
+  }
+  .wiz-steps .wiz-step-btn {
+    flex: 1 1 44px;
+    min-width: 44px;
+    justify-content: center;
+    padding: 6px 2px;
+  }
+  .wiz-steps .wiz-step-text {
+    display: none;
+  }
+  .wiz-step-now {
+    display: block;
+  }
+  .wiz-switch {
+    white-space: nowrap;
+  }
+  .wiz-ask-foot {
+    gap: 8px;
+  }
+  .wiz-ask-foot .btn {
+    padding: 0 12px;
+    font-size: 14px;
+    flex: none;
+  }
+  .wiz-ask-foot .shot-dots {
+    min-width: 0;
+  }
+}
+
+.wiz-step-pick {
+  display: none;
+}
+/* the narrowest phones: the six tabs can't all be 44 px, so one Step menu instead */
+@media (max-width: 480px) {
+  .wiz-steps {
+    display: none;
+  }
+  .wiz-step-now {
+    margin-top: 0;
+  }
+  .wiz-step-now > span {
+    display: none;
+  }
+  .wiz-step-pick {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+  }
+}

@@ -89,6 +89,73 @@ const first = (x) => String(x || '').split(/\s+/)[0].toLowerCase()
 // a name in capitals, as a script's cue writes it, the way people read it: "MR. WHISKERS" -> "Mr. Whiskers"
 const nice = (n) => (n && n === n.toUpperCase() ? n.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : n)
 const ratio = (aspect) => aspect.replace(':', ' / ')
+// "Show me everything" (Matthew, 2026-11-30): every question of a step on one page, as before. Off (the default), the
+// first pass asks one question per screen. Remembered on this PC.
+const EVERY_KEY = 'iv.projects.everything'
+function useEverything() {
+  const [on, setOn] = useState(() => {
+    try {
+      return localStorage.getItem(EVERY_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  useEffect(() => {
+    const f = (e) => setOn(!!e.detail)
+    window.addEventListener('iv:everything', f)
+    return () => window.removeEventListener('iv:everything', f)
+  }, [])
+  const set = (x) => {
+    setOn(x)
+    try {
+      localStorage.setItem(EVERY_KEY, x ? '1' : '0')
+    } catch {}
+    window.dispatchEvent(new CustomEvent('iv:everything', { detail: x }))
+  }
+  return [on, set]
+}
+// One question at a time: parts [{ key, node, ready }] (ready false keeps Next off). Back and Next walk them; the last
+// Next is done(). With everything on, all of them at once with the step's usual foot.
+function Asked({ parts, back, done, doneLabel, everything, hint }) {
+  const [i, setI] = useState(0)
+  const [dir, setDir] = useState(1)
+  const shown = parts.filter(Boolean)
+  if (everything)
+    return (
+      <>
+        {shown.map((p) => (
+          <div key={p.key} className="wiz-ask-all">
+            {p.node}
+          </div>
+        ))}
+        <Foot back={back} next={done} label={doneLabel} disabled={shown.some((p) => p.ready === false)} hint={hint} />
+      </>
+    )
+  const at = Math.min(i, shown.length - 1)
+  const p = shown[at]
+  const last = at === shown.length - 1
+  const goTo = (n) => (setDir(n > at ? 1 : -1), setI(n))
+  return (
+    <>
+      <div key={p.key} className={`wiz-ask ${dir > 0 ? 'fwd' : 'back'}`}>
+        {p.node}
+      </div>
+      <div className="wiz-foot wiz-ask-foot">
+        <button className="btn" disabled={!at && !back} onClick={() => (at ? goTo(at - 1) : back?.())}>
+          ‹ Back
+        </button>
+        <span className="shot-dots" role="img" aria-label={`Question ${at + 1} of ${shown.length}`}>
+          {shown.map((x, k) => (
+            <span key={x.key} className={k === at ? 'on' : ''} />
+          ))}
+        </span>
+        <button className="btn btn-primary wiz-next" disabled={p.ready === false} onClick={() => (last ? done() : goTo(at + 1))}>
+          {last ? doneLabel : 'Next'} ›
+        </button>
+      </div>
+    </>
+  )
+}
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 // about how long a hunt takes on a 4090: ~14 s of GPU per second of preview
 const estimate = (shots, previews) => Math.max(1, Math.round(shots.reduce((n, s) => n + s.seconds, 0) * previews * 14 / 60))
@@ -117,9 +184,51 @@ const SORT_FILMS = [
   ['shots', 'Most shots']
 ]
 
-export function ProjectsList({ notify, openProject }) {
+// "What are you making?" (wizard plan W1): three cards. A short film opens the film wizard; a music video opens the music
+// video page and a commercial starts from your website (Website sizzle) until they move into this wizard (W2, W3).
+const KINDS = [
+  { id: 'film', name: 'Short film', sub: 'An idea or a script, scene by scene.', icon: '▶' },
+  { id: 'ad', name: 'Commercial', sub: 'Your product, your message, a call to action.', icon: '◆', soon: 'Start from your website now. The full commercial path is coming next.', action: 'Start from my website' },
+  { id: 'mv', name: 'Music video', sub: 'A song, cut into scenes on the beat.', icon: '♪', soon: 'Opens the music video maker. It moves in here soon.', action: 'Pick a song' }
+]
+function NewProject({ busy, onFilm, go, onClose }) {
+  useEffect(() => {
+    const key = (e) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [])
+  const pick = (k) => (k.id === 'film' ? onFilm() : (onClose(), go(k.id === 'ad' ? 'sizzle' : 'musicvideo')))
+  return (
+    <div className="modal-backdrop shot-pop-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="shot-pop proj-new" role="dialog" aria-modal="true" aria-label="What are you making?">
+        <div className="shot-pop-head">
+          <h2 className="wiz-q">What are you making?</h2>
+          <button className="lora-chip-x" aria-label="Close" onClick={onClose}>
+            ×
+          </button>
+        </div>
+        <div className="proj-kinds">
+          {KINDS.map((k, n) => (
+            <button key={k.id} type="button" className={`proj-kind proj-kind-${k.id}`} style={{ '--n': n }} disabled={busy && k.id === 'film'} onClick={() => pick(k)}>
+              <span className="proj-kind-icon" aria-hidden="true">
+                {k.icon}
+              </span>
+              <span className="proj-kind-name">{k.name}</span>
+              <span className="small proj-kind-sub">{k.sub}</span>
+              {k.soon && <span className="small dim proj-kind-soon">{k.soon}</span>}
+              <span className="mono small proj-kind-go">{k.action || 'Start'} ›</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function ProjectsList({ notify, openProject, go }) {
   const [items, setItems] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [choosing, setChoosing] = useState(false)
   const [q, setQ] = useState('')
   const agent = useAgentName()
   const [stage, setStage] = useState('all')
@@ -167,9 +276,10 @@ export function ProjectsList({ notify, openProject }) {
 
   return (
     <div className="projects shelf-page">
-      <Stage effect="spotlight" art="projects" title="Projects" kicker="A short film, step by step">
-        <QuickBar search label="Search films" placeholder="Search your films" value={q} onChange={setQ} results=".shelf-tools" found={shown.length} noun="film" alt={{ label: '+ New film', onClick: create, disabled: busy }} />
+      <Stage effect="spotlight" art="projects" title="Projects" kicker="Films, commercials and music videos, step by step">
+        <QuickBar search label="Search films" placeholder="Search your films" value={q} onChange={setQ} results=".shelf-tools" found={shown.length} noun="film" alt={{ label: '+ New', onClick: () => setChoosing(true), disabled: busy }} />
       </Stage>
+      {choosing && <NewProject busy={busy} onFilm={() => (setChoosing(false), create())} go={go} onClose={() => setChoosing(false)} />}
       <p className="lede">
         Turn an idea into a short film.
         <span className="lede-small dim">Say what it's about, get a script, cast your characters, see it as a storyboard, then film it shot by shot and watch it come together.</span>
@@ -209,9 +319,9 @@ export function ProjectsList({ notify, openProject }) {
       {items === null && <Loading label="Loading your films" />}
       {items?.length === 0 && (
         <div className="shelf-blank">
-          <p>No films yet. Start from an idea, or a script you already have.</p>
-          <button className="btn btn-primary" disabled={busy} onClick={create}>
-            Start a film
+          <p>Nothing here yet. Start from an idea, a script, a song or your website.</p>
+          <button className="btn btn-primary" disabled={busy} onClick={() => setChoosing(true)}>
+            Start something
           </button>
         </div>
       )}
@@ -253,6 +363,7 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
   const [v, setV] = useState(null)
   const top = useRef(null)
   const timer = useRef(null)
+  const [everything, setEverything] = useEverything()
   const load = () => P().get(productionId).then(setV, (err) => notify(err.message))
   useEffect(() => {
     load()
@@ -282,7 +393,7 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
     top.current?.scrollIntoView({ block: 'start' })
   }
   const at = STEPS.findIndex(([id]) => id === v.step)
-  const ctx = { v, setV, act, load, notify, go, openShot, openEdit, characters, setStep, filmShotToCreate }
+  const ctx = { v, setV, act, load, notify, go, openShot, openEdit, characters, setStep, filmShotToCreate, everything }
   const t = v.totals
   const filmed = t.finished + t.pick
   const status = {
@@ -309,9 +420,27 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
           </button>
         ))}
       </nav>
-      {v.step === 'idea' && <Idea {...ctx} />}
+      <p className="wiz-step-now">
+        <span aria-hidden="true">
+          Step {at + 1} of {STEPS.length} · {STEPS[at]?.[1]}
+        </span>
+        <select className="wiz-step-pick" value={v.step} onChange={(e) => setStep(e.target.value)} aria-label="Go to a step">
+          {STEPS.map(([id, label], i) => (
+            <option key={id} value={id}>
+              {i + 1} · {label}
+            </option>
+          ))}
+        </select>
+      </p>
+      <div className="wiz-mode">
+        <button type="button" role="switch" aria-checked={everything} className={`wiz-switch small ${everything ? 'on' : ''}`} onClick={() => setEverything(!everything)} title="Every question of a step on one page, instead of one at a time">
+          <span className="wiz-switch-knob" aria-hidden="true" />
+          Show me everything
+        </button>
+      </div>
+      {v.step === 'idea' && <Idea key={`idea${everything}`} {...ctx} />}
       {v.step === 'story' && <Story {...ctx} />}
-      {v.step === 'cast' && <Cast {...ctx} />}
+      {v.step === 'cast' && <Cast key={`cast${everything}`} {...ctx} />}
       {v.step === 'board' && <Board {...ctx} mode="board" />}
       {v.step === 'film' && <Board {...ctx} mode="film" />}
       {v.step === 'watch' && <Watch {...ctx} />}
@@ -340,40 +469,65 @@ function Foot({ back, next, label, disabled, hint, busy }) {
 }
 
 // ---------- 1 · Idea ----------
-function Idea({ v, act, setStep }) {
+// What it's about, where people watch it, how long: one question per screen on the first pass.
+function Idea({ v, act, setStep, everything }) {
   const [logline, setLogline] = useState(v.logline || '')
   const save = (patch) => act(() => P().update(v.id, patch))
   const next = async () => {
     if (logline !== v.logline) await save({ logline })
     setStep('story')
   }
+  const parts = [
+    {
+      key: 'about',
+      ready: !!logline.trim(),
+      node: (
+        <>
+          <h2 className="wiz-q">What's your film about?</h2>
+          <p className="wiz-help">A sentence or two. You can change it later.</p>
+          <textarea className="wiz-big" rows={3} value={logline} autoFocus={!everything} placeholder="For example: a potter who can never stop at one more bowl." onChange={(e) => setLogline(e.target.value)} onBlur={() => logline !== v.logline && save({ logline })} />
+        </>
+      )
+    },
+    {
+      key: 'where',
+      node: (
+        <>
+          <h2 className="wiz-q">Where will people watch it?</h2>
+          <div className="wiz-choices">
+            {FORMATS.map(([a, label, sub]) => (
+              <button key={a} className={`wiz-choice ${v.aspect === a ? 'on' : ''}`} onClick={() => save({ aspect: a })}>
+                <span className="wiz-frame-box">
+                  <span className={`wiz-frame ${a === '16:9' ? '' : 'tall'}`} style={{ aspectRatio: ratio(a) }} />
+                </span>
+                <span className="wiz-choice-name">{label}</span>
+                <span className="small dim">{sub}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )
+    },
+    {
+      key: 'long',
+      node: (
+        <>
+          <h2 className="wiz-q">How long?</h2>
+          <div className="wiz-pills">
+            {LENGTHS.map(([sec, l]) => (
+              <button key={sec} className={v.targetSeconds === sec ? 'on' : ''} onClick={() => save({ targetSeconds: sec })}>
+                {l}
+              </button>
+            ))}
+          </div>
+          <p className="wiz-help">About 8 to 12 shots a minute. Short films come out best.</p>
+        </>
+      )
+    }
+  ]
   return (
     <section className="wiz-page">
-      <h2 className="wiz-q">What's your film about?</h2>
-      <p className="wiz-help">A sentence or two is plenty. You can change everything later.</p>
-      <textarea className="wiz-big" rows={3} value={logline} placeholder="For example: a potter who can never stop at one more bowl." onChange={(e) => setLogline(e.target.value)} onBlur={() => logline !== v.logline && save({ logline })} />
-      <h3 className="wiz-q2">Where will people watch it?</h3>
-      <div className="wiz-choices">
-        {FORMATS.map(([a, label, sub]) => (
-          <button key={a} className={`wiz-choice ${v.aspect === a ? 'on' : ''}`} onClick={() => save({ aspect: a })}>
-            <span className="wiz-frame-box">
-              <span className={`wiz-frame ${a === '16:9' ? '' : 'tall'}`} style={{ aspectRatio: ratio(a) }} />
-            </span>
-            <span className="wiz-choice-name">{label}</span>
-            <span className="small dim">{sub}</span>
-          </button>
-        ))}
-      </div>
-      <h3 className="wiz-q2">How long?</h3>
-      <div className="wiz-pills">
-        {LENGTHS.map(([s, l]) => (
-          <button key={s} className={v.targetSeconds === s ? 'on' : ''} onClick={() => save({ targetSeconds: s })}>
-            {l}
-          </button>
-        ))}
-      </div>
-      <p className="wiz-help">Every shot is up to 10 seconds, so a minute is about 8 to 12 shots. Short films come out best.</p>
-      <Foot next={next} label="Next: the story" disabled={!logline.trim()} hint={logline.trim() ? '' : 'Say what it’s about to go on.'} />
+      <Asked parts={parts} done={next} doneLabel="Next: the story" everything={everything} hint={logline.trim() ? '' : 'Say what it’s about to go on.'} />
     </section>
   )
 }
@@ -499,7 +653,7 @@ function Story({ v, act, notify, setStep }) {
 }
 
 // ---------- 3 · Cast and places ----------
-function Cast({ v, act, characters, notify, go, setStep }) {
+function Cast({ v, act, characters, notify, go, setStep, everything }) {
   const face = useFaces()
   const [picking, setPicking] = useState(false)
   const [look, setLook] = useState(v.look?.notes || '')
@@ -551,21 +705,10 @@ function Cast({ v, act, characters, notify, go, setStep }) {
     save({ cast: [...v.cast, { as: name, characterId: null, description: '', face: null }] }, `${name} is in the cast.`)
     setExtra('')
   }
-  const preset = LOOKS.find(([, t]) => t === look)
-  return (
-    <section className="wiz-page">
-      <h2 className="wiz-q">Who's in it?</h2>
-      <p className="wiz-help">
-        A character keeps the same face and voice in every shot. Make new ones on the{' '}
-        <button className="link-btn" onClick={() => go('characters')}>
-          Characters page
-        </button>
-        .
-      </p>
-      {!roles.length && <p className="dim small">No one speaks in the script yet. Add anyone who appears below.</p>}
-      {roles.length > 0 && (
+  const outfitsBar = (note) =>
+    roles.length > 0 && (
         <div className="wiz-outfits">
-          <span className="small dim">An outfit keeps the same clothes in every sketch and shot. The storyboard writes any that are empty.</span>
+          {note && <span className="small dim">An outfit keeps the same clothes in every sketch and shot. The storyboard writes any that are empty.</span>}
           <button className="btn btn-small" disabled={!!drawing} onClick={draw('outfits', () => P().writeOutfits(v.id, { redo: false }), 'Outfits written from the script.')}>
             {drawing === 'outfits' ? 'Writing…' : 'Write outfits from the script'}
           </button>
@@ -578,9 +721,12 @@ function Cast({ v, act, characters, notify, go, setStep }) {
             </span>
           )}
         </div>
-      )}
-      <div className="wiz-cast">
-        {roles.map((role) => {
+      )
+  const preset = LOOKS.find(([, t]) => t === look)
+  // who plays each role (and, with everything on, what they wear)
+  const roleCards = (withOutfit) => (
+    <div className="wiz-cast">
+      {roles.map((role) => {
           const c = playedBy(role)
           const ch = characters.find((x) => x.id === c?.characterId)
           const made = ch ? null : madeUp(role)
@@ -612,7 +758,7 @@ function Cast({ v, act, characters, notify, go, setStep }) {
                   {!made?.face && drawing !== role && <span className="mono small dim">Or it's drawn when the storyboard is sketched. A picture of just their face works best.</span>}
                 </>
               )}
-              {(ch || speakers.includes(role) || made) && (
+              {withOutfit && (ch || speakers.includes(role) || made) && (
                 <label className="wiz-role-outfit">
                   <span className="mono small dim">Wears</span>
                   <textarea rows={2} key={`o${c?.outfit || ''}`} defaultValue={c?.outfit || ''} placeholder="e.g. a green shirt, grey jeans" aria-label={`What ${role} wears`} onBlur={(e) => e.target.value.trim() !== (c?.outfit || '') && setOutfit(role, e.target.value.trim())} />
@@ -622,6 +768,27 @@ function Cast({ v, act, characters, notify, go, setStep }) {
           )
         })}
       </div>
+  )
+  const wears = roles.filter((role) => {
+    const c = playedBy(role)
+    return characters.some((x) => x.id === c?.characterId) || speakers.includes(role) || madeUp(role)
+  })
+  const parts = [
+    {
+      key: 'who',
+      node: (
+        <>
+          <h2 className="wiz-q">Who's in it?</h2>
+          <p className="wiz-help">
+            A character keeps the same face and voice in every shot. Make new ones on the{' '}
+            <button className="link-btn" onClick={() => go('characters')}>
+              Characters page
+            </button>
+            .
+          </p>
+          {!roles.length && <p className="dim small">No one speaks in the script yet. Add anyone who appears below.</p>}
+          {everything && outfitsBar(true)}
+          {roleCards(everything)}
       <div className="wiz-extras">
         <span className="small dim">Someone who doesn't speak:</span>
         <input className="wiz-extra-name" value={extra} placeholder="A name, e.g. Bramble the dog" aria-label="Someone who doesn't speak" onChange={(e) => setExtra(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addExtra()} />
@@ -640,9 +807,40 @@ function Cast({ v, act, characters, notify, go, setStep }) {
           ))}
         </div>
       )}
-
-      <h2 className="wiz-q wiz-q-gap">Where does it happen?</h2>
-      <p className="wiz-help">Describe each place, or add a photo of it. Every shot there uses it. With no photo, one is drawn for you when the storyboard is sketched.</p>
+        </>
+      )
+    },
+    !everything &&
+      wears.length > 0 && {
+        key: 'wear',
+        node: (
+          <>
+            <h2 className="wiz-q">What do they wear?</h2>
+            <p className="wiz-help">The same clothes in every shot. Leave one empty and the storyboard writes it.</p>
+            {outfitsBar(false)}
+            <div className="wiz-wear">
+              {wears.map((role) => {
+                const c = playedBy(role)
+                const ch = characters.find((x) => x.id === c?.characterId)
+                const pic = face(ch) || madeUp(role)?.face
+                return (
+                  <label key={role} className="wiz-wear-row">
+                    <span className="wiz-role-face small-face">{pic ? <img src={fileUrl(pic)} alt="" /> : <span>{role.slice(0, 1)}</span>}</span>
+                    <span className="wiz-role-name">{role}</span>
+                    <textarea rows={2} key={`o${c?.outfit || ''}`} defaultValue={c?.outfit || ''} placeholder="e.g. a green shirt, grey jeans" aria-label={`What ${role} wears`} onBlur={(e) => e.target.value.trim() !== (c?.outfit || '') && setOutfit(role, e.target.value.trim())} />
+                  </label>
+                )
+              })}
+            </div>
+          </>
+        )
+      },
+    {
+      key: 'where',
+      node: (
+        <>
+          <h2 className="wiz-q">Where does it happen?</h2>
+          <p className="wiz-help">Describe each place or add a photo. No photo? One is drawn for you.</p>
       <div className="wiz-places">
         {v.locations.map((l, i) => (
           <div key={l.id} className="wiz-place">
@@ -682,8 +880,14 @@ function Cast({ v, act, characters, notify, go, setStep }) {
           + Add a place
         </button>
       </div>
-
-      <h2 className="wiz-q wiz-q-gap">What should it look like?</h2>
+        </>
+      )
+    },
+    {
+      key: 'look',
+      node: (
+        <>
+          <h2 className="wiz-q">What should it look like?</h2>
       <div className="wiz-pills">
         {LOOKS.map(([name, notes]) => (
           <button key={name} className={look === notes ? 'on' : ''} onClick={() => (setLook(notes), save({ look: { ...v.look, notes } }))}>
@@ -745,7 +949,13 @@ function Cast({ v, act, characters, notify, go, setStep }) {
           </button>
         </div>
       </details>
-      <Foot back={() => setStep('story')} next={() => setStep('board')} label="Next: the storyboard" />
+        </>
+      )
+    }
+  ]
+  return (
+    <section className="wiz-page">
+      <Asked parts={parts} back={() => setStep('story')} done={() => setStep('board')} doneLabel="Next: the storyboard" everything={everything} />
     </section>
   )
 }
@@ -902,7 +1112,7 @@ function FilmSettings({ v, act }) {
 }
 
 // ---------- 4 · Storyboard and 5 · Film it: one board of panels ----------
-function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate }) {
+function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, everything }) {
   const [open, setOpen] = useState(null) // { sceneId, shotId } in the drawer
   const [takes, setTakes] = useState(null) // shot id whose takes are being picked
   // takes per shot, remembered on this PC
@@ -1052,7 +1262,14 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate }
           </div>
         </div>
       )}
-      <FilmSettings v={v} act={act} />
+      {everything ? (
+        <FilmSettings v={v} act={act} />
+      ) : (
+        <details className="wiz-more wiz-more-settings">
+          <summary className="mono small">More settings</summary>
+          <FilmSettings v={v} act={act} />
+        </details>
+      )}
       <FilmModels v={v} act={act} ready={ready} />
       {film && paidLater.length > 0 && <p className="small dim">{paidLater.length === 1 ? 'One shot is' : `${paidLater.length} shots are`} picked for a paid model. Paid shots film through the queue, with one confirm, in the next build; Film it films the rest now.</p>}
       {b?.sketchError && !film && <p className="small pink">Sketches: {b.sketchError}</p>}
