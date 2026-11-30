@@ -26,7 +26,7 @@ import { parseScript, sceneText } from './screenplay.js'
 import { applyOps } from './timeline.js'
 import { canUse, NAMES, PAID, promptTarget, shotVideo } from './filmmodels.js'
 import { referenceLabels, writeSeedance } from './seedwriter.js'
-import { AD_RULES, adBrief, adLogline, adUser, ctaLine, inventedClaims, PLATFORMS } from './adbrief.js'
+import { AD_RULES, adBrief, adLogline, adUser, BEAT_IDS, ctaLine, inventedClaims, PLATFORMS } from './adbrief.js'
 
 const now = () => new Date().toISOString()
 const id6 = () => randomUUID().slice(0, 6)
@@ -1198,8 +1198,9 @@ export class Productions {
         return
       }
       if (patch.add) {
-        const sh = { id: id6(), action: patch.action || '', staging: patch.staging || '', camera: patch.camera || '', ends: patch.ends || '', characters: patch.characters || [], speaker: patch.speaker || '', line: patch.line || '', seconds: patch.seconds || 5, prompt: patch.prompt || '', character: patch.character || 'none', projectId: null, voiceLine: null }
-        sc.shots.splice(i < 0 ? sc.shots.length : i + 1, 0, sh)
+        const sh = { id: id6(), action: patch.action || '', staging: patch.staging || '', camera: patch.camera || '', ends: patch.ends || '', characters: patch.characters || [], speaker: patch.speaker || '', line: patch.line || '', seconds: patch.seconds || 5, prompt: patch.prompt || '', character: patch.character || 'none', projectId: null, voiceLine: null, ...(BEAT_IDS.includes(patch.beat) ? { beat: patch.beat } : {}) }
+        // first: at the start of the scene (a commercial's new hook), else after shotId, else at the end
+        sc.shots.splice(patch.first ? 0 : i < 0 ? sc.shots.length : i + 1, 0, sh)
         return
       }
       if (i < 0) throw new Error('No such shot.')
@@ -1215,6 +1216,11 @@ export class Productions {
       if (looks && (sh.sketch || sh.sketchSet)) sh.sketchStale = true
       if (patch.prompt !== undefined && patch.prompt !== sh.prompt) remember(sh, patch.why || 'edited')
       for (const k of ['action', 'staging', 'camera', 'ends', 'characters', 'speaker', 'line', 'seconds', 'prompt', 'character', 'stage', 'continues']) if (patch[k] !== undefined) sh[k] = patch[k]
+      // a commercial's shot: which of the ad's five parts it is (adbrief.js AD_BEATS); null goes back to where it falls
+      if (patch.beat !== undefined) {
+        if (BEAT_IDS.includes(patch.beat)) sh.beat = patch.beat
+        else delete sh.beat
+      }
       // the shot's own cinematography (CraftKit's picker: film stock, lens, light, move, mood), on top of the film's look
       if (patch.setups !== undefined) {
         const setups = (Array.isArray(patch.setups) ? patch.setups : []).filter((x) => x && x.id && x.snippet).map((x) => ({ id: String(x.id), label: String(x.label || x.id), snippet: String(x.snippet) }))

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { AD_RULES, adBrief, adLogline, adUser, ctaLine, inventedClaims, PLATFORMS } from '../src/service/adbrief.js'
+import { AD_BEATS, AD_RULES, adBrief, adLogline, adUser, beatsOf, ctaLine, inventedClaims, PLATFORMS } from '../src/service/adbrief.js'
 import { Productions, withRoom } from '../src/service/productions.js'
 import { applyOps } from '../src/service/timeline.js'
 
@@ -244,6 +244,37 @@ await ok('titles can sit "lower", above a vertical app’s buttons, in the edito
   assert.match(read('../src/renderer/src/components/edit/Preview.jsx'), /lower: H \* 0\.74 - block/)
   assert.match(read('../src/renderer/src/components/edit/Inspector.jsx'), /\['top', 'center', 'lower', 'bottom'\]/)
   assert.equal(read('../src/mcp/server.js').match(/z\.enum\(\['top', 'center', 'lower', 'bottom'\]\)/g).length, 3)
+})
+
+await ok('the builder’s five lanes: each shot’s own, else the first is the hook, the last the call to action, the product where it shows', () => {
+  assert.deepEqual(AD_BEATS.map((b) => b.id), ['hook', 'moment', 'product', 'payoff', 'cta'])
+  const shots = [{ action: 'A muddy pair of hands.' }, { action: 'A beginner frowns at a lopsided pot.' }, { action: 'Kiln Club’s teacher shows her the wheel.' }, { action: 'She laughs at her first bowl.' }, { action: 'Bowls on a shelf.' }, { action: 'The studio door.' }]
+  assert.deepEqual(beatsOf(shots, KILN), ['hook', 'moment', 'product', 'product', 'payoff', 'cta'])
+  assert.deepEqual(beatsOf([{ action: 'x' }, { action: 'y', beat: 'payoff' }], KILN), ['hook', 'payoff'], 'a shot’s own lane wins')
+  assert.deepEqual(beatsOf([{ action: 'x' }], KILN), ['hook'])
+})
+
+await ok('a shot keeps its lane, a new hook goes first, and a lane can be cleared', () => {
+  const { dir, films, p, sid } = adFilm()
+  const ids = p.scenes[0].shots.map((x) => x.id)
+  let q = films.editShot(p.id, sid, ids[0], { beat: 'moment' })
+  assert.equal(q.scenes[0].shots[0].beat, 'moment')
+  q = films.editShot(p.id, sid, null, { add: true, first: true, action: 'Clay spins.', seconds: 3, beat: 'hook' })
+  assert.deepEqual([q.scenes[0].shots[0].action, q.scenes[0].shots[0].beat], ['Clay spins.', 'hook'])
+  q = films.editShot(p.id, sid, ids[0], { beat: null })
+  assert.equal(q.scenes[0].shots.find((x) => x.id === ids[0]).beat, undefined)
+  q = films.editShot(p.id, sid, ids[1], { beat: 'nope' })
+  assert.equal(q.scenes[0].shots.find((x) => x.id === ids[1]).beat, undefined)
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+await ok('the commercial’s storyboard is its own builder: lanes, the end-card tile, the phone preview and the length bar', () => {
+  const src = fs.readFileSync(new URL('../src/renderer/src/components/Projects.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(src, /\{v\.kind === 'ad' && v\.scenes\.length > 0 && <AdLanes /)
+  assert.match(src, /\{v\.kind !== 'ad' && v\.scenes\.map\(\(sc, k\) => \(/)
+  const lanes = src.slice(src.indexOf('function AdLanes('), src.indexOf('// ---------- 4 · Storyboard'))
+  for (const want of [/AD_BEATS\.map\(\(bt, n\) =>/, /onDrop=\{drop\(bt\.id\)\}/, /className="ad-endcard"/, /className=\{`ad-phone /, /className="ad-length-goal"/, /<BrandKit v=\{v\} act=\{act\} \/>/]) assert.match(lanes, want)
+  assert.match(src, /<span className="shot-q">Which part of the ad\?<\/span>/)
 })
 
 await ok('the window: Commercial makes one, its own questions and brand kit, and the claims warning', () => {

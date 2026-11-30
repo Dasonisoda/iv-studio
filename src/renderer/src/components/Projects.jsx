@@ -19,7 +19,7 @@ import { ToolWriter } from './PromptWriter'
 import { useAccount } from './ComfyAccount'
 import { useHiggsfieldPlan } from './Providers'
 import WizIcon from './WizIcons'
-import { AD_LENGTHS, adBrief, CTAS, ctaLine, PLATFORMS } from '../../../service/adbrief'
+import { AD_BEATS, AD_LENGTHS, adBrief, BEAT_IDS, beatsOf, CTAS, ctaLine, PLATFORMS } from '../../../service/adbrief'
 import { applySuggestions, canUse, costWords, estimate as aboutPrice, filmMix, NAMES, PAID, PAYERS, priceWords, promptTarget, ROUTES, SHORT, shotVideo, suggest } from '../../../service/filmmodels'
 
 // Projects: a short film made step by step (src/service/productions.js). The list of films, and one film as a
@@ -1418,6 +1418,140 @@ function FilmSettings({ v, act }) {
   )
 }
 
+// ---------- a commercial's builder: the ad's five parts as lanes (builders plan B2) ----------
+// Each lane holds its shots in film order; drag a shot to another lane, or add one where it's needed. The end card is
+// the last tile. Beside the lanes, the picked shot in the platform's frame with its safe zones, and the ad's length
+// filling up against its goal.
+function AdLanes({ v, act, characters, face, film, setStep, onOpen, onTakes }) {
+  const shots = v.scenes.flatMap((sc) => sc.shots.map((sh) => ({ sc, sh })))
+  const beats = beatsOf(shots.map((x) => x.sh), v.ad)
+  const a = adBrief(v.ad)
+  const [sel, setSel] = useState(0)
+  const [safe, setSafe] = useState(v.aspect === '9:16')
+  const [over, setOver] = useState(null)
+  const [brand, setBrand] = useState(false)
+  const cur = shots[Math.min(sel, shots.length - 1)]
+  const total = shots.reduce((n, x) => n + x.sh.seconds, 0) + 3
+  const scale = Math.max(total, v.targetSeconds)
+  const vertical = v.aspect === '9:16'
+  const open = (x) => (film && x.sh.state.status === 'pick' ? onTakes(x.sh.id) : onOpen(x.sc.id, x.sh.id))
+  // a new shot in a lane: after the last shot of that lane or an earlier one, else at the very start
+  async function addTo(beat) {
+    const order = BEAT_IDS.indexOf(beat)
+    let after = null
+    for (let k = shots.length - 1; k >= 0; k--)
+      if (BEAT_IDS.indexOf(beats[k]) <= order) {
+        after = shots[k]
+        break
+      }
+    const sc = after?.sc || v.scenes[0]
+    const before = new Set(v.scenes.flatMap((x) => x.shots.map((y) => y.id)))
+    const q = await act(() => P().editShot(v.id, sc.id, after?.sh.id || null, { add: true, first: !after, action: '', seconds: beat === 'hook' ? 3 : 4, beat }))
+    const made = q?.scenes.find((x) => x.id === sc.id)?.shots.find((y) => !before.has(y.id))
+    if (made) onOpen(sc.id, made.id)
+  }
+  const drop = (beat) => (e) => {
+    e.preventDefault()
+    setOver(null)
+    const id = e.dataTransfer.getData('text/iv-shot')
+    const x = shots.find((y) => y.sh.id === id)
+    if (x && beats[shots.indexOf(x)] !== beat) act(() => P().editShot(v.id, x.sc.id, x.sh.id, { beat }), `Moved to ${AD_BEATS.find((b) => b.id === beat).name}.`)
+  }
+  const take = cur && film && (cur.sh.state.final || cur.sh.state.candidates?.[0])
+  return (
+    <div className="ad-builder">
+      <div className="ad-length" aria-label={`${Math.round(total)} seconds of ${v.targetSeconds}`}>
+        <div className="ad-length-bar">
+          {shots.map((x, k) => (
+            <span key={x.sh.id} className={`ad-length-seg b-${beats[k]} ${k === sel ? 'on' : ''}`} style={{ width: `${(x.sh.seconds / scale) * 100}%` }} title={`${k + 1} · ${AD_BEATS.find((b) => b.id === beats[k]).name} · ${x.sh.seconds} s`} />
+          ))}
+          <span className="ad-length-seg end" style={{ width: `${(3 / scale) * 100}%` }} title="End card · 3 s" />
+          <span className="ad-length-goal" style={{ left: `${(v.targetSeconds / scale) * 100}%` }} />
+        </div>
+        <span className={`small ${total > v.targetSeconds + 0.5 ? 'pink' : 'dim'}`}>
+          {Math.round(total * 10) / 10} s of {v.targetSeconds} s{total > v.targetSeconds + 0.5 ? ': trim a shot or two' : ''} · end card 3 s
+        </span>
+      </div>
+      <div className="ad-builder-main">
+        <div className="ad-lanes">
+          {AD_BEATS.map((bt, n) => {
+            const mine = shots.map((x, k) => ({ ...x, k })).filter((x) => beats[x.k] === bt.id)
+            return (
+              <section key={bt.id} className={`ad-lane b-${bt.id} ${over === bt.id ? 'over' : ''}`} style={{ '--n': n }} onDragOver={(e) => (e.preventDefault(), over !== bt.id && setOver(bt.id))} onDragLeave={() => setOver(null)} onDrop={drop(bt.id)} aria-label={bt.name}>
+                <header className="ad-lane-head">
+                  <span className="ad-lane-icon">
+                    <WizIcon name={bt.icon} size={18} />
+                  </span>
+                  <span>
+                    <b>{bt.name}</b>
+                    <span className="small dim">{bt.sub}</span>
+                  </span>
+                </header>
+                {mine.map((x) => (
+                  <div key={x.sh.id} className={`ad-shot ${x.k === sel ? 'sel' : ''}`} draggable onDragStart={(e) => e.dataTransfer.setData('text/iv-shot', x.sh.id)} onMouseEnter={() => setSel(x.k)} onFocus={() => setSel(x.k)}>
+                    <Panel v={v} sh={x.sh} n={x.k + 1} film={film} ch={characters.find((c) => c.id === x.sh.character)} face={face} onClick={() => (setSel(x.k), open(x))} />
+                  </div>
+                ))}
+                <button type="button" className="ad-lane-add" onClick={() => addTo(bt.id)}>
+                  + {mine.length ? 'Another' : 'A shot'}
+                </button>
+              </section>
+            )
+          })}
+          <button type="button" className="ad-endcard" onClick={() => setBrand(true)} title="Your brand: logo, colours, font">
+            <span className="mono small dim">End card · 3 s</span>
+            <span className={`brand-card mini ${vertical ? 'tall' : v.aspect === '1:1' ? 'square' : 'wide'}`} style={{ '--c1': a.brand.colors[0] || '#f44859', '--c2': a.brand.colors[1] || '#f4ecdc', fontFamily: `${a.brand.font || 'Inter'}, sans-serif` }}>
+              {a.brand.logo ? <img src={fileUrl(a.brand.logo)} alt="" /> : <span className="brand-card-name">{a.product.name || 'Your brand'}</span>}
+              {ctaLine(v.ad) && <span className="brand-card-cta">{ctaLine(v.ad)}</span>}
+            </span>
+          </button>
+        </div>
+        <aside className="ad-preview">
+          <div className={`ad-phone ${vertical ? 'tall' : v.aspect === '1:1' ? 'square' : 'wide'}`}>
+            <div className="ad-phone-screen" style={{ aspectRatio: ratio(v.aspect) }}>
+              {take ? <video key={take.path || take.url} src={src(take)} muted loop autoPlay playsInline /> : cur?.sh.sketch ? <img src={fileUrl(cur.sh.sketch)} alt="" /> : <span className="small dim ad-phone-words">{cur?.sh.action || 'Add a shot to see it here.'}</span>}
+              {safe && vertical && (
+                <span className="wiz-safe ad-phone-safe" aria-hidden="true">
+                  <span className="wiz-safe-top" />
+                  <span className="wiz-safe-side" />
+                  <span className="wiz-safe-bottom" />
+                </span>
+              )}
+            </div>
+          </div>
+          {cur && (
+            <p className="small ad-preview-says">
+              <b>
+                {sel + 1} · {AD_BEATS.find((b) => b.id === beats[sel]).name}
+              </b>{' '}
+              <span className="dim">· {cur.sh.seconds} s · {PLATFORMS[a.platform].name}</span>
+            </p>
+          )}
+          <div className="ad-preview-acts">
+            <button className="lora-chip-x" aria-label="Previous shot" disabled={sel <= 0} onClick={() => setSel(sel - 1)}>
+              ‹
+            </button>
+            <button className="lora-chip-x" aria-label="Next shot" disabled={sel >= shots.length - 1} onClick={() => setSel(sel + 1)}>
+              ›
+            </button>
+            {vertical && (
+              <button className={`wiz-switch small ${safe ? 'on' : ''}`} role="switch" aria-checked={safe} onClick={() => setSafe(!safe)}>
+                <span className="wiz-switch-knob" aria-hidden="true" />
+                Safe zones
+              </button>
+            )}
+          </div>
+        </aside>
+      </div>
+      {brand && (
+        <StepPop title="Your brand" onClose={() => setBrand(false)} onWhole={() => (setBrand(false), setStep('cast'))}>
+          <BrandKit v={v} act={act} />
+        </StepPop>
+      )}
+    </div>
+  )
+}
+
 // ---------- 4 · Storyboard and 5 · Film it: one board of panels ----------
 function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, everything }) {
   const [open, setOpen] = useState(null) // { sceneId, shotId } in the drawer
@@ -1597,7 +1731,8 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
           The writer left out {b.restoredLines === 1 ? 'one line' : `${b.restoredLines} lines`} of your script, so {b.restoredLines === 1 ? 'it has a shot' : 'they have shots'} of {b.restoredLines === 1 ? 'its' : 'their'} own, in a plain medium close-up. Open {b.restoredLines === 1 ? 'it' : 'them'} to change the camera or the action.
         </p>
       )}
-      {v.scenes.map((sc, k) => (
+      {v.kind === 'ad' && v.scenes.length > 0 && <AdLanes v={v} act={act} characters={characters} face={face} film={film} setStep={setStep} onOpen={(sceneId, shotId) => setOpen({ sceneId, shotId })} onTakes={(id) => setTakes(id)} />}
+      {v.kind !== 'ad' && v.scenes.map((sc, k) => (
         <div key={sc.id} className="wiz-scene">
           <div className="wiz-scene-head">
             <span className="wiz-scene-n">Scene {k + 1}</span>
@@ -1886,6 +2021,9 @@ function ShotDrawer({ v, sceneId, sh, act, ready, characters, face, openShot, to
   }
   const last = SHOT_STEPS.length - 1
   const paidNow = PAID.includes(shotVideo(v, sh).engine)
+  // a commercial's shot: its lane (adbrief.js beatsOf)
+  const adShots = v.kind === 'ad' ? v.scenes.flatMap((x) => x.shots) : []
+  const adBeat = v.kind === 'ad' ? beatsOf(adShots, v.ad)[adShots.findIndex((x) => x.id === sh.id)] : null
   useEffect(() => {
     const key = (e) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', key)
@@ -1895,6 +2033,18 @@ function ShotDrawer({ v, sceneId, sh, act, ready, characters, face, openShot, to
   const body = {
     what: (
       <>
+        {v.kind === 'ad' && (
+          <div className="wiz-field">
+            <span className="shot-q">Which part of the ad?</span>
+            <span className="shot-chips">
+              {AD_BEATS.map((bt) => (
+                <button key={bt.id} type="button" className={`shot-chip small ad-beat-chip b-${bt.id} ${adBeat === bt.id ? 'on' : ''}`} onClick={() => adBeat !== bt.id && edit({ beat: bt.id }, false)}>
+                  {bt.name}
+                </button>
+              ))}
+            </span>
+          </div>
+        )}
         <label className="wiz-field">
           <span className="shot-q">What do we see?</span>
           <textarea rows={4} defaultValue={sh.action} placeholder="Tess lifts the bowl off the wheel and turns it in the light." onBlur={(e) => e.target.value !== sh.action && edit({ action: e.target.value })} />

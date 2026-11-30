@@ -42,6 +42,34 @@ export function adBrief(raw = {}) {
   }
 }
 
+// The five parts of an ad, the commercial builder's lanes (builders plan B2), in order
+export const AD_BEATS = [
+  { id: 'hook', name: 'Hook', sub: 'Stop the scroll in the first seconds', icon: 'spark' },
+  { id: 'moment', name: 'The moment', sub: 'The problem, the wish or the scene', icon: 'idea' },
+  { id: 'product', name: 'The product', sub: 'It, in use', icon: 'tag' },
+  { id: 'payoff', name: 'The payoff', sub: 'How it feels after', icon: 'look' },
+  { id: 'cta', name: 'Call to action', sub: 'What to do now', icon: 'pointer' }
+]
+export const BEAT_IDS = AD_BEATS.map((b) => b.id)
+// The lane each shot of an ad sits in, in film order: its own (sh.beat), else from where it falls and what it shows:
+// the first shot is the hook, the last the call to action, a shot that names the product shows the product, and the
+// rest go by how far through the ad they are.
+export function beatsOf(shots, ad) {
+  const a = adBrief(ad)
+  const name = a.product.name.toLowerCase()
+  const words = name.split(/\s+/).filter((w) => w.length > 2)
+  const n = shots.length
+  return shots.map((sh, i) => {
+    if (BEAT_IDS.includes(sh.beat)) return sh.beat
+    if (i === 0) return 'hook'
+    if (n > 1 && i === n - 1) return 'cta'
+    const text = [sh.action, sh.camera, sh.line].filter(Boolean).join(' ').toLowerCase()
+    if ((name && (text.includes(name) || words.some((w) => text.includes(w)))) || /\bproduct\b/.test(text)) return 'product'
+    const f = i / Math.max(1, n - 1)
+    return f < 0.45 ? 'moment' : f < 0.75 ? 'product' : 'payoff'
+  })
+}
+
 // The one line the rest of the wizard reads as the idea
 export function adLogline(ad) {
   const a = adBrief(ad)
