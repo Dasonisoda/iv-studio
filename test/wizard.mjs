@@ -26,10 +26,11 @@ const fnBody = (name) => {
   return src.slice(a, Math.min(...[b, c].filter((x) => x > 0)))
 }
 
-ok('What are you making?: a short film opens the film wizard; a commercial starts from the website, a music video from a song', () => {
+ok('What are you making?: a short film and a commercial open the wizard; a music video opens its maker; a website makes a promo', () => {
   const kinds = src.slice(src.indexOf('const KINDS = ['), src.indexOf('function NewProject('))
   assert.deepEqual([...kinds.matchAll(/id: '(\w+)', name: '([^']+)'/g)].map((m) => [m[1], m[2]]), [['film', 'Short film'], ['ad', 'Commercial'], ['mv', 'Music video']])
-  assert.match(fnBody('NewProject'), /k\.id === 'film' \? onFilm\(\) : \(onClose\(\), go\(k\.id === 'ad' \? 'sizzle' : 'musicvideo'\)\)/)
+  assert.match(fnBody('NewProject'), /k\.id === 'film' \? onFilm\(\) : k\.id === 'ad' \? onAd\(\) : \(onClose\(\), go\('musicvideo'\)\)/)
+  assert.match(fnBody('NewProject'), /onClick=\{\(\) => \(onClose\(\), go\('sizzle'\)\)\}/)
   assert.match(src, /alt=\{\{ label: '\+ New', onClick: \(\) => setChoosing\(true\)/)
   assert.match(src, /kicker="Films, commercials and music videos, step by step"/)
 })
@@ -40,7 +41,8 @@ ok('one question per screen: Idea asks about, where and how long; Cast asks who,
   assert.match(idea, /ready: !!logline\.trim\(\)/, 'Next waits until it says what it’s about')
   assert.match(idea, /<Asked parts=\{parts\} done=\{next\} doneLabel=\{onDone \? 'Done' : 'Next: the story'\} everything=\{everything && !onDone\}/)
   const cast = fnBody('Cast')
-  assert.deepEqual([...cast.matchAll(/key: '(\w+)'/g)].map((m) => m[1]), ['who', 'wear', 'where', 'look'])
+  assert.deepEqual([...cast.matchAll(/key: '(\w+)'/g)].map((m) => m[1]), ['who', 'wear', 'where', 'look', 'brand'])
+  assert.match(cast, /if \(v\.kind === 'ad'\) parts\.push\(\{ key: 'brand'/, 'the brand kit is a commercial’s only')
   assert.match(cast, /!everything &&\n\s+wears\.length > 0 && \{\n\s+key: 'wear'/, 'the outfits get their own screen only on the first pass')
   assert.match(cast, /\{roleCards\(everything\)\}/, 'with everything on, each role card has its outfit as before')
 })
@@ -64,7 +66,7 @@ ok('Show me everything is one switch, remembered on this PC, and the film’s se
 ok('a finished Idea or Cast tab reopens its questions in a pop-up; leaving Cast with no shots plans and sketches by itself', () => {
   assert.match(src, /const REOPEN = \{ idea: 'Your idea', cast: 'Cast and places' \}/)
   assert.match(src, /onClick=\{\(\) => \(!everything && i < at && REOPEN\[id\] \? setReopen\(id\) : setStep\(id\)\)\}/)
-  assert.match(src, /reopen === 'idea' \? <Idea \{\.\.\.ctx\} onDone=\{\(\) => setReopen\(null\)\} \/> : <Cast \{\.\.\.ctx\} onDone=\{\(\) => setReopen\(null\)\} \/>/)
+  assert.match(src, /reopen === 'idea' \? v\.kind === 'ad' \? <AdIdea \{\.\.\.ctx\} onDone=\{\(\) => setReopen\(null\)\} \/> : <Idea \{\.\.\.ctx\} onDone=\{\(\) => setReopen\(null\)\} \/> : <Cast \{\.\.\.ctx\} onDone=\{\(\) => setReopen\(null\)\} \/>/)
   const cast = fnBody('Cast')
   assert.match(cast, /const empty = v\.scenes\.length > 0 && v\.scenes\.every\(\(sc\) => !sc\.shots\.length\) && v\.breakdown\?\.state !== 'running'/)
   assert.match(cast, /if \(empty\) act\(\(\) => P\(\)\.breakDown\(v\.id, \{ sketch: true \}\)/)

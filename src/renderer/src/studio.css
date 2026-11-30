@@ -21234,3 +21234,269 @@ html.chat-window body {
     transition: none !important;
   }
 }
+
+/* ---------- a commercial in Projects (wizard plan W2) ---------- */
+.proj-kinds-more {
+  margin: 2px 0 0;
+  text-align: center;
+}
+.proj-kind-badge {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 7px;
+  border: 1px solid rgba(242, 196, 109, 0.5);
+  border-radius: 999px;
+  color: #f2c46d;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  vertical-align: 2px;
+}
+.wiz-big-line {
+  width: 100%;
+  min-height: 52px;
+  font-size: 1.3rem;
+  font-weight: 600;
+}
+.ad-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ad-picture {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  margin: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  background: var(--ink-2);
+  animation: wiz-pop 0.3s cubic-bezier(0.2, 0.9, 0.25, 1.3) both;
+}
+.ad-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ad-picture .lora-chip-x {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  background: rgba(16, 12, 14, 0.85);
+}
+.ad-picture-add {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 6px;
+  color: var(--paper-dim);
+  border-style: dashed;
+  cursor: pointer;
+  font: inherit;
+  text-align: center;
+  padding: 8px;
+  transition: color 0.2s, border-color 0.2s, transform 0.2s;
+}
+.ad-picture-add:hover {
+  color: var(--paper);
+  border-color: var(--red);
+  transform: translateY(-2px);
+}
+.ad-cta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+.ad-cta input {
+  min-height: 46px;
+}
+.ad-cta-preview {
+  margin: 0;
+  padding: 12px 14px;
+  border-left: 3px solid var(--red);
+  background: rgba(var(--accent-rgb), 0.08);
+  animation: shot-step-fwd 0.25s ease-out;
+}
+.ad-platforms {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.ad-claims {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: 1px solid rgba(242, 196, 109, 0.55);
+  border-radius: 10px;
+  background: rgba(242, 196, 109, 0.08);
+  color: #f2c46d;
+}
+.ad-claims .small {
+  color: var(--paper);
+}
+.ad-cta-note {
+  margin: 0 0 8px;
+}
+/* the brand kit, with the end card as it will look */
+.brand-kit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.brand-fields {
+  display: grid;
+  gap: 14px;
+}
+.brand-logo {
+  display: grid;
+  place-items: center;
+  width: 140px;
+  height: 90px;
+  padding: 8px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+  background: var(--ink-2);
+  color: var(--paper-dim);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 0.2s, transform 0.2s;
+}
+.brand-logo:hover {
+  border-color: var(--red);
+  transform: translateY(-2px);
+}
+.brand-logo {
+  overflow: hidden;
+}
+.brand-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+/* a tab's summary stays inside its tab */
+.wiz-step-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.brand-colors {
+  display: flex;
+  gap: 14px;
+}
+.brand-color {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.brand-color input[type='color'] {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: none;
+  cursor: pointer;
+}
+.brand-font {
+  display: grid;
+  gap: 6px;
+  max-width: 260px;
+}
+.brand-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8%;
+  width: 100%;
+  max-width: 220px;
+  aspect-ratio: 9 / 16;
+  justify-self: center;
+  padding: 18px;
+  border-radius: 14px;
+  background: radial-gradient(120% 90% at 50% 0%, var(--c1), color-mix(in srgb, var(--c1) 35%, #0b0809) 70%);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  color: var(--c2);
+  text-align: center;
+  overflow: hidden;
+  animation: wiz-badge-in 0.5s cubic-bezier(0.2, 0.9, 0.25, 1.1) both;
+}
+.brand-card.wide {
+  aspect-ratio: 16 / 9;
+  max-width: 100%;
+}
+.brand-card.square {
+  aspect-ratio: 1;
+  max-width: 280px;
+}
+.brand-card img {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-width: 60%;
+  max-height: 42%;
+  object-fit: contain;
+}
+.brand-card-cta {
+  flex: none;
+}
+.brand-card-name {
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+.brand-card-cta {
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--c2);
+  color: var(--c1);
+  font-weight: 700;
+  font-size: 0.85rem;
+  animation: wiz-pop 0.4s cubic-bezier(0.2, 0.9, 0.25, 1.3) 0.2s both;
+}
+.rm .ad-picture,
+.rm .ad-cta-preview,
+.rm .brand-card,
+.rm .brand-card-cta {
+  animation: none;
+}
+.rm .ad-picture-add,
+.rm .brand-logo {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ad-picture,
+  .ad-cta-preview,
+  .brand-card,
+  .brand-card-cta {
+    animation: none;
+  }
+  .ad-picture-add,
+  .brand-logo {
+    transition: none;
+  }
+}
+@media (max-width: 1100px) {
+  .ad-platforms {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 700px) {
+  .ad-platforms {
+    grid-template-columns: 1fr;
+  }
+  .ad-cta,
+  .brand-kit {
+    grid-template-columns: 1fr;
+  }
+  .ad-cta input,
+  .proj-kinds-more .link-btn,
+  .brand-font select,
+  .ad-picture .lora-chip-x {
+    min-height: 44px;
+  }
+  .ad-picture .lora-chip-x {
+    min-width: 44px;
+  }
+}

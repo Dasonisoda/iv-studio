@@ -26,6 +26,7 @@ import { parseScript, sceneText } from './screenplay.js'
 import { applyOps } from './timeline.js'
 import { canUse, NAMES, PAID, promptTarget, shotVideo } from './filmmodels.js'
 import { referenceLabels, writeSeedance } from './seedwriter.js'
+import { AD_RULES, adBrief, adLogline, adUser, inventedClaims, PLATFORMS } from './adbrief.js'
 
 const now = () => new Date().toISOString()
 const id6 = () => randomUUID().slice(0, 6)
@@ -514,6 +515,7 @@ export class Productions {
     this.model = model // the local model, for scripts and storyboard plans
     this.writer = writer // the prompt writer chosen in Settings ({ engine, model }), for each shot's H3 prompt
     this.seedWriter = writeSeedance // MAGI-2 and Seedance shots' writer (seedwriter.js); tests put a stand-in here
+    this.askWriter = askWriter // the writer for a commercial's script (filmcraft.js); tests put a stand-in here
     this.running = new Map() // production id -> breakdown promise
     this.writing = new Set() // production ids whose script is being written
     this.filming = new Map() // production id -> { speaking: shot id or null, waiting: Set of shot ids } while lines are said
@@ -530,7 +532,7 @@ export class Productions {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map((p) => {
         const shots = p.scenes.flatMap((s) => s.shots)
-        return { id: p.id, name: p.name, logline: p.logline, aspect: p.aspect, step: p.step || (shots.length ? 'board' : p.scenes.length ? 'cast' : 'idea'), scenes: p.scenes.length, shots: shots.length, cover: shots.find((s) => s.sketch)?.sketch || null, updatedAt: p.updatedAt }
+        return { id: p.id, kind: p.kind === 'ad' ? 'ad' : 'short', name: p.name, logline: p.logline, aspect: p.aspect, step: p.step || (shots.length ? 'board' : p.scenes.length ? 'cast' : 'idea'), scenes: p.scenes.length, shots: shots.length, cover: shots.find((s) => s.sketch)?.sketch || null, updatedAt: p.updatedAt }
       })
   }
   get(id) {
@@ -545,9 +547,15 @@ export class Productions {
     fs.renameSync(`${this.file(p.id)}.tmp`, this.file(p.id))
     return p
   }
-  create({ name = 'Untitled film', logline = '', aspect = '16:9', targetSeconds = 120, script = '' } = {}) {
+  // kind: 'short' (a short film) or 'ad' (a commercial, wizard plan W2: its brief in p.ad, adbrief.js)
+  create({ kind = 'short', name, logline = '', aspect, targetSeconds, script = '', ad = null } = {}) {
+    const isAd = kind === 'ad'
+    const brief = isAd ? adBrief(ad || {}) : null
+    name = name || (isAd ? 'Untitled commercial' : 'Untitled film')
+    aspect = aspect || (isAd ? PLATFORMS[brief.platform].aspect : '16:9')
+    targetSeconds = targetSeconds || (isAd ? 15 : 120)
     if (!ASPECTS[aspect]) throw new Error(`aspect must be ${Object.keys(ASPECTS).join(', ')}.`)
-    const p = { id: randomUUID().slice(0, 8), kind: 'short', name, logline, aspect, targetSeconds, step: 'idea', createdAt: now(), cast: [], locations: [], props: [], look: { notes: '', loras: [] }, script: { text: script }, scenes: [], breakdown: null, editId: null }
+    const p = { id: randomUUID().slice(0, 8), kind: isAd ? 'ad' : 'short', name, logline, aspect, targetSeconds, step: 'idea', createdAt: now(), cast: [], locations: [], props: [], look: { notes: '', loras: [] }, script: { text: script }, scenes: [], breakdown: null, editId: null, ...(isAd ? { ad: brief } : {}) }
     if (script) Object.assign(p, this.parsed(p, script))
     return this.write(p)
   }
@@ -562,6 +570,15 @@ export class Productions {
     const oldOutfits = new Map((p.cast || []).map((c) => [first(c.as), String(c.outfit || '').trim()]))
     const oldAngles = new Map((p.locations || []).map((l) => [l.id, l.angles || []]))
     for (const k of ['name', 'logline', 'aspect', 'targetSeconds', 'look', 'cast', 'locations', 'props', 'step']) if (patch[k] !== undefined) p[k] = patch[k]
+    // a commercial's brief: product, call to action, where it runs, brand (adbrief.js). Where it runs sets the shape,
+    // and the product's line is the idea the rest of the wizard reads.
+    if (patch.ad !== undefined) {
+      if (p.kind !== 'ad') throw new Error('Only a commercial has a product brief.')
+      const before = adBrief(p.ad)
+      p.ad = adBrief({ ...before, ...patch.ad, product: { ...before.product, ...(patch.ad.product || {}) }, cta: { ...before.cta, ...(patch.ad.cta || {}) }, brand: { ...before.brand, ...(patch.ad.brand || {}) } })
+      if (patch.ad.platform && patch.aspect === undefined) p.aspect = PLATFORMS[p.ad.platform].aspect
+      if (patch.logline === undefined) p.logline = adLogline(p.ad)
+    }
     // the film's own models and speed (GitHub #34): picture: a picture family id or 'auto'; speed: a preset or null
     if (patch.settings !== undefined) {
       const s = { ...(p.settings || {}), ...(patch.settings || {}) }
@@ -683,7 +700,9 @@ export class Productions {
     // locations from the headings
     const locations = [...(p.locations || [])]
     for (const sc of scenes) if (sc.location && !locations.some((l) => l.name.toLowerCase() === sc.location.toLowerCase())) locations.push({ id: id6(), name: sc.location, description: '', pictures: [] })
-    return { script: { text, updatedAt: now() }, scenes, cast, locations, ...(s.title && (!p.name || p.name === 'Untitled film') ? { name: s.title } : {}) }
+    // a commercial's script is checked for anything the person never said, on every save (adbrief.js inventedClaims)
+    const claims = p.kind === 'ad' ? { claims: inventedClaims(text, p.ad) } : {}
+    return { script: { text, updatedAt: now(), ...claims }, scenes, cast, locations, ...(s.title && (!p.name || p.name === 'Untitled film' || p.name === 'Untitled commercial') ? { name: s.title } : {}) }
   }
 
   // A first draft of the script from the idea (the logline, or idea), the cast and the target length, by the
@@ -701,6 +720,7 @@ export class Productions {
   }
   async draftScript(id, { idea } = {}) {
     const p = this.get(id)
+    if (p.kind === 'ad') return this.draftAd(p)
     const brief = String(idea || p.logline || '').trim()
     if (!brief) throw new Error('Say what the film is about first.')
     const castNames = p.cast.map((c) => this.character(c.characterId)?.name || c.as).filter(Boolean)
@@ -721,6 +741,29 @@ export class Productions {
     const looks = new Map((out.scenes || []).filter((s) => s.place && s.looks?.trim()).map((s) => [String(s.place).trim().toLowerCase(), s.looks.trim()]))
     if (!q.locations.some((l) => !l.description && looks.has(l.name.toLowerCase()))) return q
     return this.write({ ...q, locations: q.locations.map((l) => (l.description ? l : { ...l, description: looks.get(l.name.toLowerCase()) || '' })) })
+  }
+
+  // A commercial's script: the ad writer's five parts from the brief, then a check that it says nothing the person
+  // didn't (inventedClaims). One more try when it does; anything left is kept in script.claims and shown on the
+  // Story step, never hidden.
+  async draftAd(p) {
+    const a = adBrief(p.ad)
+    if (!a.product.name || !a.product.what) throw new Error('Say what you’re selling and what it does first.')
+    const beats = Math.max(3, Math.min(15, Math.round(p.targetSeconds / 4)))
+    const cpu = await this.studio().gpuBusy().catch(() => false)
+    const ask = (extra = '') => this.askWriter(this.writer(), { system: AD_RULES, user: adUser(p, beats) + extra, schema: scriptSchema(beats), cpu, temperature: 0.5 })
+    let out = await ask()
+    let claims = inventedClaims(scriptText(out), a)
+    if (claims.length) {
+      try {
+        const again = await ask(`\n\nYour last draft said things the person never told you: ${claims.map((c) => `"${c.words}" (${c.what})`).join(', ')}. Write it again without them.`)
+        const left = inventedClaims(scriptText(again), a)
+        if (left.length <= claims.length) (out = again), (claims = left)
+      } catch {}
+    }
+    out.title = ''
+    // setScript checks the final text again (and keeps what it finds in script.claims)
+    return this.setScript(p.id, scriptText(out))
   }
 
   // ---------- breakdown ----------

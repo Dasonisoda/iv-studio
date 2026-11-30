@@ -19,6 +19,7 @@ import { ToolWriter } from './PromptWriter'
 import { useAccount } from './ComfyAccount'
 import { useHiggsfieldPlan } from './Providers'
 import WizIcon from './WizIcons'
+import { AD_LENGTHS, adBrief, CTAS, ctaLine, PLATFORMS } from '../../../service/adbrief'
 import { applySuggestions, canUse, costWords, estimate as aboutPrice, filmMix, NAMES, PAID, PAYERS, priceWords, promptTarget, ROUTES, SHORT, shotVideo, suggest } from '../../../service/filmmodels'
 
 // Projects: a short film made step by step (src/service/productions.js). The list of films, and one film as a
@@ -204,16 +205,16 @@ const SORT_FILMS = [
 // video page and a commercial starts from your website (Website sizzle) until they move into this wizard (W2, W3).
 const KINDS = [
   { id: 'film', name: 'Short film', sub: 'An idea or a script, scene by scene.', icon: 'film' },
-  { id: 'ad', name: 'Commercial', sub: 'Your product, your message, a call to action.', icon: 'ad', soon: 'Start from your website now. The full commercial path is coming next.', action: 'Start from my website' },
+  { id: 'ad', name: 'Commercial', sub: 'Your product, your message, a call to action.', icon: 'ad' },
   { id: 'mv', name: 'Music video', sub: 'A song, cut into scenes on the beat.', icon: 'music', soon: 'Opens the music video maker. It moves in here soon.', action: 'Pick a song' }
 ]
-function NewProject({ busy, onFilm, go, onClose }) {
+function NewProject({ busy, onFilm, onAd, go, onClose }) {
   useEffect(() => {
     const key = (e) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [])
-  const pick = (k) => (k.id === 'film' ? onFilm() : (onClose(), go(k.id === 'ad' ? 'sizzle' : 'musicvideo')))
+  const pick = (k) => (k.id === 'film' ? onFilm() : k.id === 'ad' ? onAd() : (onClose(), go('musicvideo')))
   return (
     <div className="modal-backdrop shot-pop-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="shot-pop proj-new" role="dialog" aria-modal="true" aria-label="What are you making?">
@@ -225,7 +226,7 @@ function NewProject({ busy, onFilm, go, onClose }) {
         </div>
         <div className="proj-kinds">
           {KINDS.map((k, n) => (
-            <button key={k.id} type="button" className={`proj-kind proj-kind-${k.id}`} style={{ '--n': n }} disabled={busy && k.id === 'film'} onClick={() => pick(k)}>
+            <button key={k.id} type="button" className={`proj-kind proj-kind-${k.id}`} style={{ '--n': n }} disabled={busy && k.id !== 'mv'} onClick={() => pick(k)}>
               <span className="proj-kind-icon" aria-hidden="true">
                 <WizIcon name={k.icon} size={26} />
               </span>
@@ -236,6 +237,12 @@ function NewProject({ busy, onFilm, go, onClose }) {
             </button>
           ))}
         </div>
+        <p className="small proj-kinds-more">
+          <span className="dim">Have a website?</span>{' '}
+          <button className="link-btn mono small" onClick={() => (onClose(), go('sizzle'))}>
+            Make a promo from it ›
+          </button>
+        </p>
       </div>
     </div>
   )
@@ -255,10 +262,10 @@ export function ProjectsList({ notify, openProject, go }) {
   useEffect(() => {
     load()
   }, [])
-  async function create() {
+  async function create(kind = 'short') {
     setBusy(true)
     try {
-      const p = await P().create({ name: 'Untitled film', aspect: '16:9', targetSeconds: 60 })
+      const p = await P().create(kind === 'ad' ? { kind: 'ad' } : { name: 'Untitled film', aspect: '16:9', targetSeconds: 60 })
       openProject(p.id)
     } catch (err) {
       notify(err.message)
@@ -295,7 +302,7 @@ export function ProjectsList({ notify, openProject, go }) {
       <Stage effect="spotlight" art="projects" title="Projects" kicker="Films, commercials and music videos, step by step">
         <QuickBar search label="Search films" placeholder="Search your films" value={q} onChange={setQ} results=".shelf-tools" found={shown.length} noun="film" alt={{ label: '+ New', onClick: () => setChoosing(true), disabled: busy }} />
       </Stage>
-      {choosing && <NewProject busy={busy} onFilm={() => (setChoosing(false), create())} go={go} onClose={() => setChoosing(false)} />}
+      {choosing && <NewProject busy={busy} onFilm={() => (setChoosing(false), create())} onAd={() => (setChoosing(false), create('ad'))} go={go} onClose={() => setChoosing(false)} />}
       <p className="lede">
         Turn an idea into a short film.
         <span className="lede-small dim">Say what it's about, get a script, cast your characters, see it as a storyboard, then film it shot by shot and watch it come together.</span>
@@ -348,7 +355,10 @@ export function ProjectsList({ notify, openProject, go }) {
         render={(p) => (
           <div key={p.id} className="proj-card" role="button" tabIndex={0} onClick={() => openProject(p.id)} onKeyDown={(e) => e.key === 'Enter' && openProject(p.id)}>
             <div className="proj-card-cover">{p.cover ? <img src={fileUrl(p.cover)} alt="" loading="lazy" /> : <span className="mono small dim">{p.aspect}</span>}</div>
-            <span className="proj-card-name">{p.name}</span>
+            <span className="proj-card-name">
+              {p.kind === 'ad' && <span className="proj-kind-badge mono">Commercial</span>}
+              {p.name}
+            </span>
             {p.logline && <span className="small dim proj-card-logline">{p.logline}</span>}
             <span className="proj-card-foot mono small">
               <span className="proj-step-pill">
@@ -416,7 +426,7 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
   const filmed = t.finished + t.pick
   // each tab says what was chosen there
   const status = {
-    idea: v.logline ? `${clock(v.targetSeconds)} · ${FORMATS.find(([a]) => a === v.aspect)?.[1] || v.aspect}` : '',
+    idea: v.logline ? `${clock(v.targetSeconds)} · ${v.kind === 'ad' ? PLATFORMS[adBrief(v.ad).platform].short : FORMATS.find(([a]) => a === v.aspect)?.[1] || v.aspect}` : '',
     story: v.scenes.length ? plural(v.scenes.length, 'scene') : '',
     cast: v.cast.length || v.locations.length ? [v.cast.length && `${v.cast.length} cast`, v.locations.length && plural(v.locations.length, 'place')].filter(Boolean).join(' · ') : '',
     board: t.shots ? plural(t.shots, 'panel') : '',
@@ -425,7 +435,7 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
   }
   return (
     <div className="project" ref={top}>
-      <Hero art="projects" help="project" back={{ label: 'All films', onClick: () => go('projects') }} kicker={`Short film · ${v.aspect} · ${t.shots ? `${clock(t.seconds)} planned · ` : ''}${clock(v.targetSeconds)} goal`}>
+      <Hero art="projects" help="project" back={{ label: 'All projects', onClick: () => go('projects') }} kicker={`${v.kind === 'ad' ? `Commercial · ${PLATFORMS[adBrief(v.ad).platform].name}` : 'Short film'} · ${v.aspect} · ${t.shots ? `${clock(t.seconds)} planned · ` : ''}${clock(v.targetSeconds)} goal`}>
         <input className="shot-name hero-title-input" value={v.name} aria-label="Film title" onChange={(e) => setV({ ...v, name: e.target.value })} onBlur={(e) => act(() => P().update(v.id, { name: e.target.value.trim() || 'Untitled film' }))} />
       </Hero>
       <nav className="wiz-steps" aria-label="Steps">
@@ -459,15 +469,15 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
           Show me everything
         </button>
       </div>
-      {v.step === 'idea' && <Idea key={`idea${everything}`} {...ctx} />}
+      {v.step === 'idea' && (v.kind === 'ad' ? <AdIdea key={`ad${everything}`} {...ctx} /> : <Idea key={`idea${everything}`} {...ctx} />)}
       {v.step === 'story' && <Story {...ctx} />}
       {v.step === 'cast' && <Cast key={`cast${everything}`} {...ctx} />}
       {v.step === 'board' && <Board {...ctx} mode="board" />}
       {v.step === 'film' && <Board {...ctx} mode="film" />}
       {v.step === 'watch' && <Watch {...ctx} />}
       {reopen && (
-        <StepPop title={REOPEN[reopen]} onClose={() => setReopen(null)} onWhole={() => (setReopen(null), setStep(reopen))}>
-          {reopen === 'idea' ? <Idea {...ctx} onDone={() => setReopen(null)} /> : <Cast {...ctx} onDone={() => setReopen(null)} />}
+        <StepPop title={(v.kind === 'ad' ? REOPEN_AD : REOPEN)[reopen]} onClose={() => setReopen(null)} onWhole={() => (setReopen(null), setStep(reopen))}>
+          {reopen === 'idea' ? v.kind === 'ad' ? <AdIdea {...ctx} onDone={() => setReopen(null)} /> : <Idea {...ctx} onDone={() => setReopen(null)} /> : <Cast {...ctx} onDone={() => setReopen(null)} />}
         </StepPop>
       )}
     </div>
@@ -496,6 +506,7 @@ function Foot({ back, next, label, disabled, hint, busy }) {
 
 // The steps a finished tab reopens as a pop-up, and its title
 const REOPEN = { idea: 'Your idea', cast: 'Cast and places' }
+const REOPEN_AD = { idea: 'Your product', cast: 'Cast, places and brand' }
 function StepPop({ title, onClose, onWhole, children }) {
   useEffect(() => {
     const key = (e) => e.key === 'Escape' && onClose()
@@ -595,6 +606,132 @@ function Idea({ v, act, setStep, everything, onDone }) {
   )
 }
 
+// A commercial's brief, one question per screen (wizard plan W2): what you're selling (with its pictures), what
+// people should do after, where it runs, how long. The product's line becomes the idea the writer reads.
+function AdIdea({ v, act, setStep, everything, onDone }) {
+  const a = adBrief(v.ad)
+  const [name, setName] = useState(a.product.name)
+  const [what, setWhat] = useState(a.product.what)
+  const [words, setWords] = useState(a.cta.words)
+  const [link, setLink] = useState(a.cta.link)
+  const saveAd = (ad, ok) => act(() => P().update(v.id, { ad }), ok)
+  const keepText = () => (name !== a.product.name || what !== a.product.what || words !== a.cta.words || link !== a.cta.link ? saveAd({ product: { name, what }, cta: { words, link } }) : null)
+  const addPictures = async () => {
+    const files = await window.ivstudio.files.pick('picture')
+    const list = (Array.isArray(files) ? files : files ? [files] : []).map((f) => f.path || f)
+    if (list.length) saveAd({ product: { pictures: [...a.product.pictures, ...list.filter((x) => !a.product.pictures.includes(x))].slice(0, 8) } })
+  }
+  const next = async () => {
+    await keepText()
+    if (onDone) onDone()
+    else setStep('story')
+  }
+  const parts = [
+    {
+      key: 'product',
+      icon: 'tag',
+      ready: !!name.trim() && !!what.trim(),
+      node: (
+        <>
+          <h2 className="wiz-q">What are you selling?</h2>
+          <input className="wiz-big-line" value={name} autoFocus={!everything} placeholder="Its name, e.g. Kiln Club" aria-label="Product name" onChange={(e) => setName(e.target.value)} onBlur={keepText} />
+          <textarea className="wiz-big" rows={2} value={what} placeholder="What it is, in a line: pottery classes for beginners in Leeds" aria-label="What it is" onChange={(e) => setWhat(e.target.value)} onBlur={keepText} />
+          <div className="ad-pictures">
+            {a.product.pictures.map((f) => (
+              <figure key={f} className="ad-picture">
+                <img src={fileUrl(f)} alt="" />
+                <button className="lora-chip-x" aria-label="Take this picture out" onClick={() => saveAd({ product: { pictures: a.product.pictures.filter((x) => x !== f) } })}>
+                  ×
+                </button>
+              </figure>
+            ))}
+            {a.product.pictures.length < 8 && (
+              <button type="button" className="ad-picture ad-picture-add" onClick={addPictures}>
+                <WizIcon name="tag" size={20} />
+                <span className="small">Add product photos</span>
+              </button>
+            )}
+          </div>
+          <p className="wiz-help">Real photos of the product keep it looking like itself in every shot. Only what you write here is said about it.</p>
+        </>
+      )
+    },
+    {
+      key: 'cta',
+      icon: 'pointer',
+      ready: !!words.trim() || !!link.trim(),
+      node: (
+        <>
+          <h2 className="wiz-q">What should people do after?</h2>
+          <div className="wiz-pills">
+            {Object.entries(CTAS).map(([id, c]) => (
+              <button key={id} className={a.cta.action === id ? 'on' : ''} onClick={() => (setWords(c.words || words), saveAd({ cta: { action: id, words: c.words || words } }))}>
+                {c.name}
+              </button>
+            ))}
+          </div>
+          <div className="ad-cta">
+            <input value={words} placeholder="The words, e.g. Book a class at" aria-label="Call to action words" onChange={(e) => setWords(e.target.value)} onBlur={keepText} />
+            <input value={link} placeholder="kilnclub.co.uk" aria-label="Link" onChange={(e) => setLink(e.target.value)} onBlur={keepText} />
+          </div>
+          {(words.trim() || link.trim()) && (
+            <p className="ad-cta-preview">
+              <span className="dim small">Said and shown at the end:</span> <b>{[words, link].filter((x) => x.trim()).join(' ')}</b>
+            </p>
+          )}
+        </>
+      )
+    },
+    {
+      key: 'where',
+      icon: 'screen',
+      node: (
+        <>
+          <h2 className="wiz-q">Where will it run?</h2>
+          <div className="wiz-choices ad-platforms">
+            {Object.entries(PLATFORMS).map(([id, pl], n) => (
+              <button key={id} className={`wiz-choice ${a.platform === id ? 'on' : ''}`} style={{ '--n': n }} onClick={() => saveAd({ platform: id })}>
+                {a.platform === id && (
+                  <span className="wiz-choice-check">
+                    <WizIcon name="check" size={16} />
+                  </span>
+                )}
+                <span className="wiz-frame-box">
+                  <span className={`wiz-frame ${pl.aspect === '16:9' ? '' : 'tall'}`} style={{ aspectRatio: ratio(pl.aspect) }} />
+                </span>
+                <span className="wiz-choice-name">{pl.name}</span>
+                <span className="small dim">{pl.sub}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )
+    },
+    {
+      key: 'long',
+      icon: 'clock',
+      node: (
+        <>
+          <h2 className="wiz-q">How long?</h2>
+          <div className="wiz-pills">
+            {AD_LENGTHS.map((sec) => (
+              <button key={sec} className={v.targetSeconds === sec ? 'on' : ''} onClick={() => act(() => P().update(v.id, { targetSeconds: sec }))}>
+                {sec} seconds
+              </button>
+            ))}
+          </div>
+          <p className="wiz-help">{v.targetSeconds <= 6 ? 'A bumper: one shot and the end card.' : v.targetSeconds <= 15 ? 'Three or four shots and the end card. The usual length for Reels and TikTok.' : 'Room for a small story, then the end card.'}</p>
+        </>
+      )
+    }
+  ]
+  return (
+    <section className="wiz-page">
+      <Asked parts={parts} done={next} doneLabel={onDone ? 'Done' : 'Next: the ad'} everything={everything && !onDone} hint={name.trim() && what.trim() ? '' : 'Say what you’re selling to go on.'} />
+    </section>
+  )
+}
+
 // ---------- 2 · Story ----------
 function Story({ v, act, notify, setStep }) {
   const [text, setText] = useState(v.script?.text || '')
@@ -634,12 +771,13 @@ function Story({ v, act, notify, setStep }) {
   }
   const lines = v.scenes.reduce((n, s) => n + s.elements.filter((e) => e.type === 'dialogue').length, 0)
   const input = <input ref={file} type="file" accept=".txt,.fountain,.text,.md" hidden onChange={pickFile} />
+  const ad = v.kind === 'ad'
   if (v.writing)
     return (
       <section className="wiz-page">
         <div className="wiz-working">
           <span className="wiz-spinner" aria-hidden="true" />
-          <h2 className="wiz-q">Writing your script…</h2>
+          <h2 className="wiz-q">{ad ? 'Writing your ad…' : 'Writing your script…'}</h2>
           <p className="wiz-help">The writer on this PC turns your idea into scenes and lines. It takes a minute or two.</p>
         </div>
       </section>
@@ -647,7 +785,7 @@ function Story({ v, act, notify, setStep }) {
   if (!editing)
     return (
       <section className="wiz-page">
-        <h2 className="wiz-q">How do you want to start the story?</h2>
+        <h2 className="wiz-q">{ad ? 'How do you want to start the ad?' : 'How do you want to start the story?'}</h2>
         <p className="wiz-help">Whichever you pick, you can read and change every word.</p>
         <div className="wiz-choices three">
           <button className="wiz-choice big" onClick={write}>
@@ -655,7 +793,7 @@ function Story({ v, act, notify, setStep }) {
               ✦
             </span>
             <span className="wiz-choice-name">Write it for me</span>
-            <span className="small dim">A first draft from your idea, about {LENGTHS.find(([s]) => s === v.targetSeconds)?.[1] || clock(v.targetSeconds)} long.</span>
+            <span className="small dim">{ad ? `Hook, moment, product, payoff, call to action: about ${v.targetSeconds} seconds, using only what you told us.` : `A first draft from your idea, about ${LENGTHS.find(([s]) => s === v.targetSeconds)?.[1] || clock(v.targetSeconds)} long.`}</span>
           </button>
           <button className="wiz-choice big" onClick={() => setEditing(true)}>
             <span className="wiz-choice-icon" aria-hidden="true">
@@ -678,8 +816,21 @@ function Story({ v, act, notify, setStep }) {
     )
   return (
     <section className="wiz-page">
+      {ad && v.script?.claims?.length > 0 && (
+        <div className="ad-claims" role="alert">
+          <WizIcon name="pointer" size={18} />
+          <span className="small">
+            The script says things you didn’t tell us: {v.script.claims.map((c) => `“${c.words}” (${c.what})`).join(', ')}. Take them out unless they’re true and you can stand behind them.
+          </span>
+        </div>
+      )}
+      {ad && ctaLine(v.ad) && (
+        <p className="small dim ad-cta-note">
+          Ends on: <b>{ctaLine(v.ad)}</b>
+        </p>
+      )}
       <div className="wiz-head">
-        <h2 className="wiz-q">Your story</h2>
+        <h2 className="wiz-q">{ad ? 'Your ad' : 'Your story'}</h2>
         <span className="wiz-tools">
           <ToolWriter tool="films" notify={notify} />
           <button className="link-btn mono small" onClick={write}>
@@ -1027,10 +1178,62 @@ function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
       )
     }
   ]
+  if (v.kind === 'ad') parts.push({ key: 'brand', icon: 'brand', node: <BrandKit v={v} act={act} /> })
   return (
     <section className="wiz-page">
       <Asked parts={parts} back={onDone ? undefined : () => setStep('story')} done={onDone || toBoard} doneLabel={onDone ? 'Done' : 'Next: the storyboard'} everything={everything && !onDone} />
     </section>
+  )
+}
+
+// A commercial's brand kit (wizard plan W2; Matthew: only commercials have one, each its own): the logo, two colours
+// and a font for the end card. The end card sets them as real text and the real logo, never generated lettering.
+const BRAND_FONTS = ['Inter', 'Montserrat', 'Poppins', 'Playfair Display', 'Bebas Neue', 'DM Sans', 'Georgia']
+function BrandKit({ v, act }) {
+  const b = adBrief(v.ad).brand
+  const saveBrand = (brand, ok) => act(() => P().update(v.id, { ad: { brand } }), ok)
+  const pickLogo = async () => {
+    const files = await window.ivstudio.files.pick('picture')
+    const f = (Array.isArray(files) ? files : files ? [files] : []).map((x) => x.path || x)[0]
+    if (f) saveBrand({ logo: f }, 'Your logo is saved for the end card.')
+  }
+  const colors = [b.colors[0] || '#f44859', b.colors[1] || '#f4ecdc']
+  const setColor = (i, c) => saveBrand({ colors: colors.map((x, j) => (j === i ? c : x)) })
+  const cta = ctaLine(v.ad)
+  return (
+    <>
+      <h2 className="wiz-q">Your brand</h2>
+      <p className="wiz-help">For the end card: your logo, your colours and the call to action, set as real text.</p>
+      <div className="brand-kit">
+        <div className="brand-fields">
+          <button type="button" className="brand-logo" onClick={pickLogo}>
+            {b.logo ? <img src={fileUrl(b.logo)} alt="Your logo" /> : <span className="small">+ Your logo</span>}
+          </button>
+          <div className="brand-colors">
+            {colors.map((c, i) => (
+              <label key={i} className="brand-color">
+                <input type="color" value={c} aria-label={i ? 'Second colour' : 'Main colour'} onChange={(e) => setColor(i, e.target.value)} />
+                <span className="mono small">{c}</span>
+              </label>
+            ))}
+          </div>
+          <label className="brand-font">
+            <span className="dim small">Font</span>
+            <select value={b.font || 'Inter'} onChange={(e) => saveBrand({ font: e.target.value })} aria-label="Font">
+              {BRAND_FONTS.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className={`brand-card ${v.aspect === '16:9' ? 'wide' : v.aspect === '1:1' ? 'square' : 'tall'}`} style={{ '--c1': colors[0], '--c2': colors[1], fontFamily: `${b.font || 'Inter'}, sans-serif` }} aria-label="The end card, as it will look">
+          {b.logo ? <img src={fileUrl(b.logo)} alt="" /> : <span className="brand-card-name">{adBrief(v.ad).product.name || 'Your brand'}</span>}
+          {cta && <span className="brand-card-cta">{cta}</span>}
+        </div>
+      </div>
+    </>
   )
 }
 
