@@ -25,6 +25,7 @@ import { askWriter, continuityCheck, writerSees, coverageRules, promptVariants, 
 import { parseScript, sceneText } from './screenplay.js'
 import { applyOps } from './timeline.js'
 import { canUse, NAMES, PAID, promptTarget, shotVideo } from './filmmodels.js'
+import { referenceLabels, writeSeedance } from './seedwriter.js'
 
 const now = () => new Date().toISOString()
 const id6 = () => randomUUID().slice(0, 6)
@@ -512,6 +513,7 @@ export class Productions {
     this.onChange = onChange
     this.model = model // the local model, for scripts and storyboard plans
     this.writer = writer // the prompt writer chosen in Settings ({ engine, model }), for each shot's H3 prompt
+    this.seedWriter = writeSeedance // MAGI-2 and Seedance shots' writer (seedwriter.js); tests put a stand-in here
     this.running = new Map() // production id -> breakdown promise
     this.writing = new Set() // production ids whose script is being written
     this.filming = new Map() // production id -> { speaking: shot id or null, waiting: Set of shot ids } while lines are said
@@ -928,14 +930,47 @@ export class Productions {
       .join(' ')
     const ch = this.character(sh.character)
     const w = this.writer()
+    // a MAGI-2 or Seedance 2.5 shot: written in that model's own way (seedwriter.js: Seedance's bundled guide, or
+    // MAGI-2's rules), with the character's face and the place's picture as named references. Which pictures, in which
+    // order, is kept with the prompt (promptRefs), so filming attaches exactly those.
+    const target = promptTarget(p, sh)
+    if (PAID.includes(target)) {
+      const loc = p.locations.find((l) => l.name.toLowerCase() === (sc.location || '').toLowerCase())
+      const place = placePicture(loc, sh)
+      const media = place && fs.existsSync(place) ? [{ kind: 'picture', file: place }] : []
+      const face = ch ? this.facePicture(ch) : null
+      const voiceLine = sh.voiceLine?.file && fs.existsSync(sh.voiceLine.file) ? sh.voiceLine.file : null
+      const mode = media.length || face || voiceLine ? 'reference' : 'text'
+      const refs = referenceLabels({ mode, media, face, character: ch, voiceLine }).map((l) => (l.what === "the person's picture" && l.file === place ? { ...l, what: `the place: ${loc?.name || 'where it happens'}` } : l))
+      const engine = isHarness(w.engine) ? w.engine : 'local'
+      const said = await this.seedWriter({
+        engine,
+        model: engine === 'local' ? this.model() : w.model,
+        idea: idea.replace(' It is one continuous take with no cuts: write a single [Shot 1].', target === 'magi2' ? ' It is one continuous take with no cuts.' : ' It is one shot: one continuous take unless the action says to cut.') + (place ? ` The place's picture shows ${loc?.name || 'where it happens'}.` : ''),
+        mode,
+        seconds: Math.max(4, sh.seconds),
+        character: ch,
+        face,
+        media,
+        voiceLine,
+        resourcesDir: this.studio().resourcesDir,
+        cpu: engine === 'local' ? await this.studio().gpuBusy().catch(() => false) : false,
+        target
+      })
+      this.patch(id, (q) => {
+        const t = q.scenes.find((s) => s.id === sceneId)?.shots.find((s) => s.id === shotId)
+        if (t) (remember(t, 'written again'), (t.prompt = said), (t.promptFor = target), (t.promptRefs = refs.map(({ tag, kind, what, file }) => ({ tag, kind, what, file }))), delete t.outfitStale)
+      })
+      return said
+    }
     // an LTX 2.5 shot (the film's model, or the shot's own pick): one plain paragraph in LTX's style, opening on the
     // shot's sketch when it has one (ltx.js)
-    if (promptTarget(p, sh) === LTX) {
+    if (target === LTX) {
       const sketch = sh.sketch && !sh.sketchStale && fs.existsSync(sh.sketch) ? sh.sketch : null
       const said = await writeLtx({ writer: w, idea: idea.replace(' It is one continuous take with no cuts: write a single [Shot 1].', ' It is one continuous take with no cuts.'), mode: sketch ? 'frames' : 'text', seconds: sh.seconds, frames: sketch ? [sketch] : [], cpu: cpu ?? (await this.studio().gpuBusy().catch(() => false)) })
       this.patch(id, (q) => {
         const t = q.scenes.find((s) => s.id === sceneId)?.shots.find((s) => s.id === shotId)
-        if (t) (remember(t, 'written again'), (t.prompt = said), (t.promptFor = LTX), delete t.outfitStale)
+        if (t) (remember(t, 'written again'), (t.prompt = said), (t.promptFor = LTX), delete t.promptRefs, delete t.outfitStale)
       })
       return said
     }
@@ -946,7 +981,7 @@ export class Productions {
     const prompt = oneTake(withLine(written, ch && first(ch.name) === first(sh.speaker) ? '{char}' : sh.speaker, sh.line))
     this.patch(id, (q) => {
       const t = q.scenes.find((s) => s.id === sceneId)?.shots.find((s) => s.id === shotId)
-      if (t) (remember(t, 'written again'), (t.prompt = prompt), (t.promptFor = 'h3'), delete t.outfitStale)
+      if (t) (remember(t, 'written again'), (t.prompt = prompt), (t.promptFor = 'h3'), delete t.promptRefs, delete t.outfitStale)
     })
     return prompt
   }

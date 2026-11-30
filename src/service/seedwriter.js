@@ -35,6 +35,19 @@ export const CORE_RULES = `Seedance 2.5 executes what is written, literally. Und
 - Hold consistency: number of people, clothing, who holds what, screen direction. Keep each subject one continuous instance.
 - Control cutting: say "one continuous take" or name each cut. End with what you don't want, e.g. "No subtitles, no on-screen text, no background music."`
 
+// MAGI-2 (Sand AI) has no published prompt guide (searched 2026-11-30: only MAGI-1 and third-party pages). These are
+// IV Studio's own rules from what MAGI-2 is and did for us: it makes video chunk after chunk as one continuous take,
+// it read @image1 naming in a real take (2026-11-27), and its takes are final as they are. Plain sentences, the action
+// in the order it happens, the camera move named, the light and the sound; no cuts and no stage timings.
+export const MAGI_RULES = `MAGI-2 makes one continuous take, moving forward in time. Write it the way it plays.
+- Plain sentences, no field names, no timestamps, no cuts: one camera, one unbroken take from first frame to last.
+- Order: who and where (one sentence), then the action as it happens ("first…, then…, finally…", each beat a visible change), then the camera move named plainly ("slow push in", "the camera tracks beside her at waist height"), then the light, then the sound.
+- Physical, continuous motion reads best: weight, speed, direction, what touches what. Translate feelings into visible cues.
+- Every attached reference gets one line giving its role AND an exclusion, e.g. "@image1 is Mara's face and hair. Do not use the image background." Bind each person and place to its own reference.
+- Spoken lines: the speaker, then the words in double quotes. Short, at most one or two per take.
+- Keep people, clothing, props and screen direction the same from start to end.
+- End with what you don't want, e.g. "No cuts, no subtitles, no on-screen text."`
+
 const MODE_RULES = {
   text: 'Text to video: no references unless listed below. Describe the people fully (age, build, hair, clothes).',
   reference: 'Reference to video: a NEW scene. A person’s picture gives the person, not their background; the idea gives the place unless a picture of a place is given for it.',
@@ -70,11 +83,13 @@ export function referenceLabels({ mode, media = [], face = null, character = nul
   return out
 }
 
-export function seedanceSystem({ mode = 'text', seconds = 5, character = null, labels = [], full = null }) {
+// target: 'seedance' (ByteDance Seedance 2.5, with its bundled guide) or 'magi2' (Sand AI MAGI-2, MAGI_RULES)
+export function seedanceSystem({ mode = 'text', seconds = 5, character = null, labels = [], full = null, target = 'seedance' }) {
   const who = character?.name?.split(/\s+/)[0]
+  const magi = target === 'magi2'
   return [
-    'You write prompts for ByteDance Seedance 2.5 video generation. Answer with JSON: { direction, prompt }.',
-    full ? `IV Studio's Seedance 2.5 guide (follow it; write references as @image1, @video1, @audio1, not "@Image 1"):\n\n${full}` : CORE_RULES,
+    magi ? 'You write prompts for Sand AI MAGI-2 video generation. Answer with JSON: { direction, prompt }.' : 'You write prompts for ByteDance Seedance 2.5 video generation. Answer with JSON: { direction, prompt }.',
+    magi ? MAGI_RULES : full ? `IV Studio's Seedance 2.5 guide (follow it; write references as @image1, @video1, @audio1, not "@Image 1"):\n\n${full}` : CORE_RULES,
     `This shot: ${seconds} seconds. ${MODE_RULES[mode] || MODE_RULES.text} Size and length are set outside the prompt: don't write them.`,
     labels.length ? `Attached references, in order (name each one in the prompt with its role and exclusion):\n${labels.map((l) => `${l.tag}: ${l.what}`).join('\n')}` : 'No references are attached: do not write @image, @video or @audio.',
     who ? `The character is ${who}: write their name, never "{char}". ${labels.some((l) => /face/.test(l.what)) ? 'Their face comes from their reference; describe their clothes and actions, not their face.' : ''}` : '',
@@ -104,13 +119,13 @@ const parse = (text) => {
   }
 }
 
-// { engine: local | claude | codex, model, idea, mode, seconds, character, face, media, voiceLine, resourcesDir, cpu }
-// -> the prompt. One more try when the checker finds an error in the first draft.
-export async function writeSeedance({ engine = 'local', model, idea, mode = 'text', seconds = 5, character = null, face = null, media = [], voiceLine = null, resourcesDir, cpu = false }) {
+// { engine: local | claude | codex, model, idea, mode, seconds, character, face, media, voiceLine, resourcesDir, cpu,
+// target: seedance | magi2 } -> the prompt. One more try when the checker finds an error in the first draft.
+export async function writeSeedance({ engine = 'local', model, idea, mode = 'text', seconds = 5, character = null, face = null, media = [], voiceLine = null, resourcesDir, cpu = false, target = 'seedance' }) {
   if (!idea?.trim()) throw new Error('Describe the idea first.')
   const labels = referenceLabels({ mode, media, face, character, voiceLine })
-  const full = engine === 'local' ? null : loadSeedanceGuide(resourcesDir)
-  const system = seedanceSystem({ mode, seconds, character, labels, full })
+  const full = engine === 'local' || target === 'magi2' ? null : loadSeedanceGuide(resourcesDir)
+  const system = seedanceSystem({ mode, seconds, character, labels, full, target })
   const pictures = await shown(labels)
   const look = pictures.length ? `\n\nThe images ${engine === 'claude' ? 'in your working folder' : 'attached'} show the references, in this order:\n${pictures.map((p, i) => `Image ${i + 1}: ${p.label}`).join('\n')}\nWrite what you actually see (people, clothes, objects, place) into their reference lines.${engine === 'claude' ? ' Open each with the Read tool first.' : ''}` : ''
   const user = `Idea: ${idea.replace(/\{char\}/g, character?.name?.split(/\s+/)[0] || 'the person')}${look}\n\nAnswer with the JSON object only.`

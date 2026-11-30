@@ -1415,11 +1415,11 @@ export class Studio {
     // a Seedance 2.5 shot: its own guide and reference names (seedwriter.js); Context IR is H3's own rewriter
     // an LTX 2.5 shot: one plain paragraph in LTX's own style (ltx.js)
     if (request.engine === LTX) return writeLtx({ writer: { engine: engine === 'contextir' ? 'local' : engine, model: engine === 'contextir' ? undefined : model }, idea, mode, seconds, frames: mode === 'frames' ? media.map((m) => m.file || m.path).filter(Boolean) : [], cpu: engine === 'local' && (await this.gpuBusy()) })
-    // a MAGI-2 shot (magi.js) takes the same plain sentences and @image1 references, so it uses Seedance's writer for now
+    // a MAGI-2 shot (magi.js) takes plain sentences and @image1 references too: the same writer with MAGI-2's own rules
     if (request.engine === SEEDANCE || request.engine === MAGI) {
       const character = charId === 'none' ? null : this.characters().find((c) => c.id === charId) || null
       const files = media.map((m) => ({ kind: m.kind, file: m.file || m.path }))
-      return writeSeedance({ engine: engine === 'contextir' ? 'local' : engine, model: engine === 'contextir' ? undefined : model, idea, mode, seconds, character, face: character ? this.facePicture(character, this.resourcesDir) : null, media: files, voiceLine: request.voiceLine || null, resourcesDir: this.resourcesDir, cpu: engine === 'local' && (await this.gpuBusy()) })
+      return writeSeedance({ engine: engine === 'contextir' ? 'local' : engine, model: engine === 'contextir' ? undefined : model, idea, mode, seconds, character, face: character ? this.facePicture(character, this.resourcesDir) : null, media: files, voiceLine: request.voiceLine || null, resourcesDir: this.resourcesDir, cpu: engine === 'local' && (await this.gpuBusy()), target: request.engine === MAGI ? 'magi2' : 'seedance' })
     }
     const character = charId === 'none' ? null : this.characters().find((c) => c.id === charId) || null
     const files = media.map((m) => ({ kind: m.kind, file: m.file || m.path }))

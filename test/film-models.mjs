@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { applySuggestions, canUse, estimate, filmMix, costWords, promptTarget, shotVideo, signals, suggest } from '../src/service/filmmodels.js'
 import { Productions } from '../src/service/productions.js'
+import { CORE_RULES, MAGI_RULES, seedanceSystem } from '../src/service/seedwriter.js'
 
 let n = 0
 let failed = 0
@@ -120,7 +121,7 @@ await ok('a shot’s model, the model its prompt is written for, and the film’
   const [a, b, c] = f.scenes[0].shots
   assert.deepEqual(shotVideo(f, a), { engine: 'h3', payer: null, by: 'film' })
   assert.deepEqual(shotVideo(f, b), { engine: 'magi2', payer: 'comfy', by: 'person' })
-  assert.equal(promptTarget(f, b), 'h3', 'a paid pick keeps an H3 prompt until its writer (F2)')
+  assert.equal(promptTarget(f, b), 'magi2', 'a paid pick is written in its own model’s way (F2)')
   assert.equal(promptTarget(f, c), 'ltx')
   assert.deepEqual(filmMix(f), { counts: { h3: 1, magi2: 1, ltx: 1 }, cost: { comfyUsd: 0.572 } })
   assert.equal(costWords({ comfyUsd: 0.572, hfCredits: 35 }), 'about $0.57 of Comfy credits + about 35 Higgsfield credits')
@@ -200,6 +201,66 @@ await ok('a shot keeps its own cinematography, and its prompt is written with it
   assert.match(src, /Cinematography for this shot: \$\{sh\.setups\.map/)
   const ui = fs.readFileSync(new URL('../src/renderer/src/components/Projects.jsx', import.meta.url), 'utf8')
   assert.match(ui, /<CinemaPicker value=\{sh\.setups \|\| \[\]\}/)
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+await ok('each model has its own prompt rules: Seedance its guide, MAGI-2 one continuous take', () => {
+  const sd = seedanceSystem({ seconds: 5 })
+  assert.match(sd, /^You write prompts for ByteDance Seedance 2\.5/)
+  assert.ok(sd.includes(CORE_RULES))
+  const mg = seedanceSystem({ seconds: 5, target: 'magi2', full: 'the Seedance guide' })
+  assert.match(mg, /^You write prompts for Sand AI MAGI-2/)
+  assert.ok(mg.includes(MAGI_RULES) && !mg.includes('the Seedance guide') && !mg.includes(CORE_RULES), 'never the Seedance guide')
+  assert.match(MAGI_RULES, /no timestamps, no cuts: one camera, one unbroken take/)
+  // Create's MAGI-2 shots get MAGI-2's rules too
+  assert.match(fs.readFileSync(new URL('../src/service/studio.js', import.meta.url), 'utf8'), /target: request\.engine === MAGI \? 'magi2' : 'seedance'/)
+})
+
+await ok('a film shot picked for Seedance or MAGI-2 is written for that model, with the face and place named, and the pictures kept', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'iv-film-f2-'))
+  const face = path.join(dir, 'tess.jpg')
+  const room = path.join(dir, 'studio.jpg')
+  fs.writeFileSync(face, 'jpg')
+  fs.writeFileSync(room, 'jpg')
+  const tess = { id: 'tess', name: 'Tess Marlow', picture: face }
+  const studio = { characters: () => [tess], listJobs: () => [], gpuBusy: async () => false, resourcesDir: dir }
+  const asked = []
+  const films = new Productions({ dataDir: dir, studio: () => studio, writer: () => ({ engine: 'claude', model: 'opus' }) })
+  films.seedWriter = async (a) => (asked.push(a), `${a.target} prompt: @image1 is the place. @image2 is Tess's face.`)
+  let p = films.create({ name: 'First bowl', script: 'INT. POTTERY STUDIO - DAY\n\nTess works the wheel.\n' })
+  p = films.update(p.id, { cast: [{ characterId: 'tess', as: 'Tess', outfit: 'a navy sweatshirt under a rust-orange apron' }], locations: [{ name: 'Pottery studio', description: 'Brick walls, shelves of bowls.', pictures: [room] }] })
+  const sc = p.scenes[0]
+  p = films.editShot(p.id, sc.id, null, { add: true, action: 'Close-up: gloved hands lift a glowing bowl. Cut to Tess laughing.', camera: 'The camera arcs round to her face', characters: ['Tess'], character: 'tess', seconds: 3, prompt: 'an H3 prompt' })
+  const id = p.scenes[0].shots[0].id
+  // 3 s is too short for Seedance: pick it at 5 s
+  films.editShot(p.id, sc.id, id, { seconds: 5 })
+  p = films.editShot(p.id, sc.id, id, { video: { engine: 'seedance', payer: 'plan' } })
+  assert.equal(films.writtenForOther(p, p.scenes[0].shots[0]), true, 'its H3 prompt now needs writing for Seedance')
+  const said = await films.writeShotPrompt(p.id, sc.id, id)
+  assert.equal(said, "seedance prompt: @image1 is the place. @image2 is Tess's face.")
+  const a = asked[0]
+  assert.equal(a.target, 'seedance')
+  assert.equal(a.engine, 'claude')
+  assert.equal(a.model, 'opus')
+  assert.equal(a.mode, 'reference')
+  assert.equal(a.seconds, 5)
+  assert.equal(a.face, face)
+  assert.deepEqual(a.media, [{ kind: 'picture', file: room }])
+  assert.match(a.idea, /Tess wears a navy sweatshirt under a rust-orange apron, exactly the same as in every other shot/)
+  assert.match(a.idea, /It is one shot: one continuous take unless the action says to cut\./)
+  assert.doesNotMatch(a.idea, /\[Shot 1\]/)
+  let sh = films.get(p.id).scenes[0].shots[0]
+  assert.equal(sh.promptFor, 'seedance')
+  assert.deepEqual(sh.promptRefs.map((r) => [r.tag, r.what]), [['@image1', 'the place: Pottery studio'], ['@image2', "Tess's face (a portrait of them)"]])
+  assert.equal(films.writtenForOther(films.get(p.id), sh), false)
+  assert.equal(sh.history[0].prompt, 'an H3 prompt', 'the H3 prompt is kept in its history')
+  // MAGI-2: its own rules, one continuous take
+  films.editShot(p.id, sc.id, id, { video: { engine: 'magi2', payer: 'plan' } })
+  await films.writeShotPrompt(p.id, sc.id, id)
+  assert.equal(asked[1].target, 'magi2')
+  assert.match(asked[1].idea, /It is one continuous take with no cuts\./)
+  sh = films.get(p.id).scenes[0].shots[0]
+  assert.equal(sh.promptFor, 'magi2')
   fs.rmSync(dir, { recursive: true, force: true })
 })
 

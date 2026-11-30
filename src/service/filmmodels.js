@@ -38,11 +38,8 @@ export function shotVideo(film, sh) {
   if (e && NAMES[e]) return { engine: e, payer: PAID.includes(e) ? sh.video.payer || null : null, by: sh.video.by || 'person' }
   return { engine: film?.settings?.video === 'ltx' ? 'ltx' : 'h3', payer: null, by: 'film' }
 }
-// The model its prompt is written for: its own free model; a paid pick keeps an H3 prompt until its writer (phase F2).
-export const promptTarget = (film, sh) => {
-  const { engine } = shotVideo(film, sh)
-  return FREE.includes(engine) ? engine : 'h3'
-}
+// The model its prompt is written for: its own (phase F2, Matthew: "each model has to have different prompts").
+export const promptTarget = (film, sh) => shotVideo(film, sh).engine
 
 // About what one take costs: { credits } or { usd }, or null for a free model.
 export function estimate(engine, payer, seconds = 5, takes = 1) {

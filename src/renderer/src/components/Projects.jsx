@@ -1012,6 +1012,9 @@ function FilmModels({ v, act, ready }) {
     await act(() => P().setVideos(v.id, picks), 'Every shot is on the film’s model again.')
   }
   const any = v.scenes.some((sc) => sc.shots.some((sh) => sh.video))
+  // shots whose prompt was written for another model than they're picked for: each model gets its own prompt
+  const stale = v.scenes.flatMap((sc) => sc.shots).filter((sh) => String(sh.prompt || '').trim() && (sh.promptFor || 'h3') !== promptTarget(v, sh))
+  const [writing, setWriting] = useState(false)
   return (
     <div className="wiz-models">
       <span className="small">
@@ -1025,6 +1028,14 @@ function FilmModels({ v, act, ready }) {
         <button className="link-btn mono small" title="Every shot goes back to the film’s own model" onClick={reset}>
           All on the film’s model
         </button>
+      )}
+      {stale.length > 0 && (
+        <span className="small wiz-models-stale">
+          {stale.length === 1 ? 'One prompt is' : `${stale.length} prompts are`} written for another model.{' '}
+          <button className="link-btn mono small" disabled={writing} onClick={async () => (setWriting(true), await act(() => P().rewriteOutfitShots(v.id), (r) => (r && r.rewritten < r.of ? `Wrote ${r.rewritten} of ${r.of}. The writer couldn’t do the rest: check Settings → Prompt writer, then try again.` : `${plural(r?.rewritten ?? stale.length, 'prompt')} written for ${r?.rewritten === 1 ? 'its' : 'their'} model.`)), setWriting(false))}>
+            {writing ? 'Writing…' : 'Write them for their model'}
+          </button>
+        </span>
       )}
       {held?.length > 0 && (
         <span className="small wiz-models-held">

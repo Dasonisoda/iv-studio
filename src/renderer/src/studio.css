@@ -17388,6 +17388,10 @@ html.chat-window body {
   padding: 10px 12px;
   border: 1px solid var(--line);
 }
+.wiz-models-stale {
+  flex-basis: 100%;
+  color: var(--paper);
+}
 .wiz-models-held {
   flex-basis: 100%;
   color: #f2c46d;
