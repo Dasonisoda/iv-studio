@@ -14,6 +14,7 @@ import { findBeats } from './reel.js'
 import { applyOps } from './timeline.js'
 import { resolveFrames } from './plan.js'
 import { handleOf } from './cast.js'
+import { NAMES, PAID, sceneCanUse } from './filmmodels.js'
 
 export const MV_MAX = 15 // H3's longest shot, s
 export const MV_MIN = 2 // a shorter scene is merged into its neighbour
@@ -139,7 +140,9 @@ function mergeShort(scenes, max) {
 }
 
 // refs: ids of the music video's references (people, products, places, things) that appear in the scene
-export const blankScene = (s) => ({ id: s.id || newId(), start: s.start, end: s.end, part: s.part || '', prompt: s.prompt || '', cast: s.cast || null, sings: s.sings ?? true, media: s.media || [], refs: (s.refs || []).slice(0, MV_SCENE_REFS) })
+// video: the scene's own model ({ engine, payer, by }, filmmodels.js; none: MiniMax H3); promptFor: the model its prompt
+// was written for
+export const blankScene = (s) => ({ id: s.id || newId(), start: s.start, end: s.end, part: s.part || '', prompt: s.prompt || '', cast: s.cast || null, sings: s.sings ?? true, media: s.media || [], refs: (s.refs || []).slice(0, MV_SCENE_REFS), ...(s.video?.engine ? { video: s.video } : {}), ...(s.promptFor ? { promptFor: s.promptFor } : {}) })
 
 // Problems with a scene list, or [] when it's sound: covers 0..duration, no gaps, each MV_MIN..max seconds.
 export function scenesProblems(scenes, duration, max = MV_MAX) {
@@ -307,7 +310,7 @@ export class MusicVideos {
       .map((f) => readJson(path.join(this.dir, f), null))
       .filter(Boolean)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .map((m) => ({ id: m.id, name: m.name, song: m.song?.name || null, seconds: m.song?.duration || 0, scenes: m.scenes.length, updatedAt: m.updatedAt }))
+      .map((m) => ({ id: m.id, kind: 'mv', name: m.name, idea: m.idea || '', aspect: m.aspect, song: m.song?.name || null, seconds: m.song?.duration || 0, scenes: m.scenes.length, updatedAt: m.updatedAt }))
   }
   get(id) {
     const m = readJson(this.file(id), null)
@@ -373,7 +376,18 @@ export class MusicVideos {
     else if (op === 'set') {
       if (!m.scenes[i]) throw new Error(`No scene ${i + 1}.`)
       if ('refs' in fields) fields.refs = [...new Set(fields.refs || [])].filter((r) => (m.refs || []).some((x) => x.id === r))
-      const allowed = ['prompt', 'cast', 'sings', 'media', 'refs']
+      // "Filmed with": a model the scene can use (filmmodels.js), or null for MiniMax H3; a pick it can't use says why
+      if ('video' in fields) {
+        const want = fields.video
+        if (!want?.engine || want.engine === 'h3' && !want.by) fields.video = want?.engine === 'h3' ? { engine: 'h3', payer: null, by: 'person' } : null
+        else {
+          const ok = sceneCanUse(m.scenes[i], want.engine, want.payer || null)
+          if (!ok.ok) throw new Error(ok.why)
+          fields.video = { engine: want.engine, payer: PAID.includes(want.engine) ? want.payer || null : null, by: want.by === 'suggestion' ? 'suggestion' : 'person' }
+        }
+        if (!fields.video) delete m.scenes[i].video
+      }
+      const allowed = ['prompt', 'cast', 'sings', 'media', 'refs', 'video']
       m.scenes[i] = blankScene({ ...m.scenes[i], ...Object.fromEntries(allowed.filter((k) => k in fields).map((k) => [k, fields[k]])) })
     } else throw new Error('op must be split, merge, move, cut or set.')
     return this.write(m)
@@ -459,6 +473,7 @@ export class MusicVideos {
     const scene = m.scenes[i]
     if (!scene) throw new Error(`No scene ${i + 1}.`)
     if (!scene.prompt.trim()) throw new Error(`Scene ${i + 1} has no prompt yet. Write one, or press Write.`)
+    if (PAID.includes(scene.video?.engine)) throw new Error(`Scene ${i + 1} is picked for ${NAMES[scene.video.engine]}: paid scenes film through the queue in a later build. Pick MiniMax H3 to film it now.`)
     if (!m.projectId) m.projectId = this.studio.createProject(`${m.name} (music video)`, null, null, 'musicvideo').id
     const who = sceneWho(m, scene)
     const voiceLine = await this.sceneAudio(m, scene)
@@ -497,6 +512,7 @@ export class MusicVideos {
       if (!s.prompt.trim()) skipped.push({ index: i, why: 'no prompt' })
       else if (s.state.fresh) skipped.push({ index: i, why: 'already finished' })
       else if (s.state.busy) skipped.push({ index: i, why: 'rendering' })
+      else if (PAID.includes(s.video?.engine)) skipped.push({ index: i, why: 'a paid model: films through the queue soon' })
       else started.push({ index: i, jobId: (await this.hunt(id, i, opts)).id })
     }
     return { started, skipped }
@@ -525,11 +541,15 @@ export class MusicVideos {
     for (const [i, scene] of m.scenes.entries()) {
       if (only ? !only.includes(i) : scene.prompt.trim() && !overwrite) continue
       const who = sceneWho(m, scene)
-      const prompt = await write({ idea: sceneBrief(m, scene, i, chars), mode: 'text', seconds: Math.min(MV_MAX, round3(scene.end - scene.start)), aspect: m.aspect, character: who.lead?.character || 'none', ...(who.others.length ? { with: who.others.map((c) => c.character) } : {}) })
+      // each scene's prompt is written for its own model (Matthew: each model gets its own prompts); MiniMax H3 by default
+      const target = scene.video?.engine || 'h3'
+      const seconds = Math.min(MV_MAX, round3(scene.end - scene.start))
+      const prompt = await write({ idea: sceneBrief(m, scene, i, chars), mode: 'text', seconds: PAID.includes(target) ? Math.max(4, seconds) : seconds, aspect: m.aspect, character: who.lead?.character || 'none', ...(who.others.length ? { with: who.others.map((c) => c.character) } : {}), ...(target !== 'h3' ? { engine: target, ...(scene.video?.payer ? { payer: scene.video.payer } : {}) } : {}) })
       const fresh = this.get(id)
       const at = fresh.scenes.findIndex((s) => s.id === scene.id)
       if (at < 0) continue
       fresh.scenes[at].prompt = String(prompt || '').trim()
+      fresh.scenes[at].promptFor = target
       this.write(fresh)
       written.push(i)
     }

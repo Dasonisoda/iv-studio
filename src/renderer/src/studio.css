@@ -18577,6 +18577,8 @@ html.chat-window body {
   display: grid;
   gap: 4px;
   margin-right: auto;
+  flex: 1 1 160px;
+  min-width: 0;
 }
 .mv-scene2-title h2 {
   margin: 0;
@@ -21576,4 +21578,156 @@ html.chat-window body {
   .ad-site .btn {
     flex: 1 1 100%;
   }
+}
+
+/* music video builder: the guide, and each scene's model (the shared cards: .shot-models) */
+.mv-guide-start {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 22px;
+  font-size: 16px;
+}
+.mv-quick {
+  margin-top: 10px;
+}
+.mv-quick > summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.mv-guide {
+  width: min(720px, 100%);
+}
+.mv-guide-songs {
+  display: grid;
+  gap: 8px;
+}
+.mv-guide-song {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 8px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--ink-2);
+  color: var(--paper);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  animation: shot-step-fwd 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(var(--n, 0) * 45ms);
+  transition: border-color 0.2s, transform 0.2s;
+}
+.mv-guide-song span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mv-guide-song:hover {
+  transform: translateY(-2px);
+}
+.mv-guide-song.on {
+  border-color: var(--red);
+  background: rgba(var(--accent-rgb), 0.12);
+}
+.mv-guide-song.add {
+  border-style: dashed;
+  color: var(--paper-dim);
+}
+.mv-guide-cast {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.mv-guide-person {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  animation: shot-step-fwd 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(var(--n, 0) * 45ms);
+}
+.mv-guide-face {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  border: 2px solid var(--line-strong);
+  background: var(--ink-2);
+  overflow: visible;
+  cursor: pointer;
+  padding: 0;
+  transition: border-color 0.2s, transform 0.2s;
+}
+.mv-guide-face img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.mv-guide-face .wiz-choice-check {
+  top: -4px;
+  right: -4px;
+}
+.mv-guide-person.on .mv-guide-face {
+  border-color: var(--red);
+  transform: scale(1.04);
+}
+.mv-model {
+  margin: 4px 0 10px;
+}
+.mv-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.mv-model-badge {
+  position: static;
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  font-size: 10px;
+  vertical-align: 1px;
+}
+.rm .mv-guide-song,
+.rm .mv-guide-person {
+  animation: none;
+}
+.rm .mv-guide-song,
+.rm .mv-guide-face {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mv-guide-song,
+  .mv-guide-person {
+    animation: none;
+  }
+  .mv-guide-song,
+  .mv-guide-face {
+    transition: none;
+  }
+}
+@media (max-width: 700px) {
+  .mv-quick > summary,
+  .mv-guide-face,
+  .mv-sings {
+    min-height: 44px;
+  }
+}
+
+.proj-kind-badge.mv {
+  border-color: rgba(110, 231, 168, 0.5);
+  color: #6ee7a8;
+}
+.proj-card-icon {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--red-hi);
+  background: radial-gradient(80% 80% at 50% 40%, rgba(var(--accent-rgb), 0.2), transparent 70%);
 }

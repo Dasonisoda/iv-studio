@@ -206,7 +206,7 @@ const SORT_FILMS = [
 const KINDS = [
   { id: 'film', name: 'Short film', sub: 'An idea or a script, scene by scene.', icon: 'film' },
   { id: 'ad', name: 'Commercial', sub: 'Your product, your message, a call to action.', icon: 'ad' },
-  { id: 'mv', name: 'Music video', sub: 'A song, cut into scenes on the beat.', icon: 'music', soon: 'Opens the music video maker. It moves in here soon.', action: 'Pick a song' }
+  { id: 'mv', name: 'Music video', sub: 'A song, cut into scenes on the beat.', icon: 'music', action: 'Pick a song' }
 ]
 function NewProject({ busy, onFilm, onAd, go, onClose }) {
   useEffect(() => {
@@ -214,7 +214,7 @@ function NewProject({ busy, onFilm, onAd, go, onClose }) {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [])
-  const pick = (k) => (k.id === 'film' ? onFilm() : k.id === 'ad' ? onAd() : (onClose(), go('musicvideo')))
+  const pick = (k) => (k.id === 'film' ? onFilm() : k.id === 'ad' ? onAd() : (onClose(), go('musicvideo'), setTimeout(() => window.dispatchEvent(new CustomEvent('iv:mv-guide')), 250)))
   return (
     <div className="modal-backdrop shot-pop-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="shot-pop proj-new" role="dialog" aria-modal="true" aria-label="What are you making?">
@@ -258,7 +258,11 @@ export function ProjectsList({ notify, openProject, go }) {
   const [period, setPeriod] = useState('any')
   const [shape, setShape] = useState('all')
   const [sort, setSort] = useState('new')
-  const load = () => P().list().then(setItems, (err) => (notify(err.message), setItems([])))
+  // films and commercials, and the music videos, which open their own builder (wizard plan B1)
+  const load = () => Promise.all([P().list(), window.ivstudio.musicVideos.list().catch(() => [])]).then(([films, mvs]) => setItems([...films, ...mvs.map((m) => ({ ...m, logline: m.idea }))].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))), (err) => (notify(err.message), setItems([])))
+  // a music video opens in its own builder (Workflows → Music video), on that video
+  const openMv = (id) => (go('musicvideo'), setTimeout(() => window.dispatchEvent(new CustomEvent('iv:open-item', { detail: { page: 'musicvideo', id } })), 250))
+  const openAny = (p) => (p.kind === 'mv' ? openMv(p.id) : openProject(p.id))
   useEffect(() => {
     load()
   }, [])
@@ -274,7 +278,7 @@ export function ProjectsList({ notify, openProject, go }) {
   }
   async function remove(p) {
     if (!(await ask({ title: `Delete "${p.name}"?`, message: 'The project goes. Its shots stay in Shots and the Library, and its edit stays in Edit.', confirm: 'Delete it' }))) return
-    await P().delete(p.id).catch((err) => notify(err.message))
+    await (p.kind === 'mv' ? window.ivstudio.musicVideos.remove(p.id) : P().delete(p.id)).catch((err) => notify(err.message))
     load()
   }
   const label = Object.fromEntries(STEPS)
@@ -353,17 +357,16 @@ export function ProjectsList({ notify, openProject, go }) {
         groups={groups}
         limit={limit}
         render={(p) => (
-          <div key={p.id} className="proj-card" role="button" tabIndex={0} onClick={() => openProject(p.id)} onKeyDown={(e) => e.key === 'Enter' && openProject(p.id)}>
-            <div className="proj-card-cover">{p.cover ? <img src={fileUrl(p.cover)} alt="" loading="lazy" /> : <span className="mono small dim">{p.aspect}</span>}</div>
+          <div key={p.id} className="proj-card" role="button" tabIndex={0} onClick={() => openAny(p)} onKeyDown={(e) => e.key === 'Enter' && openAny(p)}>
+            <div className="proj-card-cover">{p.cover ? <img src={fileUrl(p.cover)} alt="" loading="lazy" /> : p.kind === 'mv' ? <span className="proj-card-icon"><WizIcon name="music" size={34} /></span> : <span className="mono small dim">{p.aspect}</span>}</div>
             <span className="proj-card-name">
               {p.kind === 'ad' && <span className="proj-kind-badge mono">Commercial</span>}
+              {p.kind === 'mv' && <span className="proj-kind-badge mono mv">Music video</span>}
               {p.name}
             </span>
             {p.logline && <span className="small dim proj-card-logline">{p.logline}</span>}
             <span className="proj-card-foot mono small">
-              <span className="proj-step-pill">
-                {STEPS.findIndex(([id]) => id === p.step) + 1} · {label[p.step] || 'Idea'}
-              </span>
+              <span className="proj-step-pill">{p.kind === 'mv' ? `♪ ${clock(p.seconds || 0)}` : `${STEPS.findIndex(([id]) => id === p.step) + 1} · ${label[p.step] || 'Idea'}`}</span>
               <span className="dim">{p.shots ? plural(p.shots, 'shot') : p.scenes ? plural(p.scenes, 'scene') : 'just started'}</span>
               <button
                 className="link-btn mono small proj-card-x"

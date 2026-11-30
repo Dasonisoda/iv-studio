@@ -112,7 +112,7 @@ export function suggest(film, sc, sh, { ready = () => false } = {}) {
     engine = 'magi2'
     why = and(parts)
   }
-  if (!engine) return { engine: free, payer: null, why: s.animation ? 'the film is animation and the shot is simple: LTX 2.5, free' : `${s.people > 1 ? `${s.people} people, ` : 'one person, '}${s.camera ? 'a simple camera move' : 'a still or slow camera'}: MiniMax H3, free`, price: null }
+  if (!engine) return { engine: free, payer: null, why: s.animation ? 'the film is animation and the shot is simple: LTX 2.5, free' : `${s.people > 1 ? `${s.people} people, ` : s.people === 1 ? 'one person, ' : ''}${s.camera ? 'a simple camera move' : 'a still or slow camera'}: MiniMax H3, free`, price: null }
   const payer = ROUTES[engine].find((p) => ready(p)) || null
   if (!payer) return { engine: free, payer: null, why: `${why}: ${NAMES[engine]} would suit it, but no provider for it is set up, so ${NAMES[free]}, free`, price: null, wanted: engine }
   const ok = canUse(film, sc, sh, engine, payer, { ready })
@@ -192,3 +192,19 @@ export function costWords(cost = {}) {
 }
 
 export const providerOf = (payer) => PROVIDER_OF[payer]
+
+// A music video's scene (musicvideo.js) read as a shot, so the same rules apply: its length, its own pick, and what
+// its prompt says happens. A music video's own model is MiniMax H3.
+export const MV_FILM = { settings: { video: 'h3' } }
+export function sceneShot(scene) {
+  return { id: scene.id, action: String(scene.prompt || ''), staging: '', camera: '', ends: '', characters: [], speaker: '', line: '', seconds: Math.round((Number(scene.end) - Number(scene.start)) * 100) / 100, character: 'none', continues: false, video: scene.video || null }
+}
+// What to film a scene with. Someone singing: MiniMax H3, which lip-syncs to the song (any model can still be picked).
+// Otherwise the shot rules, from what its prompt says happens. singer: the singer's first name when they sing here.
+export function suggestScene(scene, { ready = () => false, singer = null } = {}) {
+  const sh = sceneShot(scene)
+  if (singer) return { engine: 'h3', payer: null, why: `${singer} sings along to the song: MiniMax H3 lip-syncs to it, free`, price: null }
+  return suggest(MV_FILM, { shots: [sh] }, sh, { ready })
+}
+export const sceneVideo = (scene) => shotVideo(MV_FILM, sceneShot(scene))
+export const sceneCanUse = (scene, engine, payer, opts) => canUse(MV_FILM, { shots: [sceneShot(scene)] }, sceneShot(scene), engine, payer, opts)
