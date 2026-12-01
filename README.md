@@ -28,6 +28,13 @@ pictures, songs and spoken lines, cut it all together and export. IV Studio driv
 cloud. No strong graphics card? Shots can also render on a GPU in your own [RunPod](https://www.runpod.io) or
 [Modal](https://modal.com) account, billed by the second, or on Comfy Cloud (see [Cloud](#cloud)).
 
+**IV Studio 1.2** adds **More models** beside MiniMax H3 (MAGI-2, Seedance 2.5 and LTX 2.5) and
+**Settings → Providers**, where you choose who runs the paid ones: your Comfy account, your Higgsfield plan or API
+key, or your own **fal.ai** key (which also brings five picture models), plus **OpenRouter** for the prompt writer.
+It adds a **queue** for many renders at once, **Projects** that make commercials and music videos as well as films, a
+**crew and director** that take a film from its storyboard to a finished cut, and a new look for Projects, Shots and
+Edit. See [what's new in 1.2](#whats-new-in-12).
+
 **IV Studio 1.1.7** opens on a simpler welcome that asks how much you already know and keeps things short if
 you're new, shows a picture for every one of the 165 **Cinematography** setups, lets **Hermes** write your prompts,
 and opens Create's examples and staging board as pop-ups. **1.1.6** lets you name your agent (and tell it your
@@ -52,8 +59,70 @@ IV Studio is **Powered by MiniMax H3**. Using H3 through it means agreeing to th
 H3 render. To report misuse, email [abuse@infinitevariance.ai](mailto:abuse@infinitevariance.ai).
 
 <p align="center">
-  <img src="docs/images/create.png" alt="Create: Tess's rainy bus-stop shot with its H3 prompt, the checker's note, the prompt tools and the pinned Your shot card" width="100%">
+  <img src="docs/images/create.png" alt="Create: MiniMax H3 picked, and More models open with MAGI-2, Seedance 2.5 and LTX 2.5, each saying where it runs and how it carries your characters" width="100%">
 </p>
+
+## What's new in 1.2
+
+### More models, and you choose who runs them
+
+- **More models in Create.** Beside MiniMax H3, pick **MAGI-2** (1080p with sound, 4 to 30 seconds), **Seedance 2.5**
+  or **LTX 2.5**. MAGI-2 and Seedance carry your characters: their pictures, their look in words, and what each
+  picture is for. Every paid take shows its price and asks before it runs.
+- **Settings → Providers.** Press **+ Add provider** and pick one: your **Comfy account** (Comfy.org credits), your
+  **Higgsfield plan** (through Higgsfield's own CLI, signed in with your account), a **Higgsfield API key**, a
+  **fal.ai** key or an **OpenRouter** key. Each is set up in its own pop-up and listed once it's ready; **Edit** takes a
+  new key, signs you in again, or removes it. Keys are stored encrypted on your PC and go only to their own service.
+  Create offers each model only on the providers you've set up.
+- **fal.ai, on your own key.** Seedance 2.5 at every quality, including cheap 480p **Draft** takes: hunt with up to
+  three Drafts, then finish the one you pick at 1080p. fal's published prices are shown before each run (about $0.22
+  a second for a Draft, $0.47 at 720p, $1.16 at 1080p). And five picture models in Create → Image: **Nano Banana
+  2.1**, **Seedream 5.5**, **FLUX 3**, **GPT Image 2.6** and **Ideogram 4.6**, each priced per picture and confirmed
+  first. (fal doesn't host MAGI-2.)
+- **OpenRouter as a prompt writer** (#54): one key for Gemini, Claude, GPT and hundreds more. Pick the model in
+  Settings → Prompt writer, with Gemini first among the quick picks.
+
+### Making films
+
+- **The queue.** Line up many renders across this PC and your providers: **Add to queue** from Create, then **Start
+  all** from the render tray, with one confirm that keeps each provider's money apart.
+- **Projects asks What are you making?**, one question at a time: a **short film**, a **commercial** (from your
+  website, with a brand kit, your product photos, captions and an end card) or a **music video**. Every shot can have
+  its own model.
+- **A crew for your film.** An art department that keeps places, props and clothes the same in every shot, one music
+  track for the whole film, a reviewer that watches each take, and an **editor** that trims each shot to its best part,
+  cuts on the beat, fits the music, matches colour, keeps captions in frame and watches its own export.
+- **Direct it.** The director takes a film from its storyboard to a finished cut, step by step, filming only free shots
+  on this PC; anything paid waits for your OK. It tells you what it did in the crew notes, and a note you write
+  ("end on her smile") goes to the right member of the crew.
+
+### A new look
+
+- **Projects, Shots and Edit** open on rows of posters you scroll with the wheel or arrows: **Start new** and
+  **Continue**. Covers are picked for you, and you can set your own.
+- **The editor** has one big monitor with **Source** and **Program** tabs, the clip's own card (with **Matched / As
+  shot** for colour the editor matched), clearer tools with their keys, and a tall picture track.
+- **+ New** is easy to find, and pages use the whole width of a wide screen.
+- **Copy on chat replies** (#66): every reply has a Copy button that copies it whole, Markdown and all.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/providers.png" alt="Settings → Providers: Add a provider, with the Comfy account, Higgsfield plan, Higgsfield API key, fal.ai and OpenRouter"></td>
+    <td width="50%"><img src="docs/images/director.png" alt="The crew on Kiln Dusk's storyboard: the director done with the cut on Watch, the art department's places, props and clothes, one music track, and the take reviewer"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Add the providers you use</sub></td>
+    <td align="center"><sub>The crew and the director, on a short film</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/projects.png" alt="Projects: Start new (short film, commercial, music video) and Continue, with Kiln Dusk and Morning Kiln on their own covers"></td>
+    <td width="50%"><img src="docs/images/edit.png" alt="The editor: Kiln Dusk's rough cut, one monitor with Source and Program, the clip's card with Colour Matched or As shot, the tools with their keys and a tall V1"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Projects: start something new, or carry on</sub></td>
+    <td align="center"><sub>The editor's new look</sub></td>
+  </tr>
+</table>
 
 ## What's new in 1.1
 
@@ -399,15 +468,15 @@ These ideas come from keys and Sam Wasserman's Imagination Studio (Apache-2.0); 
     <td align="center"><sub>Hunt a few takes, review them, pick one and finish it</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/shots.png" alt="Shots: finished References shots under their day, with filters for status, when, kind, who and shape"></td>
-    <td width="50%"><img src="docs/images/projects.png" alt="Projects: short films under their day, filtered by where each one is"></td>
+    <td width="50%"><img src="docs/images/shots.png" alt="Shots: Start new (from words, from a picture, with references) and Continue, with each shot on its own frame"></td>
+    <td width="50%"><img src="docs/images/projects.png" alt="Projects: Start new (short film, commercial, music video) and Continue, with Kiln Dusk and Morning Kiln on their own covers"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Every shot, a day at a time, with filters</sub></td>
-    <td align="center"><sub>A short film, step by step</sub></td>
+    <td align="center"><sub>Every shot, ready to carry on</sub></td>
+    <td align="center"><sub>Films, commercials and music videos, step by step</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/image.png" alt="Create in Image mode: Generate, Edit or Tools, and nine image model families"></td>
+    <td width="50%"><img src="docs/images/image.png" alt="Create in Image mode: the picture models on your PC, ChatGPT Images, and fal.ai's Nano Banana 2.1, Seedream 5.5, FLUX 3, GPT Image 2.6 and Ideogram 4.6"></td>
     <td width="50%"><img src="docs/images/staging-board.png" alt="The staging board on Create: two people on a top-down floor, a wide lens and an arc left, and the staging words it writes"></td>
   </tr>
   <tr>
@@ -439,7 +508,7 @@ These ideas come from keys and Sam Wasserman's Imagination Studio (Apache-2.0); 
     <td align="center"><sub>Songs and scores, made on your PC</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/edit.png" alt="Edit: project bin, source and program monitors, effect controls with loudness and end card, and a timeline with filmstrips and a title"></td>
+    <td width="50%"><img src="docs/images/edit.png" alt="The editor: Kiln Dusk's rough cut, one monitor with Source and Program, the clip's card with Colour Matched or As shot, the tools with their keys and a tall V1"></td>
     <td width="50%"><img src="docs/images/library.png" alt="Library: everything you made with filters for when, where from, kind, who and shape"></td>
   </tr>
   <tr>
@@ -607,8 +676,9 @@ stays against the right edge.
 
    Create is laid out as numbered steps (what kind of shot, who's in it, what it builds on, what happens,
    shape and size) beside a pinned **Your shot** card that shows the frame in its shape and the Hunt button.
-   At the top, pick the model: **MiniMax H3** on this PC (free) or **Seedance 2.5** on your Comfy.org credits
-   (see [Seedance 2.5](#seedance-25)). For H3, a **Speed** preset sets the preview size, steps, takes and the
+   At the top, pick the model: **MiniMax H3** on this PC (free), or one of **More models**: **MAGI-2**,
+   **Seedance 2.5** (see [Seedance 2.5](#seedance-25)) or **LTX 2.5**. The paid ones run on the providers you set
+   up in **Settings → Providers**, and say so in the picker. For H3, a **Speed** preset sets the preview size, steps, takes and the
    finish together: Quality, Balanced, Fast or Low memory (Check my PC picks one for your card).
    Set the aspect, length, preview size and how many previews to hunt (1 to 3). Optional extras: a voice
    line to lip-sync, RefMods and LoRAs (both in **Who's in it**), and under **Advanced** the steps, sampler and
@@ -637,9 +707,10 @@ stays against the right edge.
 
 ### Seedance 2.5
 
-The model switch in Create also runs ByteDance's **Seedance 2.5** through ComfyUI's partner nodes, billed to
-your Comfy.org credits (add your key in **Settings → Comfy account**; your balance shows there and in the title
-bar). It's the same Create page: text, references, first/last frame or continuing a clip, 4 to 30 seconds.
+**More models** in Create runs ByteDance's **Seedance 2.5** on whichever of these you've set up in **Settings →
+Providers**: your **Comfy account** (ComfyUI's partner nodes, billed to your Comfy.org credits; your balance shows
+there and in the title bar), your **Higgsfield plan** (720p or 1080p takes, in plan credits), or your **fal.ai** key
+(every quality, Drafts included, at fal's own price). Pick the one to pay with under **Pays with**. It's the same Create page: text, references, first/last frame or continuing a clip, 4 to 30 seconds.
 
 - **Quality.** Draft (480p) takes are cheap: try a few, then finish the one you like. Or make 720p or 1080p
   takes straight away.
@@ -708,6 +779,10 @@ writer under **Settings → Prompt writer**:
   or plain text for servers without it). IV Studio doesn't load or unload its models: with llama-swap, the
   model name picks what it loads. Agents using the MCP server pass the key as `IV_STUDIO_LLM_KEY` (or
   `OPENAI_API_KEY`) and headers as `IV_STUDIO_LLM_HEADERS`.
+- **OpenRouter (1.2):** one OpenRouter key (added in Settings → Providers) for Gemini, Claude, GPT, Qwen and hundreds
+  more. Pick the model from OpenRouter's own list (Gemini first among the quick picks; a filter shows the ones that
+  see pictures); it writes through the same code as the OpenAI-compatible server, billed to your OpenRouter
+  credits per token. Agents using the MCP server pass the key as `IV_STUDIO_OPENROUTER_KEY`.
 - **Claude Code, Codex or Hermes:** if you have one installed and signed in, it writes with your own login,
   headless and with no tools but reading your reference pictures (Hermes, from 1.1.7, on the model you picked in
   Hermes; it sees your pictures when that model can). It gets MiniMax's own H3 prompt guide
@@ -717,11 +792,20 @@ writer under **Settings → Prompt writer**:
 
 ## Projects: a short film in six steps
 
-**Projects** turns an idea into a finished short film, one step at a time, with a storyboard you can see.
+**Projects** turns an idea into a finished short film, one step at a time, with a storyboard you can see. From 1.2 it
+asks **What are you making?** first: a short film, a **commercial** (it can start from your website, with a brand kit,
+your product photos, captions, safe zones and an end card) or a **music video** (each scene cut to the song, with its
+own model). Every shot can have its own model, and paid shots go through the queue with one confirm.
+
+**The crew** (1.2) works on the storyboard step: an art department that keeps places, props and clothes the same, one
+music track for the whole cut, a reviewer that watches each take, and an editor that trims, cuts on the beat, fits
+the music, matches colour and watches its own export. **Direct it** runs them in order from the look to the cut,
+filming only free shots on this PC; paid ones wait for your OK. The crew notes say what each one did, and a note you
+write goes to the right member of the crew.
 
 1. **Idea.** What it's about, the format (16:9, vertical or square) and the length.
 2. **Story.** **Write it for me** drafts a script from the idea, cast and length with your prompt writer (Settings → Prompt writer:
-   the local model, Claude Code, Codex, Hermes or an OpenAI-compatible server), or
+   the local model, Claude Code, Codex, Hermes, OpenRouter or an OpenAI-compatible server), or
    write it in plain words, or bring a `.txt` or `.fountain` screenplay.
 3. **Cast and places.** Speakers are played by your characters. Someone you made up gets a face drawn from
    their description, or from your own picture, and keeps it in every shot. Places get a description and a
@@ -781,6 +865,11 @@ checked against its published SHA-256). The same files are under Settings → Se
 models. Your own builds and fine-tunes count: a Moss or Krea 2 fine-tune in its own folder makes that family
 ready. Flux.2 Klein 9B and Flux 3 Klein are gated: accept their licence on Hugging Face, then save a Read token
 in that panel or on Setup (or log in with `hf auth login`).
+
+**On your fal.ai key (1.2).** With a fal.ai key in Settings → Providers, five more models join the list with no
+ComfyUI or graphics card needed: **Nano Banana 2.1** (Google), **Seedream 5.5** (ByteDance), **FLUX 3** (Black Forest
+Labs), **GPT Image 2.6** (OpenAI) and **Ideogram 4.6**. All but Ideogram can edit with your reference pictures. Each
+picture is billed by fal to your account at fal's price, shown on the button and confirmed before anything runs.
 
 SDXL checkpoints go in ComfyUI's `models/checkpoints`; Setup offers SDXL base 1.0 as an optional download. An
 H3 still is one frame from the middle of a very short H3 render (8 steps with the turbo LoRA), so it has the
@@ -900,8 +989,11 @@ Shots are 10 or 15 seconds, the lengths H3 Multishot is tested at.
 An editor laid out like Adobe Premiere for cutting shots, sequences, songs and lines together. **Full
 screen** (or F11) hides IV Studio's sidebar and gives the whole screen to the edit; Esc brings it back.
 
-- **Panels.** Project bin, Source monitor, Program monitor and Effect controls on top, the timeline below.
-  Drag any border to resize; the layout is remembered.
+- **Panels.** Project bin, one monitor with **Source** and **Program** tabs, and the Clip panel on top, the timeline
+  below. Clicking a bin item opens Source; clicking the timeline or pressing Play brings back Program. Drag any border
+  to resize; the layout is remembered.
+- **The clip's card.** Its frame, name, track and times, its volume and fades, and for a clip the editor colour-matched,
+  **Matched / As shot**. With nothing picked, the panel shows the edit's own settings.
 - **Project bin.** Thumbnails, search, and Video, Pictures and Sound bins. Its Library tab holds every IV
   Studio render, song and line, one click from the edit.
 - **Source monitor.** Click a bin item to open it, mark In (I) and Out (O), then press , to insert it at the
