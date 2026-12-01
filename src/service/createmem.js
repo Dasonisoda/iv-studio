@@ -26,23 +26,37 @@ export function cleanForm(form) {
   return f
 }
 
+// keepLast false (Incognito): the last setup lives only while the app is open and is never written down, so a prompt or
+// LoRA from Incognito can't come back later; templates the person saves on purpose are still kept, in its own file. A
+// last setup an older version wrote there is wiped on open.
 export class CreateMemory {
-  constructor({ dataDir }) {
+  constructor({ dataDir, keepLast = true }) {
     this.dir = dataDir
     this.file = path.join(dataDir, 'create-memory.json')
+    this.keepLast = keepLast
+    this.session = {}
+    if (!keepLast) {
+      try {
+        const d = JSON.parse(fs.readFileSync(this.file, 'utf8'))
+        if (d.last && Object.keys(d.last).length) this.write({ last: {}, templates: d.templates || {} })
+      } catch {
+        // no file yet, or one that can't be read: nothing to wipe
+      }
+    }
   }
   read() {
     try {
       const d = JSON.parse(fs.readFileSync(this.file, 'utf8'))
-      return { last: d.last || {}, templates: d.templates || {} }
+      return { last: this.keepLast ? d.last || {} : this.session, templates: d.templates || {} }
     } catch {
-      return { last: {}, templates: {} }
+      return { last: this.keepLast ? {} : this.session, templates: {} }
     }
   }
   write(d) {
+    if (!this.keepLast) this.session = d.last
     fs.mkdirSync(this.dir, { recursive: true })
     const tmp = `${this.file}.${process.pid}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(d, null, 2))
+    fs.writeFileSync(tmp, JSON.stringify(this.keepLast ? d : { ...d, last: {} }, null, 2))
     fs.renameSync(tmp, this.file)
   }
 

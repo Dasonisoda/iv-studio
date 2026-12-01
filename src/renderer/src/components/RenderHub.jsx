@@ -221,7 +221,7 @@ export default function RenderHub({ openShot, openImage, openTarget, notify }) {
     try {
       if (r.kind === 'image') {
         const s = (await window.ivstudio.images.get(r.set.id).catch(() => null)) || r.set
-        const rec = await window.ivstudio.images.create({ mode: s.mode, model: s.model, prompt: s.prompt, negative: s.negative || '', loras: s.loras || [], aspect: s.aspect, megapixels: s.megapixels, count: s.count, steps: s.steps ?? null, cfg: s.cfg ?? null, refs: s.refs || [], seed: null })
+        const rec = await window.ivstudio.images.create({ mode: s.mode, model: s.model, prompt: s.prompt, negative: s.negative || '', loras: s.loras || [], aspect: s.aspect, megapixels: s.megapixels, count: s.count, steps: s.steps ?? null, cfg: s.cfg ?? null, sampler: s.sampler || null, scheduler: s.scheduler || null, refs: s.refs || [], seed: null })
         startRender({ kind: 'image', set: rec, name: rec.name })
       } else {
         const job = await window.ivstudio.render.previews(againRequest(jobs.current[r.job.id] || r.job))
