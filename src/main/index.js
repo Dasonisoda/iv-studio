@@ -3282,8 +3282,9 @@ app.whenReady().then(() => {
     return { before, after, ollama, busy }
   })
   // @ mentions: the cast (characters) and places a prompt can name, and the places themselves
-  // Create's memory (createmem.js): the last setup on each side, and saved templates; in DATA, so Incognito keeps its own
-  const createMem = new CreateMemory({ dataDir: DATA })
+  // Create's memory (createmem.js): the last setup on each side, and saved templates; in DATA, so Incognito keeps its own,
+  // and Incognito's last setup is never written down (only while it's open)
+  const createMem = new CreateMemory({ dataDir: DATA, keepLast: !INCOGNITO })
   handle('createmem:get', (kind) => createMem.get(kind))
   handle('createmem:saveLast', (kind, form, opts) => (createMem.saveLast(kind, form, opts), true))
   handle('createmem:clearLast', (kind) => createMem.clearLast(kind))

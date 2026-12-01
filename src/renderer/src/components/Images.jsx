@@ -22,14 +22,25 @@ const MODES = [
 const ASPECTS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9']
 const SIZES = [0.5, 1, 1.5, 2]
 const DONE = ['success', 'error', 'cancelled']
-const FORM_KEY = 'iv.imageForm'
-const fresh = () => ({ mode: 'generate', family: null, model: null, prompt: '', negative: '', loras: [], aspect: '1:1', megapixels: 1, count: 1, seed: '', steps: '', cfg: '', refs: [] })
-const savedForm = () => {
+// where 1.2 and earlier kept the form: in the window, shared by the normal app and Incognito. It's now Create's memory
+// (createmem.js, per data folder; Incognito's isn't written down), and an old one moves over once, outside Incognito.
+const OLD_FORM_KEY = 'iv.imageForm'
+const fresh = () => ({ mode: 'generate', family: null, model: null, prompt: '', negative: '', loras: [], aspect: '1:1', megapixels: 1, count: 1, seed: '', steps: '', cfg: '', sampler: '', scheduler: '', refs: [] })
+const FRESH = JSON.stringify(fresh())
+async function rememberedForm() {
+  const m = await window.ivstudio.createMemory.get('image').catch(() => null)
+  if (m?.last?.form) return m.last.form
+  const info = await window.ivstudio.app.info().catch(() => null)
+  if (!info || info.incognito) return null
+  let old = null
   try {
-    return { ...fresh(), ...JSON.parse(localStorage.getItem(FORM_KEY) || '{}') }
-  } catch {
-    return fresh()
-  }
+    old = JSON.parse(localStorage.getItem(OLD_FORM_KEY) || 'null')
+  } catch {}
+  if (!old || typeof old !== 'object') return null
+  // kept in Create's memory first, so it can't be lost between the two
+  await window.ivstudio.createMemory.saveLast('image', { ...old, refs: [] })
+  localStorage.removeItem(OLD_FORM_KEY)
+  return old
 }
 const shortName = (model) => String(model).split(/[\\/]/).pop().replace(/\.(safetensors|gguf)$/i, '')
 const sizeOf = (aspect, mp) => {
@@ -152,7 +163,8 @@ function FamilySetup({ f, remote, notify, go, onReady }) {
 // Create -> Image: Generate and Edit with the person's own image models, their LoRAs, and a gallery.
 export default function Images({ kindSwitch, notify, go, pictureToShot, incomingLora = null, clearIncomingLora = () => {}, incomingPicture = null, clearIncomingPicture = () => {} }) {
   const [status, setStatus] = useState(null)
-  const [form, setForm] = useState(savedForm)
+  const [form, setForm] = useState(fresh)
+  const [memReady, setMemReady] = useState(false)
   const [sets, setSets] = useState([])
   const [busy, setBusy] = useState(false)
   const [picking, setPicking] = useState(false)
@@ -187,11 +199,19 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
     loadStatus()
     I().list().then(setSets, () => {})
   }, [])
+  // the form as it was last left, from Create's memory (this mode's own); then every change is kept there
   useEffect(() => {
-    try {
-      localStorage.setItem(FORM_KEY, JSON.stringify({ ...form, refs: [] }))
-    } catch {}
-  }, [form])
+    let live = true
+    rememberedForm()
+      .then((saved) => live && saved && setForm((f) => (JSON.stringify(f) === FRESH ? { ...fresh(), ...saved, refs: [] } : f)))
+      .finally(() => live && setMemReady(true))
+    return () => (live = false)
+  }, [])
+  useEffect(() => {
+    if (!memReady) return
+    const t = setTimeout(() => window.ivstudio.createMemory.saveLast('image', { ...form, refs: [] }).catch(() => {}), 600)
+    return () => clearTimeout(t)
+  }, [form, memReady])
   // while a set is being made, keep it up to date
   const running = sets.some((s) => !DONE.includes(s.status))
   useEffect(() => {
@@ -212,7 +232,7 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
   const falWords = fal ? `${fam.about ? 'about ' : ''}$${falUsd.toFixed(2)}` : ''
   // a LoRA sent from the LoRAs page: switch to its model and put it in the tray
   useEffect(() => {
-    if (!incomingLora || !status) return
+    if (!incomingLora || !status || !memReady) return
     const f = families.find((x) => x.id === incomingLora.family && x.ready)
     clearIncomingLora()
     if (!f) return notify(`${incomingLora.title || loraTitle(incomingLora.name)} is for a picture model that isn’t set up on this PC yet (Setup).`)
@@ -221,23 +241,23 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
     const keep = f.id === form.family ? form.loras.filter((l) => l.name !== incomingLora.name) : []
     set({ mode: form.mode === 'edit' && f.edit ? 'edit' : 'generate', family: f.id, model: f.models.includes(form.model) ? form.model : f.models[0], loras: [...keep, { name: incomingLora.name, strength: info?.prefs?.strength ?? 1 }], prompt: words.length ? `${words.join(', ')}. ${form.prompt}` : form.prompt })
     notify(`${incomingLora.title || loraTitle(incomingLora.name)} is on, with ${f.label}.`, 'info')
-  }, [incomingLora, status])
+  }, [incomingLora, status, memReady])
   // a picture handed over to change (a finished version's last frame): Edit, with it as the picture to edit
   useEffect(() => {
-    if (!incomingPicture || !status) return
+    if (!incomingPicture || !status || !memReady) return
     clearIncomingPicture()
     I().list().then(setSets, () => {})
     editThis(incomingPicture)
     if (families.some((x) => x.ready && x.edit)) notify('The last frame is ready to edit. Say what to change, then make it.', 'info')
-  }, [incomingPicture, status])
+  }, [incomingPicture, status, memReady])
   // keep a family and checkpoint that fit the mode
   useEffect(() => {
-    if (!status) return
+    if (!status || !memReady) return
     let f = fam && (form.mode !== 'edit' || fam.edit) ? fam : usable[0]
     if (!f) return
     const model = f.models.includes(form.model) ? form.model : f.models[0]
     if (f.id !== form.family || model !== form.model) set({ family: f.id, model, loras: f.id === form.family ? form.loras : [] })
-  }, [status, form.mode, form.family])
+  }, [status, memReady, form.mode, form.family])
 
   const loraInfo = (name) => yours?.find((x) => x.name === name)
   function addLora({ name, words = [], title }) {
@@ -528,8 +548,8 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
             {!codex && (
             <div className={`more-settings ${more ? 'open' : ''}`}>
               <button type="button" className="more-settings-toggle mono" onClick={() => setMore(!more)} aria-expanded={more}>
-                {more ? '−' : '+'} More: {fam?.noNegative ? 'steps, CFG' : 'negative prompt, steps, CFG'}
-                <span className="dim">{[form.negative && 'negative', form.steps !== '' && `${form.steps} steps`, form.cfg !== '' && `CFG ${form.cfg}`].filter(Boolean).join(' · ')}</span>
+                {more ? '−' : '+'} More: {fam?.noNegative ? 'steps, CFG, sampler' : 'negative prompt, steps, CFG, sampler'}
+                <span className="dim">{[form.negative && 'negative', form.steps !== '' && `${form.steps} steps`, form.cfg !== '' && `CFG ${form.cfg}`, form.sampler, form.scheduler].filter(Boolean).join(' · ')}</span>
               </button>
               {more && (
                 <div className="more-settings-body">
@@ -549,6 +569,41 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
                       <input type="number" min={0} max={20} step={0.1} value={form.cfg} placeholder={fam ? `${fam.cfg} (its own)` : ''} onChange={(e) => set({ cfg: e.target.value })} />
                     </div>
                   </div>
+                  <div className="create-grid">
+                    <div className="create-field">
+                      <span className="create-label mono">Sampler</span>
+                      <select value={form.sampler} onChange={(e) => set({ sampler: e.target.value })} aria-label="Sampler">
+                        <option value="">{fam ? `${fam.sampler} (its own)` : 'Its own'}</option>
+                        {[...new Set([form.sampler, ...(status?.samplers || [])])].filter(Boolean).map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="create-field">
+                      <span className="create-label mono">Scheduler</span>
+                      <select value={form.scheduler} onChange={(e) => set({ scheduler: e.target.value })} aria-label="Scheduler">
+                        <option value="">{fam ? `${fam.scheduler || `${fam.label}’s schedule`} (its own)` : 'Its own'}</option>
+                        {[...new Set([form.scheduler, ...(status?.schedulers || [])])].filter(Boolean).map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <p className="small dim">
+                    {status && !status.samplers?.length ? 'Start ComfyUI to see every choice. ' : ''}Each model is tuned on its own; another sampler or scheduler can need more steps.
+                    {(form.sampler || form.scheduler) && (
+                      <>
+                        {' '}
+                        <button className="link-btn" onClick={() => set({ sampler: '', scheduler: '' })}>
+                          Back to its own
+                        </button>
+                      </>
+                    )}
+                  </p>
                 </div>
               )}
             </div>
@@ -708,7 +763,7 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
               setToFix(v.refs?.[0] || null)
               set({ mode: 'tools' })
             } else if (v.mode === 'frame') set({ mode: 'edit', refs: v.files || [] })
-            else set({ mode: v.mode, family: v.family, model: v.model, prompt: v.prompt, negative: v.negative || '', loras: v.loras || [], aspect: v.aspect, megapixels: v.megapixels, count: v.count, seed: '', refs: v.refs || [] })
+            else set({ mode: v.mode, family: v.family, model: v.model, prompt: v.prompt, negative: v.negative || '', loras: v.loras || [], aspect: v.aspect, megapixels: v.megapixels, count: v.count, seed: '', sampler: v.sampler || '', scheduler: v.scheduler || '', refs: v.refs || [] })
             setViewing(null)
           }}
         />

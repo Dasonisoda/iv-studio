@@ -291,9 +291,17 @@ export function imageSize(aspect, megapixels) {
 // The family a checkpoint belongs to, by its name.
 export const familyOfModel = (unet) => IMAGE_FAMILIES.find((f) => f.unet.test(unet)) || IMAGE_FAMILIES.find((f) => f.checkpoint?.test(unet)) || null
 
-// Builds the API graph. refs: picture names already in ComfyUI's input folder (Edit).
-export function imageGraph({ family, mode = 'generate', unet, te, vae, loras = [], prompt, negative = '', width, height, count = 1, seed, steps, cfg, refs = [], megapixels = 1, editLora = null, turbo = null, prefix, keepAspect = false }) {
+// The sampler and scheduler a family runs on when the person doesn't pick one (More → Sampler, Scheduler). Flux.2's
+// own schedule is Flux2Scheduler (it shifts by the picture's size), so it has no named scheduler.
+export const familySampler = (f) => f?.sampler || 'euler'
+export const familyScheduler = (f) => (f?.id === 'flux2' ? null : f?.scheduler || 'simple')
+
+// Builds the API graph. refs: picture names already in ComfyUI's input folder (Edit). sampler / scheduler: the
+// person's pick from ComfyUI's lists, or null for the family's own.
+export function imageGraph({ family, mode = 'generate', unet, te, vae, loras = [], prompt, negative = '', width, height, count = 1, seed, steps, cfg, refs = [], megapixels = 1, editLora = null, turbo = null, prefix, keepAspect = false, sampler: pickedSampler = null, scheduler: pickedScheduler = null }) {
   const f = IMAGE_FAMILIES.find((x) => x.id === family)
+  const sampler = pickedSampler || familySampler(f)
+  const scheduler = pickedScheduler || familyScheduler(f)
   const g = {}
   let n = 0
   const add = (class_type, inputs) => ((g[String(++n)] = { class_type, inputs }), String(n))
@@ -310,7 +318,7 @@ export function imageGraph({ family, mode = 'generate', unet, te, vae, loras = [
     const pos = [add('CLIPTextEncode', { clip, text: prompt }), 0]
     const neg = [add('CLIPTextEncode', { clip, text: negative || f.negative }), 0]
     const latent = [add('EmptyLatentImage', { width, height, batch_size: Math.max(1, Math.min(4, Math.round(count))) }), 0]
-    const out = [add('KSampler', { model, seed, steps, cfg, sampler_name: f.sampler, scheduler: f.scheduler, denoise: 1, positive: pos, negative: neg, latent_image: latent }), 0]
+    const out = [add('KSampler', { model, seed, steps, cfg, sampler_name: sampler, scheduler, denoise: 1, positive: pos, negative: neg, latent_image: latent }), 0]
     add('SaveImage', { images: [add('VAEDecode', { samples: out, vae: [ckpt, 2] }), 0], filename_prefix: prefix })
     return g
   }
@@ -323,10 +331,10 @@ export function imageGraph({ family, mode = 'generate', unet, te, vae, loras = [
     const vaeOut = [add('VAELoader', { vae_name: vae }), 0]
     const cond = add('MiniMaxH3ImageToVideo', { clip, vae: vaeOut, prompt, width, height, length: f.frames })
     const guider = [add('BasicGuider', { model, conditioning: [cond, 0] }), 0]
-    const sampler = [add('KSamplerSelect', { sampler_name: f.sampler }), 0]
-    const sigmas = [add('BasicScheduler', { model, scheduler: f.scheduler, steps, denoise: 1 }), 0]
+    const samplerNode = [add('KSamplerSelect', { sampler_name: sampler }), 0]
+    const sigmas = [add('BasicScheduler', { model, scheduler, steps, denoise: 1 }), 0]
     for (let i = 0; i < Math.max(1, Math.min(4, Math.round(count))); i++) {
-      const out = add('SamplerCustomAdvanced', { noise: [add('RandomNoise', { noise_seed: seed + i * 1000 }), 0], guider, sampler, sigmas, latent_image: [cond, 1] })
+      const out = add('SamplerCustomAdvanced', { noise: [add('RandomNoise', { noise_seed: seed + i * 1000 }), 0], guider, sampler: samplerNode, sigmas, latent_image: [cond, 1] })
       const video = [add('LTXVSeparateAVLatent', { av_latent: [out, 0] }), 0]
       const frames = [add('VAEDecode', { samples: video, vae: vaeOut }), 0]
       add('SaveImage', { images: [add('ImageFromBatch', { image: frames, batch_index: Math.floor(f.frames / 2), length: 1 }), 0], filename_prefix: prefix })
@@ -340,9 +348,8 @@ export function imageGraph({ family, mode = 'generate', unet, te, vae, loras = [
   const clip = [add('CLIPLoader', { clip_name: te, type: f.te.type, device: 'default' }), 0]
   const vaeOut = [add('VAELoader', { vae_name: vae }), 0]
   const batch = Math.max(1, Math.min(4, Math.round(count)))
-  const sampler = f.sampler || 'euler'
   const encode = (text) => [add('CLIPTextEncode', { clip, text }), 0]
-  const ksample = (m, pos, neg, latent, stepsN = steps) => [add('KSampler', { model: m, seed, steps: stepsN, cfg, sampler_name: sampler, scheduler: 'simple', denoise: 1, positive: pos, negative: neg, latent_image: latent }), 0]
+  const ksample = (m, pos, neg, latent, stepsN = steps) => [add('KSampler', { model: m, seed, steps: stepsN, cfg, sampler_name: sampler, scheduler, denoise: 1, positive: pos, negative: neg, latent_image: latent }), 0]
   const save = (samples) => add('SaveImage', { images: [add('VAEDecode', { samples, vae: vaeOut }), 0], filename_prefix: prefix })
   const negOf = (pos) => (cfg > 1 ? encode(negative || f.negative || '') : [add('ConditioningZeroOut', { conditioning: pos }), 0])
   const loadRefs = () => refs.map((name) => [add('LoadImage', { image: name }), 0])
@@ -371,8 +378,9 @@ export function imageGraph({ family, mode = 'generate', unet, te, vae, loras = [
     const out = add('SamplerCustomAdvanced', {
       noise: [add('RandomNoise', { noise_seed: seed }), 0],
       guider,
-      sampler: [add('KSamplerSelect', { sampler_name: 'euler' }), 0],
-      sigmas: [add('Flux2Scheduler', { steps, width: w, height: h }), 0],
+      sampler: [add('KSamplerSelect', { sampler_name: sampler }), 0],
+      // Flux.2's own schedule, unless the person picked one
+      sigmas: scheduler ? [add('BasicScheduler', { model, scheduler, steps, denoise: 1 }), 0] : [add('Flux2Scheduler', { steps, width: w, height: h }), 0],
       latent_image: [add('EmptyFlux2LatentImage', { width: w, height: h, batch_size: batch }), 0]
     })
     save([out, 0])
@@ -433,7 +441,7 @@ export function imageGraph({ family, mode = 'generate', unet, te, vae, loras = [
     // H3 Image's sampler takes one picture at a time ("MiniMax H3 supports batch size 1", GitHub #39), so several
     // pictures are separate samplers on the same conditioning, each on its own seed (seed, seed + 1000, ...)
     for (let i = 0; i < batch; i++) {
-      const out = [add('KSampler', { model, seed: seed + i * 1000, steps, cfg, sampler_name: sampler, scheduler: 'simple', denoise: 1, positive: [cond, 0], negative: neg, latent_image: [cond, 1] }), 0]
+      const out = [add('KSampler', { model, seed: seed + i * 1000, steps, cfg, sampler_name: sampler, scheduler, denoise: 1, positive: [cond, 0], negative: neg, latent_image: [cond, 1] }), 0]
       save(out)
     }
   } else if (family === 'zimage') {
@@ -514,14 +522,18 @@ export class Images {
         .filter((m) => m.pictureFamilies?.includes(f.id))
         .map((m) => ({ id: m.id, label: m.label, size: m.size || 0, present: !!resolveModel(m, modelOptions(info, m) || [])?.file, gated: m.gated || null }))
     }
-    return { families: [...families, codex, ...fal], aspects: Object.keys(IMAGE_ASPECTS), defaults: IMAGE_DEFAULTS, remote: !!this.studio.comfy?.remote }
+    // the samplers and schedulers this ComfyUI offers (More → Sampler, Scheduler)
+    const samplers = comboOptions(info, 'KSampler', 'sampler_name') || []
+    const schedulers = comboOptions(info, 'KSampler', 'scheduler') || []
+    return { families: [...families, codex, ...fal], aspects: Object.keys(IMAGE_ASPECTS), defaults: IMAGE_DEFAULTS, samplers, schedulers, remote: !!this.studio.comfy?.remote }
   }
 
   // Queues a set of pictures. request: { mode: generate|edit, model (a checkpoint), prompt, negative, loras
   // [{name, strength}], aspect, megapixels, count 1-4, seed, steps, cfg, refs [local picture paths] (Edit), name,
   // tag (keeps the set out of the gallery), keepAspect (an edit comes out at aspect, not its picture's shape;
-  // Flux.2, Flux 3, H3 Image and Qwen Image 2.1) }.
-  async create({ mode = 'generate', model, prompt = '', negative = '', loras = [], aspect = IMAGE_DEFAULTS.aspect, megapixels = IMAGE_DEFAULTS.megapixels, count = IMAGE_DEFAULTS.count, seed = null, steps = null, cfg = null, refs = [], name, tag = null, keepAspect = false, spend = null } = {}) {
+  // Flux.2, Flux 3, H3 Image and Qwen Image 2.1), sampler / scheduler (one of this ComfyUI's, or leave out for the
+  // family's own) }.
+  async create({ mode = 'generate', model, prompt = '', negative = '', loras = [], aspect = IMAGE_DEFAULTS.aspect, megapixels = IMAGE_DEFAULTS.megapixels, count = IMAGE_DEFAULTS.count, seed = null, steps = null, cfg = null, sampler = null, scheduler = null, refs = [], name, tag = null, keepAspect = false, spend = null } = {}) {
     const text = String(prompt || '').trim()
     if (!text) throw new Error(mode === 'edit' ? 'Say what to change in the picture.' : 'Describe the picture first.')
     if (model === CODEX_MODEL || model === CODEX_FAMILY.id) return this.codexCreate({ mode, prompt: text, aspect, count, refs, name, tag })
@@ -540,6 +552,11 @@ export class Images {
       if (refs.length > most) throw new Error(`${fam.label} takes up to ${most} reference pictures.`)
     } else if (mode !== 'generate') throw new Error('Mode is generate or edit.')
     const spec = IMAGE_FAMILIES.find((f) => f.id === fam.id)
+    // a sampler or scheduler picked in More, checked against this ComfyUI's own lists
+    sampler = String(sampler || '').trim() || null
+    scheduler = String(scheduler || '').trim() || null
+    if (sampler && st.samplers?.length && !st.samplers.includes(sampler)) throw new Error(`This ComfyUI has no sampler "${sampler}". Pick one from the list.`)
+    if (scheduler && st.schedulers?.length && !st.schedulers.includes(scheduler)) throw new Error(`This ComfyUI has no scheduler "${scheduler}". Pick one from the list.`)
     // a family that's weak below its smallest size (MiniMax H3 Image under 4 MP) gets its own default
     if (spec.sizes && !(Number(megapixels) >= spec.sizes[0])) megapixels = spec.defaultMp || spec.sizes[0]
     // and the others stay at the 4 MP they were built for
@@ -556,10 +573,10 @@ export class Images {
     }
     const id = randomUUID().slice(0, 8)
     const title = String(name || '').trim() || text.split(/[.,\n]/)[0].slice(0, 48)
-    const graph = imageGraph({ family: fam.id, mode, unet: model, te: fam.te, vae: fam.vae, loras: loras.filter((l) => l?.name), prompt: text, negative, width, height, count, seed: s, steps: usedSteps, cfg: usedCfg, refs: uploaded, megapixels: Number(megapixels) || 1, editLora: fam.editLora, turbo: fam.turbo || null, keepAspect: keepAspect && mode === 'edit' && ['flux2', 'flux3', 'h3image', 'qwen21'].includes(fam.id), prefix: `iv_studio/images/${slug(title)}_${id}` })
+    const graph = imageGraph({ family: fam.id, mode, unet: model, te: fam.te, vae: fam.vae, loras: loras.filter((l) => l?.name), prompt: text, negative, width, height, count, seed: s, steps: usedSteps, cfg: usedCfg, refs: uploaded, megapixels: Number(megapixels) || 1, editLora: fam.editLora, turbo: fam.turbo || null, keepAspect: keepAspect && mode === 'edit' && ['flux2', 'flux3', 'h3image', 'qwen21'].includes(fam.id), sampler, scheduler, prefix: `iv_studio/images/${slug(title)}_${id}` })
     const project = this.studio.createProject(`Image · ${title}`, null, null, 'image')
     const job = await this.studio.submitGraph({ kind: `picture:${fam.id}`, graph, projectId: project.id, name: title, plan: { images: true, request: { prompt: text } } })
-    const record = { id, name: title, mode, family: fam.id, familyLabel: fam.label, model, prompt: text, negative, loras: loras.filter((l) => l?.name), aspect, megapixels: Number(megapixels) || 1, width: mode === 'edit' ? null : width, height: mode === 'edit' ? null : height, count: Math.max(1, Math.min(4, Math.round(count))), seed: s, steps: usedSteps, cfg: usedCfg, refs, ...(tag ? { tag } : {}), projectId: project.id, jobId: job.id, status: job.status, files: [], createdAt: now() }
+    const record = { id, name: title, mode, family: fam.id, familyLabel: fam.label, model, prompt: text, negative, loras: loras.filter((l) => l?.name), aspect, megapixels: Number(megapixels) || 1, width: mode === 'edit' ? null : width, height: mode === 'edit' ? null : height, count: Math.max(1, Math.min(4, Math.round(count))), seed: s, steps: usedSteps, cfg: usedCfg, ...(sampler ? { sampler } : {}), ...(scheduler ? { scheduler } : {}), refs, ...(tag ? { tag } : {}), projectId: project.id, jobId: job.id, status: job.status, files: [], createdAt: now() }
     this.saveAll([record, ...this.all()])
     return record
   }
@@ -946,5 +963,5 @@ export class Images {
 
 // what the window and agents see of a family spec (no regular expressions)
 function strip(f) {
-  return { id: f.id, label: f.label, licence: f.licence, note: f.note, edit: f.edit === true, loraPattern: f.loras.source, steps: f.steps, cfg: f.cfg, maxRefs: f.maxRefs || (f.id === 'krea2' ? 1 : f.id === 'qwen21' ? 3 : 6), sizes: f.sizes || null, defaultMp: f.defaultMp || null, noNegative: !!f.noNegative, tips: f.tips || null }
+  return { id: f.id, label: f.label, licence: f.licence, note: f.note, edit: f.edit === true, loraPattern: f.loras.source, steps: f.steps, cfg: f.cfg, sampler: familySampler(f), scheduler: familyScheduler(f), maxRefs: f.maxRefs || (f.id === 'krea2' ? 1 : f.id === 'qwen21' ? 3 : 6), sizes: f.sizes || null, defaultMp: f.defaultMp || null, noNegative: !!f.noNegative, tips: f.tips || null }
 }

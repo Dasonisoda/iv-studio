@@ -2,6 +2,7 @@
 // node list (classes, required inputs, links to real nodes and outputs). No renders.   node test/image-graphs.mjs
 import assert from 'node:assert/strict'
 import { IMAGE_FAMILIES, imageGraph, imageSize } from '../src/service/images.js'
+import { comboOptions } from '../src/service/setup.js'
 
 const info = await (await fetch('http://127.0.0.1:8188/object_info')).json()
 const check = (g, label) => {
@@ -39,5 +40,20 @@ for (const f of IMAGE_FAMILIES) {
     console.log(`ok  ${f.label}: ${mode}`)
   }
 }
+// More → Sampler and Scheduler: a pick from this ComfyUI's own lists builds a graph it accepts
+const opts = (cls, input) => comboOptions(info, cls, input) || []
+const pickS = opts('KSampler', 'sampler_name').find((s) => s === 'dpmpp_2m') || opts('KSampler', 'sampler_name')[0]
+const pickSch = opts('KSampler', 'scheduler').find((s) => s === 'karras') || opts('KSampler', 'scheduler')[0]
+for (const f of IMAGE_FAMILIES) {
+  if (f.node && !info[f.node]) continue
+  const g = imageGraph({ family: f.id, mode: 'generate', unet: 'x.safetensors', te: 't.safetensors', vae: 'v.safetensors', loras: [], prompt: 'a red fox', width: 1024, height: 1024, count: 1, seed: 1, steps: f.steps, cfg: f.cfg, megapixels: 1, prefix: 'iv_studio/images/test', sampler: pickS, scheduler: pickSch })
+  check(g, `${f.id} with ${pickS} / ${pickSch}`)
+  for (const n of Object.values(g)) {
+    if ('sampler_name' in n.inputs) assert.ok(opts(n.class_type, 'sampler_name').includes(n.inputs.sampler_name), `${f.id}: ${n.class_type} takes ${n.inputs.sampler_name}`)
+    if ('scheduler' in n.inputs) assert.ok(opts(n.class_type, 'scheduler').includes(n.inputs.scheduler), `${f.id}: ${n.class_type} takes ${n.inputs.scheduler}`)
+  }
+  built++
+}
+console.log(`ok  every family with ${pickS} / ${pickSch}`)
 console.log(`${built} graphs check out against this ComfyUI`)
 for (const s of skipped) console.log(`SKIPPED ${s}`)

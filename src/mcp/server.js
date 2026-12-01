@@ -1836,6 +1836,8 @@ tool('make_image', "Make pictures on this PC (free, local), or with ChatGPT thro
   seed: z.number().int().min(0).optional(),
   steps: z.number().int().min(1).max(100).optional().describe("Leave out for the family's own setting"),
   cfg: z.number().min(0).max(20).optional(),
+  sampler: z.string().optional().describe("One of list_image_models' samplers; leave out for the family's own (its sampler field)"),
+  scheduler: z.string().optional().describe("One of list_image_models' schedulers; leave out for the family's own"),
   name: z.string().optional()
 }, async (args) => (readSettings(BASE).target === 'cloud' || (await voices.release()), images.create(Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined)))))
 tool('picture_tools_status', 'Which one-step picture tools this PC\'s ComfyUI can run (inpaint, relight, removebg, upscale, depth) and what each still needs; also the relight presets and depth outputs.', {}, () => images.toolsStatus())
