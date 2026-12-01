@@ -22879,3 +22879,90 @@ html.chat-window body {
     padding-left: 0;
   }
 }
+
+/* The director and the crew's notes (agentic phase 3) */
+.crew-feed {
+  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  padding-top: 12px;
+  margin-top: 4px;
+  min-width: 0;
+}
+.crew-feed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.crew-feed-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  max-height: 340px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.crew-say {
+  display: grid;
+  grid-template-columns: 150px 1fr auto;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 13px;
+  line-height: 1.45;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.crew-say.you {
+  background: rgba(232, 194, 122, 0.08);
+}
+.crew-say-who {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent, #e8c27a);
+}
+.crew-say.you .crew-say-who {
+  color: inherit;
+}
+.crew-say-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.crew-tell {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.crew-tell .crew-select,
+.crew-tell .btn {
+  min-height: 44px;
+}
+.crew-tell-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(0, 0, 0, 0.25);
+  color: inherit;
+  font: inherit;
+}
+@media (max-width: 760px) {
+  .crew-say {
+    grid-template-columns: 1fr auto;
+  }
+  .crew-say-text {
+    grid-column: 1 / -1;
+  }
+  .crew-tell .crew-select,
+  .crew-tell .btn,
+  .crew-tell-text {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+}

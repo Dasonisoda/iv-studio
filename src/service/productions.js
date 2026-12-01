@@ -58,6 +58,16 @@ const DONE = ['success', 'error', 'cancelled']
 // Continue mode's previews open with the source's last 23 frames (its 22-frame overlap and one more; measured)
 const CONTINUE_OVERLAP = 23 / 24
 const SONG_RATE = 11025 // the music is read as mono at this rate for its beats (reel.js)
+// the crew (agentic phases 1 to 3) as the feed names them, and the director's stages
+export const CREW = { director: 'Director', art: 'Art department', reviewer: 'Take reviewer', editor: 'Editor', you: 'You' }
+export const STAGE_WORDS = { starting: 'starting', look: 'the look', prompts: 'the prompts', film: 'filming', review: 'the reviews', retake: 'a retake', finish: 'finishing', cut: 'the edit', done: 'done', stopped: 'stopped' }
+const FEED_MAX = 200
+const ROUTE_RULES = `You are a film's director. The person who made the film gives you a note. Say which of your crew it is for:
+- art: the look of the whole film: a place, a prop or product, what someone wears ("make the kiln brick", "Tess's apron should be rust").
+- reviewer: what happens in one shot, so that shot is written and filmed again ("in shot 2 she should turn the bowl, not tilt it"). Give the shot's number.
+- editor: the cut: which part of a take is used, which take, how long shots run, where it starts or ends ("end on her smile", "shorter").
+Answer with JSON only: who, shot (its number, or 0), and why in one short sentence to the person.`
+const ROUTE_SCHEMA = { type: 'object', properties: { who: { type: 'string', enum: ['art', 'reviewer', 'editor'] }, shot: { type: 'number' }, why: { type: 'string' } }, required: ['who', 'shot', 'why'] }
 
 const SHOT_RULES = `You are a film director breaking one scene of a screenplay into shots for an AI video model. Each shot is one continuous camera take of 3 to 10 seconds with native sound.
 - Keep the scene's order. Cover its action within the seconds you are given for the scene: when there's more than fits, keep the moments that tell the story and every spoken line.
@@ -553,13 +563,19 @@ export class Productions {
   // studio: () => the current Studio. voices: () => the voice engine (or null). images: () => Images (sketches).
   // edits: Edits. localCopy(file): an output as a file on this PC. onChange(id): a production changed
   // (breakdown progress, renders).
-  constructor({ dataDir, studio, voices = () => null, images = () => null, previs = () => null, catalog = () => null, edits, localCopy, onChange = () => {}, model = () => DEFAULT_LOCAL_MODEL, writer = () => ({ engine: 'local' }), capture = null, queue = () => null, reviewer = () => null }) {
+  constructor({ dataDir, studio, voices = () => null, images = () => null, previs = () => null, catalog = () => null, edits, localCopy, onChange = () => {}, model = () => DEFAULT_LOCAL_MODEL, writer = () => ({ engine: 'local' }), capture = null, queue = () => null, reviewer = () => null, jobStarted = () => {} }) {
     this.dir = path.join(dataDir, 'productions')
     // the take reviewer (review.js) and what it and the look book are doing (agentic phase 1)
     this.reviewer = reviewer
     this.looking = new Set() // production ids whose look book is being made
     this.reviewing = new Set() // shot ids being reviewed
     this.editing = new Map() // production id -> { round, stage } while the editor cuts it (agentic phase 2)
+    // the director (agentic phase 3): its timers, the films whose step is running, how often it looks, and who hears
+    // of the jobs it starts (the window's list of jobs to watch)
+    this.directors = new Map()
+    this.directingBusy = new Set()
+    this.directorEvery = 10000
+    this.jobStarted = jobStarted
     this.studio = studio
     this.queue = queue // the queue (queue.js), for paid shots: queuePaid lines them up, the window OKs them
     this.voices = voices
@@ -698,7 +714,7 @@ export class Productions {
   }
   // The writer, as the film's costume designer, gives everyone one outfit for the film from the script, so the same
   // clothes are drawn in every sketch and filmed in every shot. Fills only empty outfits unless redo.
-  async writeOutfits(id, { redo = false, cpu } = {}) {
+  async writeOutfits(id, { redo = false, cpu, note = '' } = {}) {
     let p = this.get(id)
     const roles = this.roles(p)
     const want = roles.filter((r) => redo || !this.outfitOf(p, r))
@@ -710,7 +726,7 @@ export class Productions {
     })
     const script = (p.scenes || []).map((s) => `${s.heading || s.location || ''}\n${sceneText(s)}`).join('\n\n').slice(0, 14000)
     const system = `You are a film's costume designer. For each person listed, write what they wear in this film in one line: the specific garments, their colours and materials, and anything they always carry or wear (glasses, a watch, a bag), from the script and what's known about them, so an AI video model draws exactly the same clothes in every shot. Concrete and visual, 8 to 24 words, no brand names, no other people's names, nothing about their face or body. Fit the story, the place, the weather and the time. If their clothes change during the script, describe what they wear first.`
-    const user = [`Film: ${p.name}${p.logline ? `. ${p.logline}` : ''}`, lookWords(p.look) ? `Look: ${lookWords(p.look)}` : '', `People (write an outfit for: ${want.join(', ')}):`, ...who, '', `Script:\n${script}`].filter(Boolean).join('\n')
+    const user = [`Film: ${p.name}${p.logline ? `. ${p.logline}` : ''}`, lookWords(p.look) ? `Look: ${lookWords(p.look)}` : '', note ? `The director's note (follow it where it is about clothes): ${note}` : '', `People (write an outfit for: ${want.join(', ')}):`, ...who, '', `Script:\n${script}`].filter(Boolean).join('\n')
     const schema = { type: 'object', properties: { people: { type: 'array', items: { type: 'object', properties: { name: { type: 'string', maxLength: 60 }, outfit: { type: 'string', maxLength: 240 } }, required: ['name', 'outfit'] } } }, required: ['people'] }
     const out = await askWriter(this.writer(), { system, user, schema, cpu: cpu ?? (await this.studio().gpuBusy().catch(() => false)), temperature: 0.4 })
     const got = new Map((out?.people || []).filter((x) => String(x?.outfit || '').trim()).map((x) => [first(x.name), String(x.outfit).trim().replace(/\s+/g, ' ')]))
@@ -1964,6 +1980,7 @@ export class Productions {
             if (!DONE.includes(j.status)) await studio.refreshJob(j.id).catch(() => {})
     await this.paidFinals(p)
     this.crewTick(this.get(id))
+    this.directorTick(this.get(id))
     const run = this.filming.get(id)
     const stateOf = (sh) => (run?.speaking === sh.id ? { status: 'speaking' } : run?.waiting.has(sh.id) && !sh.projectId ? { status: 'queued' } : this.queuedState(sh) || this.shotState(sh))
     const scenes = p.scenes.map((sc) => ({ ...sc, shots: sc.shots.map((sh) => ({ ...sh, state: stateOf(sh) })) }))
@@ -1986,7 +2003,7 @@ export class Productions {
   // The look book: every place the film uses gets its picture, the props that matter get a fixed look and a picture,
   // and everyone's outfit is written once. Every shot then carries them (shotRequest, writeShotPrompt), so the
   // kiln, the bowl and the clothes stay the same from shot to shot. redo: draw and name them again.
-  async lookBook(id, { redo = false } = {}) {
+  async lookBook(id, { redo = false, note = '' } = {}) {
     if (this.looking.has(id)) throw new Error('The look book is already being made.')
     this.looking.add(id)
     this.onChange(id)
@@ -1995,7 +2012,7 @@ export class Productions {
       let p = this.get(id)
       if (!p.scenes.length) throw new Error('Write the story first: the look book is made from it.')
       const { images, drawer } = await this.pictureModels('The look book', p)
-      made.outfits = (await this.writeOutfits(id, { redo }).catch(() => ({ written: 0 }))).written || 0
+      made.outfits = (await this.writeOutfits(id, { redo, note }).catch(() => ({ written: 0 }))).written || 0
       p = this.get(id)
       const cpu = await this.studio().gpuBusy().catch(() => false)
       // the props that matter, each with one look, and each place's look, written by the writer from the script
@@ -2003,7 +2020,7 @@ export class Productions {
       const used = p.locations.filter((l) => p.scenes.some((sc) => (sc.location || '').toLowerCase() === l.name.toLowerCase()))
       if (redo || !(p.props || []).length || used.some((l) => !l.description)) {
         const shots = p.scenes.flatMap((sc) => sc.shots.map((sh) => sh.action)).filter(Boolean)
-        const user = `The script:\n${String(p.script?.text || '').slice(0, 12000)}${shots.length ? `\n\nThe shots:\n${shots.map((a) => `- ${a}`).join('\n')}` : ''}${used.length ? `\n\nThe places:\n${used.map((l) => `- ${l.name}${l.description ? ` (already: ${l.description})` : ''}`).join('\n')}` : ''}`
+        const user = `${note ? `The director's note (follow it): ${note}\n\n` : ''}The script:\n${String(p.script?.text || '').slice(0, 12000)}${shots.length ? `\n\nThe shots:\n${shots.map((a) => `- ${a}`).join('\n')}` : ''}${used.length ? `\n\nThe places:\n${used.map((l) => `- ${l.name}${l.description ? ` (already: ${l.description})` : ''}`).join('\n')}` : ''}`
         const out = await this.askWriter(this.writer(), { system: PROPS_RULES, user, schema: PROPS_SCHEMA, cpu, temperature: 0.3 })
         const named = (out?.props || []).map((x) => ({ name: String(x.name || '').trim().slice(0, 60), description: String(x.description || '').trim().slice(0, 240) })).filter((x) => x.name).slice(0, 4)
         const old = new Map((p.props || []).map((x) => [x.name.toLowerCase(), x]))
@@ -2031,9 +2048,14 @@ export class Productions {
         made.props++
       }
       this.patch(id, (q) => (q.lookbook = { at: now(), places: q.locations.filter((l) => l.pictures.some((f) => fs.existsSync(f))).length, props: (q.props || []).length }))
+      const q = this.get(id)
+      const drawn = [...q.locations.filter((l) => q.scenes.some((sc) => (sc.location || '').toLowerCase() === l.name.toLowerCase())).map((l) => l.name), ...(q.props || []).map((x) => x.name)]
+      const dressed = q.cast.filter((c) => c.outfit).map((c) => c.as)
+      this.note(id, 'art', `${redo ? 'Made the look again' : 'Made the look'}${note ? ' with your note' : ''}: ${drawn.join(', ') || 'no places or props'}${dressed.length ? `; ${dressed.join(' and ')} dressed once for the whole film` : ''}. Every shot carries them from now on.`)
       return { places: made.places, props: made.props, outfits: made.outfits }
     } catch (e) {
       this.patch(id, (q) => (q.lookbook = { ...(q.lookbook || {}), error: String(e.message || e), errorAt: now() }))
+      this.note(id, 'art', `Couldn't make the look: ${e.message || e}`)
       throw e
     } finally {
       this.looking.delete(id)
@@ -2073,6 +2095,12 @@ export class Productions {
     const job = this.studio().getJob(st.previewsJob, { refresh: false })
     const best = bestTake(job.reviews, job.ranking)
     this.patch(id, (q) => (this.find(q, shotId).sh.crew = { job: st.previewsJob, ...(best ? { best: best.n, verdict: best.verdict, allRedo: best.allRedo } : {}), at: now() }))
+    if (best) {
+      const rv = job.reviews?.[String(best.n)] || {}
+      const why = (rv.issues || []).find((x) => x.unmet)?.what || rv.fix?.why || ''
+      const n = this.shotNumber(p, shotId)
+      this.note(id, 'reviewer', best.allRedo ? `Shot ${n}: every take needs redoing. ${why}` : `Shot ${n}: take ${best.n} is the pick (${{ usable: 'usable', usable_with_fixes: 'usable with fixes', redo: 'redo' }[best.verdict] || best.verdict}).${why ? ` ${why}` : ''}`, { shotId })
+    }
     return { best, reviews: job.reviews }
   }
   // The reviewer moves on by itself (unless the film turns it off): one shot at a time, the first whose newest takes
@@ -2093,9 +2121,246 @@ export class Productions {
               if (t) t.crew = { job: st.previewsJob, error: String(e.message || e), at: now() }
             })
           )
+          .then(() => this.get(p.id).scenes.flatMap((x) => x.shots).find((x) => x.id === sh.id)?.crew?.error && this.note(p.id, 'reviewer', `Shot ${this.shotNumber(p, sh.id)}: couldn't review it: ${this.get(p.id).scenes.flatMap((x) => x.shots).find((x) => x.id === sh.id).crew.error}`, { shotId: sh.id }))
           .finally(() => (this.reviewing.delete(sh.id), this.onChange(p.id)))
         return
       }
+  }
+
+  // ---------- the director and the crew's notes (agentic co-creating, phase 3, Matthew 2026-11-30) ----------
+  // The feed: what each crew member did and found, and what the person told them, newest last (p.feed, at most
+  // FEED_MAX). who: director, art, reviewer, editor or you.
+  note(id, who, text, extra = {}) {
+    if (!String(text || '').trim()) return
+    this.patch(id, (q) => (q.feed = [...(q.feed || []), { id: id6(), at: now(), who, text: String(text).trim().slice(0, 700), ...extra }].slice(-FEED_MAX)))
+  }
+  shotNumber(p, shotId) {
+    return p.scenes.flatMap((sc) => sc.shots).findIndex((sh) => sh.id === shotId) + 1
+  }
+
+  // The director runs the crew in order, from wherever the film stands: the look, the shots' prompts, filming the free
+  // shots on this PC (paid ones go to the queue and wait for the person's OK there, never past it), the reviews, one
+  // free retake of a shot whose every take failed review, finishing the picked takes, then the editor. It moves on by
+  // itself (watchDirector looks every directorEvery ms, and the window's own looks help) and says what it did in the
+  // feed. Stop it at any time; what's made stays.
+  direct(id) {
+    const p = this.get(id)
+    if (!p.scenes.some((sc) => sc.shots.length)) throw new Error('Plan the shots first: the director works from the storyboard.')
+    if (p.director?.on) return p.director
+    this.patch(id, (q) => (q.director = { on: true, stage: 'starting', waiting: null, startedAt: now(), retakes: q.director?.retakes || {} }))
+    this.note(id, 'director', "I'm on it: the look, the prompts, the free shots filmed on this PC, the reviews, a free retake where every take failed, the picks finished, then the edit. Paid shots wait in the queue for your OK.")
+    this.watchDirector(id)
+    return this.get(id).director
+  }
+  stopDirecting(id, why = 'Stopped. Everything made so far stays.') {
+    clearInterval(this.directors.get(id))
+    this.directors.delete(id)
+    if (!this.get(id).director?.on) return this.get(id).director || null
+    this.patch(id, (q) => (q.director = { ...(q.director || {}), on: false, stage: 'stopped', waiting: null, stoppedAt: now() }))
+    this.note(id, 'director', why)
+    return this.get(id).director
+  }
+  watchDirector(id) {
+    if (this.directors.has(id)) return
+    const t = setInterval(() => this.view(id).catch(() => {}), this.directorEvery)
+    t.unref?.()
+    this.directors.set(id, t)
+    this.view(id).catch(() => {})
+  }
+  // After a restart: films whose director was on carry on.
+  resumeDirectors() {
+    for (const f of this.list()) if (this.get(f.id).director?.on) this.watchDirector(f.id)
+  }
+
+  // What the director does next: { stage, run } (an action, whose answer is said in the feed), { stage, wait, say }
+  // (waiting; say is said once when the wait starts), or { stage: 'done' }.
+  directorStep(p) {
+    const id = p.id
+    const d = p.director || {}
+    const shots = p.scenes.flatMap((sc) => sc.shots.map((sh) => ({ sc, sh, st: this.queuedState(sh) || this.shotState(sh), n: this.shotNumber(p, sh.id) })))
+    const nums = (xs) => `${xs.length === 1 ? 'shot' : 'shots'} ${xs.map((x) => x.n).join(', ')}`
+    const Nums = (xs) => nums(xs).replace(/^s/, 'S')
+    // 1 the look book
+    if (!p.lookbook?.at) return this.looking.has(id) ? { stage: 'look', wait: 'look' } : { stage: 'look', run: async () => (await this.lookBook(id), null) }
+    // 2 every shot has its prompt
+    const bare = shots.filter((x) => !String(x.sh.prompt || '').trim())
+    if (bare.length)
+      return {
+        stage: 'prompts',
+        run: async () => {
+          for (const x of bare) await this.writeShotPrompt(id, x.sc.id, x.sh.id)
+          return `Wrote the ${bare.length === 1 ? 'prompt' : 'prompts'} for ${nums(bare)}.`
+        }
+      }
+    // 3 filming: the free shots on this PC, the paid ones into the queue for the person's OK
+    if (this.filming.has(id)) return { stage: 'film', wait: 'filming' }
+    const ready = shots.filter((x) => x.st.status === 'ready')
+    if (ready.length)
+      return {
+        stage: 'film',
+        run: async () => {
+          const said = []
+          const free = ready.filter((x) => !paidPick(p, x.sh))
+          const paid = ready.filter((x) => paidPick(p, x.sh))
+          if (free.length) {
+            for (const j of await this.filmShots(id, free.map((x) => x.sh.id))) this.jobStarted(j)
+            said.push(`Filming ${nums(free)} on this PC.`)
+          }
+          if (paid.length) {
+            const r = await this.queuePaid(id, { shotIds: paid.map((x) => x.sh.id) })
+            const queued = paid.filter((x) => !r.held.some((h) => h.shotId === x.sh.id))
+            if (queued.length) said.push(`${Nums(queued)} ${queued.length === 1 ? 'is a paid shot: it waits' : 'are paid shots: they wait'} in the queue for your OK, with the price shown first.`)
+            for (const h of r.held) said.push(`${h.label}: ${h.why}`)
+          }
+          return said.join(' ')
+        }
+      }
+    // waiting for renders, finishes and the person's OK on paid shots
+    const busy = shots.filter((x) => ['rendering', 'finishing', 'speaking', 'queued'].includes(x.st.status) || x.st.enhancing)
+    if (busy.length) {
+      const asking = busy.filter((x) => x.st.queue === 'needs_ok')
+      return { stage: busy.some((x) => x.st.status === 'finishing') ? 'finish' : 'film', wait: `busy:${busy.map((x) => `${x.sh.id}:${x.st.status}:${x.st.queue || ''}`).join(',')}`, say: asking.length ? `Waiting for your OK on ${nums(asking)} in the queue.` : null }
+    }
+    // 4 every take reviewed (the reviewer moves on by itself: crewTick)
+    const filmed = shots.filter((x) => x.st.previewsStatus === 'success')
+    if (p.crew?.review !== false && this.reviewer() && (this.reviewing.size || filmed.some((x) => x.sh.crew?.job !== x.st.previewsJob))) return { stage: 'review', wait: 'review' }
+    // 5 one free retake for a shot whose every take failed review, its prompt written again from the reviewer's notes
+    const redo = filmed.filter((x) => x.sh.crew?.job === x.st.previewsJob && x.sh.crew.allRedo && !x.st.final && !paidPick(p, x.sh) && !((d.retakes || {})[x.sh.id] >= 1))
+    if (redo.length)
+      return {
+        stage: 'retake',
+        run: async () => {
+          for (const x of redo) {
+            const rv = x.st.reviews?.[String(x.sh.crew.best)] || {}
+            const note = [rv.fix?.why, ...(rv.issues || []).filter((i) => i.unmet).map((i) => i.what)].filter(Boolean).join(' ') || 'Every take failed review: make what the shot must show clearer.'
+            await this.reworkShot(id, x.sc.id, x.sh.id, { tool: 'note', note })
+            this.patch(id, (q) => (q.director.retakes = { ...(q.director.retakes || {}), [x.sh.id]: ((q.director.retakes || {})[x.sh.id] || 0) + 1 }))
+          }
+          for (const j of await this.filmShots(id, redo.map((x) => x.sh.id))) this.jobStarted(j)
+          return `Every take of ${nums(redo)} failed review, so I had the prompt written again with the reviewer's notes and filmed it again on this PC (once).`
+        }
+      }
+    // 6 the picks finished at full quality on this PC (a paid take is final as it lands)
+    const unfinished = filmed.filter((x) => x.st.status === 'pick' && !paidPick(p, x.sh))
+    if (unfinished.length)
+      return {
+        stage: 'finish',
+        run: async () => {
+          for (const x of unfinished) this.jobStarted(await this.finish(id, x.sh.id, x.st.picked || x.st.suggested || 1))
+          return `Finishing ${nums(unfinished)} at full quality on this PC, each from its picked take.`
+        }
+      }
+    // 7 the edit, then done
+    if (this.editing.has(id)) return { stage: 'cut', wait: 'cut' }
+    if (!shots.some((x) => x.st.final || x.st.candidates?.length)) return { stage: 'done', say: 'Nothing was filmed, so there is nothing to cut.' }
+    return {
+      stage: 'cut',
+      run: async () => {
+        const ed = await this.editCut(id)
+        const left = shots.filter((x) => x.sh.crew?.allRedo && paidPick(p, x.sh))
+        const missing = shots.filter((x) => !x.st.final && !x.st.candidates?.length)
+        this.finishDirecting(id)
+        return [`Done: the cut is ready on Watch (${ed.seconds.toFixed(1)} s).`, missing.length ? `${Nums(missing)} ${missing.length === 1 ? 'has' : 'have'} no take, so the cut leaves ${missing.length === 1 ? 'it' : 'them'} out.` : '', left.length ? `The reviewer rated ${nums(left)} redo; ${left.length === 1 ? 'it is a paid shot, so a reshoot is' : 'they are paid shots, so reshoots are'} your call.` : ''].filter(Boolean).join(' ')
+      }
+    }
+  }
+  finishDirecting(id) {
+    clearInterval(this.directors.get(id))
+    this.directors.delete(id)
+    this.patch(id, (q) => (q.director = { ...(q.director || {}), on: false, stage: 'done', waiting: null, doneAt: now() }))
+  }
+  // One step of the director, when it's on and not in the middle of one. A failed step stops it and says why.
+  directorTick(p) {
+    if (!p.director?.on || this.directingBusy.has(p.id)) return
+    const id = p.id
+    let step
+    try {
+      step = this.directorStep(p)
+    } catch (err) {
+      return this.stopDirecting(id, `Stopped: ${err.message}`)
+    }
+    if (step.stage === 'done') {
+      this.finishDirecting(id)
+      if (step.say) this.note(id, 'director', step.say)
+      return
+    }
+    if (step.wait) {
+      if (p.director.waiting !== step.wait) {
+        this.patch(id, (q) => Object.assign(q.director, { stage: step.stage, waiting: step.wait }))
+        if (step.say && step.say !== p.director.said) {
+          this.note(id, 'director', step.say)
+          this.patch(id, (q) => (q.director.said = step.say))
+        }
+      }
+      return
+    }
+    this.directingBusy.add(id)
+    this.patch(id, (q) => Object.assign(q.director, { stage: step.stage, waiting: null }))
+    Promise.resolve()
+      .then(step.run)
+      .then((said) => said && this.note(id, 'director', said))
+      .catch((err) => this.stopDirecting(id, `Stopped at ${STAGE_WORDS[step.stage] || step.stage}: ${err.message || err}`))
+      .finally(() => {
+        this.directingBusy.delete(id)
+        this.onChange(id)
+      })
+  }
+
+  // The person talks to the crew: who is director (it picks who), art, reviewer or editor; shotId for the reviewer.
+  //   art       the look made again with the note (places, props and clothes)
+  //   reviewer  that shot's prompt written again with the note, then filmed again (free on this PC; a paid shot goes
+  //             to the queue for the person's OK)
+  //   editor    the cut made again with the note in its brief
+  async ask(id, { who = 'director', text = '', shotId = null } = {}) {
+    text = String(text || '').trim()
+    if (!text) throw new Error('Say what you want changed.')
+    if (!CREW[who] || who === 'you') throw new Error('Pick who it is for.')
+    this.note(id, 'you', text, { to: who, ...(shotId && { shotId }) })
+    let p = this.get(id)
+    if (who === 'director') {
+      const r = await this.route(p, text)
+      who = r.who
+      shotId = shotId || r.shotId
+      this.note(id, 'director', `That's for the ${CREW[who].toLowerCase()}${shotId ? ` (shot ${this.shotNumber(p, shotId)})` : ''}: ${r.why || 'passing it on.'}`)
+    }
+    if (who === 'art') {
+      await this.lookBook(id, { redo: true, note: text })
+      p = this.get(id)
+      const old = p.scenes.flatMap((sc) => sc.shots).filter((sh) => sh.projectId)
+      if (old.length) this.note(id, 'director', `The look changed. ${old.length === 1 ? 'One filmed shot was' : `${old.length} filmed shots were`} made with the old one: film ${old.length === 1 ? 'it' : 'them'} again to use the new look.`)
+      return { who }
+    }
+    if (who === 'reviewer') {
+      const x = shotId && p.scenes.flatMap((sc) => sc.shots.map((sh) => ({ sc, sh }))).find((y) => y.sh.id === shotId)
+      if (!x) throw new Error('Pick the shot the note is about.')
+      const n = this.shotNumber(p, shotId)
+      await this.reworkShot(id, x.sc.id, x.sh.id, { tool: 'note', note: text })
+      if (this.filming.has(id)) {
+        this.note(id, 'reviewer', `Shot ${n}: its prompt is written again with your note. Film it again once the shots being filmed now are done.`)
+        return { who, shotId }
+      }
+      if (paidPick(p, x.sh)) {
+        const r = await this.queuePaid(id, { shotIds: [shotId] })
+        this.note(id, 'reviewer', r.items.length ? `Shot ${n}: its prompt is written again with your note, and it waits in the queue for your OK (a paid shot).` : `Shot ${n}: its prompt is written again with your note. ${r.held[0]?.why || ''}`)
+        return { who, shotId }
+      }
+      for (const j of await this.filmShots(id, [shotId])) this.jobStarted(j)
+      this.note(id, 'reviewer', `Shot ${n}: its prompt is written again with your note, and it's filming again on this PC. I'll review the new takes when they land.`)
+      return { who, shotId }
+    }
+    // the editor
+    await this.editCut(id, { note: text })
+    return { who }
+  }
+  // The director's read of a note: which crew member it's for, and which shot.
+  async route(p, text) {
+    const shots = p.scenes.flatMap((sc) => sc.shots).map((sh, i) => `Shot ${i + 1}: ${sh.action}`)
+    const out = await this.askWriter(this.writer(), { system: ROUTE_RULES, user: `The film's shots:\n${shots.join('\n')}\n\nThe note: ${text}`, schema: ROUTE_SCHEMA, cpu: await this.studio().gpuBusy().catch(() => false), temperature: 0.2 }).catch(() => null)
+    const who = ['art', 'reviewer', 'editor'].includes(out?.who) ? out.who : 'editor'
+    const all = p.scenes.flatMap((sc) => sc.shots)
+    const sh = all[Math.round(Number(out?.shot || 0)) - 1]
+    // a shot note with no shot named goes to the editor instead
+    return who === 'reviewer' && !sh ? { who: 'editor', shotId: null, why: String(out?.why || '').trim() } : { who, shotId: who === 'reviewer' ? sh.id : null, why: String(out?.why || '').trim() }
   }
 
   // ---------- the cut ----------
@@ -2271,7 +2536,7 @@ export class Productions {
 
   // The editor watches its own export: frames around every cut and from each shot's middle go to the person's
   // writer (it needs eyes), which says what to trim or which take to swap. Returns tidyWatch's { verdict, notes, fixes }.
-  async watchCut(file, parts, { endCard = 0, round = 0 } = {}) {
+  async watchCut(file, parts, { endCard = 0, round = 0, note = '' } = {}) {
     const frames = watchFrames(parts, { endCard })
     const images = []
     for (const [i, f] of frames.entries()) {
@@ -2283,7 +2548,7 @@ export class Productions {
     let t = 0
     for (const p of parts.slice(0, -1)) cuts.push((t += p.out - p.in))
     const length = parts.reduce((n, p) => n + p.out - p.in, 0) + endCard
-    const brief = watchBrief({ shots: parts.map((p) => ({ label: p.label, seconds: p.out - p.in, trim: p.why, line: p.line, others: !!p.others })), cuts, length, round })
+    const brief = watchBrief({ shots: parts.map((p) => ({ label: p.label, seconds: p.out - p.in, trim: p.why, line: p.line, others: !!p.others })), cuts, length, round, note })
     const list = images.map((im) => `${im.name}: ${im.label}`).join('\n')
     const { engine, model } = this.writer()
     let data
@@ -2302,15 +2567,20 @@ export class Productions {
   // colour matched, captions that fit; then it exports, checks and watches the export, and fixes it (trims or
   // another take) up to EDITOR_ROUNDS times before the person sees it. Nothing films or spends. The cut is the
   // film's edit (editId); the export is kept in the app data (productions\cuts\<id>) and on the film as editor.
-  async editCut(id) {
+  async editCut(id, { note = '' } = {}) {
     if (this.editing.has(id)) throw new Error('The editor is already cutting this film.')
     const state = { round: 0, stage: 'planning' }
     this.editing.set(id, state)
     this.onChange(id)
     try {
-      return await this.runEditor(id, state)
+      const ed = await this.runEditor(id, state, note)
+      const last = ed.rounds.at(-1)
+      const onBeat = ed.music?.clearBeat ? ed.shots.filter((x, i) => i < ed.shots.length - 1 && x.onBeat).length : null
+      this.note(id, 'editor', `${note ? 'Cut it again with your note' : 'Cut it'}: ${ed.seconds.toFixed(1)} s${onBeat != null ? `, ${onBeat} of ${Math.max(0, ed.shots.length - 1)} cuts on the beat` : ''}, after ${ed.rounds.length === 1 ? 'one look' : `${ed.rounds.length} looks`}.${ed.rounds.flatMap((r) => r.applied).length ? ` Fixed: ${ed.rounds.flatMap((r) => r.applied).join('; ')}.` : ''}${last.notes.length ? ` ${[...new Set(note ? [last.notes[0], last.notes.at(-1)] : last.notes.slice(-2))].join(' ')}` : ''}`)
+      return ed
     } catch (err) {
       this.patch(id, (q) => (q.editor = { ...(q.editor || {}), error: String(err.message || err), at: now() }))
+      this.note(id, 'editor', `Couldn't cut it: ${err.message || err}`)
       throw err
     } finally {
       this.editing.delete(id)
@@ -2318,7 +2588,7 @@ export class Productions {
     }
   }
 
-  async runEditor(id, state) {
+  async runEditor(id, state, note = '') {
     const step = (stage, round = state.round) => {
       Object.assign(state, { stage, round })
       this.onChange(id)
@@ -2369,7 +2639,7 @@ export class Productions {
       step('checking', round)
       const checks = await this.checkExport(file, cut.editId, total(parts) - endCard)
       step('watching', round)
-      const look = await this.watchCut(file, (parts = others(parts)), { endCard, round }).catch((err) => ({ verdict: 'good', notes: [`The editor couldn't watch the cut: ${err.message}`], fixes: [], failed: true }))
+      const look = await this.watchCut(file, (parts = others(parts)), { endCard, round, note }).catch((err) => ({ verdict: 'good', notes: [`The editor couldn't watch the cut: ${err.message}`], fixes: [], failed: true }))
       const r = { file, seconds: cut.seconds, checks, notes: look.notes, fixes: look.fixes, applied: [], skipped: [...(look.skipped || [])], ...(look.failed && { failed: true }) }
       rounds.push(r)
       if (round === EDITOR_ROUNDS || !look.fixes.length) break
@@ -2411,6 +2681,7 @@ export class Productions {
     }
     const editor = {
       at: now(),
+      ...(note && { note }),
       editId: cut.editId,
       file: rounds.at(-1).file,
       seconds: rounds.at(-1).seconds,

@@ -405,7 +405,7 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
   // while anything is being written, planned, sketched or filmed, look again every few seconds
   useEffect(() => {
     clearTimeout(timer.current)
-    if (v && (v.writing || v.filming || v.editing || v.breakdown?.state === 'running' || v.totals.rendering > 0 || v.totals.sketching > 0)) timer.current = setTimeout(load, 4000)
+    if (v && (v.writing || v.filming || v.editing || v.director?.on || v.looking || v.reviewing?.length || v.breakdown?.state === 'running' || v.totals.rendering > 0 || v.totals.sketching > 0)) timer.current = setTimeout(load, 4000)
   }, [v])
   if (!v) return null
   const act = async (fn, ok) => {
@@ -1347,6 +1347,107 @@ function FilmModels({ v, act, ready }) {
 // shot; the cut's one music track; and the take reviewer, which watches every take as it lands on the person's own
 // prompt writer and picks the best one. Nothing here films or spends.
 const VERDICT = { usable: ['Usable', 'ok'], usable_with_fixes: ['Usable with fixes', 'warn'], redo: ['Redo', 'bad'] }
+// The director (agentic co-creating, phase 3): runs the crew in order from wherever the film stands, and the crew's
+// notes: what each did and found, and what the person told them. The person talks to the crew here: the director
+// passes a note on to whoever it is for, or the person picks.
+const CREW_WHO = { director: 'Director', art: 'Art department', reviewer: 'Take reviewer', editor: 'Editor', you: 'You' }
+const DIRECTOR_STAGE = { starting: 'Starting', look: 'Making the look', prompts: 'Writing the prompts', film: 'Filming', review: 'Reviewing the takes', retake: 'Filming a retake', finish: 'Finishing the picks', cut: 'Cutting' }
+const TELL_HINT = { director: 'e.g. "make the kiln brick" or "end on her smile"', art: 'e.g. "make her apron rust"', reviewer: 'e.g. "she turns the bowl slowly, she doesn\'t tilt it"', editor: 'e.g. "end on her smile"' }
+function DirectorRow({ v, act }) {
+  const d = v.director || {}
+  const asking = String(d.waiting || '').includes(':needs_ok')
+  const status = d.on ? `${DIRECTOR_STAGE[d.stage] || 'Working'}${asking ? ': waiting for your OK in the queue' : '…'}` : d.stage === 'done' ? 'Done: the cut is on Watch' : d.stage === 'stopped' ? 'Stopped' : 'Not started'
+  return (
+    <div className="crew-row crew-director">
+      <div className="crew-role">
+        <b>Director</b>
+        <span className="small dim">Runs the crew in order, from the look to the cut. Paid shots wait for your OK.</span>
+      </div>
+      <div className="crew-book">
+        <span className={`mono small ${d.on ? 'busy' : 'dim'}`}>{status}</span>
+      </div>
+      <div className="crew-act">
+        {d.on ? (
+          <button className="btn btn-small" onClick={() => act(() => P().stopDirecting(v.id), 'The director stopped. Everything made so far stays.')}>
+            Stop
+          </button>
+        ) : (
+          <button className="btn btn-small btn-primary" onClick={() => act(() => P().direct(v.id), 'The director is on it. Its notes show under the crew.')} title="Makes the look, writes the prompts, films the free shots on this PC, has every take reviewed, retakes a failed shot once, finishes the picks and cuts it. Paid shots go to the queue and wait for your OK.">
+            {d.stage === 'done' || d.stage === 'stopped' ? '▶ Direct it again' : '▶ Direct it'}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+function CrewFeed({ v, act }) {
+  const [who, setWho] = useState('director')
+  const [shot, setShot] = useState('')
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [all, setAll] = useState(false)
+  const shots = v.scenes.flatMap((s) => s.shots)
+  const feed = v.feed || []
+  const shown = all ? feed : feed.slice(-8)
+  const when = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  const send = async () => {
+    if (!text.trim() || sending) return
+    setSending(true)
+    const r = await act(() => P().ask(v.id, { who, text, shotId: who === 'reviewer' ? shot || shots[0]?.id || null : null }), null)
+    if (r) setText('')
+    setSending(false)
+  }
+  return (
+    <div className="crew-feed">
+      <div className="crew-feed-head">
+        <b>Crew notes</b>
+        {feed.length > 8 && (
+          <button className="btn btn-small" onClick={() => setAll(!all)}>
+            {all ? 'Show the latest' : `Show all ${feed.length}`}
+          </button>
+        )}
+      </div>
+      {feed.length ? (
+        <ol className="crew-feed-list" aria-live="polite">
+          {shown.map((f) => (
+            <li key={f.id} className={`crew-say ${f.who}`}>
+              <span className="crew-say-who mono">
+                {CREW_WHO[f.who] || f.who}
+                {f.to ? ` to ${CREW_WHO[f.to] || f.to}` : ''}
+              </span>
+              <span className="crew-say-text">{f.text}</span>
+              <time className="mono small dim">{when(f.at)}</time>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="small dim">What the crew does and finds shows here. Tell them what to change below.</p>
+      )}
+      <div className="crew-tell">
+        <select className="crew-select" value={who} onChange={(e) => setWho(e.target.value)} aria-label="Who the note is for">
+          <option value="director">Director (passes it on)</option>
+          <option value="art">Art department</option>
+          <option value="reviewer">Take reviewer (one shot)</option>
+          <option value="editor">Editor</option>
+        </select>
+        {who === 'reviewer' && (
+          <select className="crew-select" value={shot || shots[0]?.id || ''} onChange={(e) => setShot(e.target.value)} aria-label="Which shot">
+            {shots.map((s, i) => (
+              <option key={s.id} value={s.id}>
+                Shot {i + 1}
+              </option>
+            ))}
+          </select>
+        )}
+        <input className="crew-tell-text" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} placeholder={TELL_HINT[who]} aria-label="Your note to the crew" />
+        <button className="btn btn-small btn-primary" disabled={sending || !text.trim()} onClick={send}>
+          {sending ? 'Working…' : 'Tell them'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function CrewCard({ v, act, onWatch }) {
   const [songs, setSongs] = useState([])
   useEffect(() => {
@@ -1382,9 +1483,10 @@ function CrewCard({ v, act, onWatch }) {
         </span>
         <div>
           <h3>The crew</h3>
-          <p className="small dim">They work on your own prompt writer and picture models, and only suggest: you decide. Nothing they do films or spends.</p>
+          <p className="small dim">They work on your own prompt writer and picture models. The director films only free shots on this PC; anything paid waits for your OK.</p>
         </div>
       </div>
+      <DirectorRow v={v} act={act} />
       <div className="crew-row">
         <div className="crew-role">
           <b>Art department</b>
@@ -1457,6 +1559,7 @@ function CrewCard({ v, act, onWatch }) {
         </div>
       </div>
       <EditorCard v={v} act={act} compact onWatch={onWatch} />
+      <CrewFeed v={v} act={act} />
     </section>
   )
 }

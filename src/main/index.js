@@ -1285,7 +1285,9 @@ app.whenReady().then(() => {
   // ---------- Projects (a short film from script to rough cut) ----------
   // the queue (runQueue, made further down) for paid shots and scenes; null until it exists
   const queueRef = { q: null }
-  const productions = new Productions({ queue: () => queueRef.q, reviewer: () => reviewer, dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, previs: () => previs, catalog: () => catalog, edits, localCopy, onChange: (id) => send('productions:changed', { id }), model: () => readSettings(BASE).ollamaModel || undefined, writer: () => writerOf(toolSettings(readSettings(BASE), 'films')), capture: (url, outDir) => captureSite({ url, browser: shinobi.browser(), outDir }) })
+  const productions = new Productions({ queue: () => queueRef.q, reviewer: () => reviewer, dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, previs: () => previs, catalog: () => catalog, edits, localCopy, onChange: (id) => send('productions:changed', { id }), model: () => readSettings(BASE).ollamaModel || undefined, writer: () => writerOf(toolSettings(readSettings(BASE), 'films')), capture: (url, outDir) => captureSite({ url, browser: shinobi.browser(), outDir }), jobStarted: (j) => j?.id && pending.add(j.id) })
+  // a film whose director was on when the app closed carries on (agentic phase 3)
+  setTimeout(() => productions.resumeDirectors(), 15000)
   ivWorkspace = workspaceHost({appId:'studio',dataDir:DATA,disabled:INCOGNITO,receive:(h,w)=>receiveStudio(h,w,productions)})
   ivWorkspace.capture(pendingWorkspaceArgs);ivWorkspace.ready()
   handle('workspace:call',(method,args)=>{if(!Object.hasOwn(ivWorkspace.api,method))throw Error('Unknown workspace action.');return ivWorkspace.api[method](args||{})})
@@ -1361,6 +1363,13 @@ app.whenReady().then(() => {
   handle('productions:review', (id, shotId) => productions.reviewShot(id, shotId, { force: true }))
   // the editor (agentic phase 2): cuts, exports, watches its own cut and fixes it (the writer may be a local model
   // on the GPU, so the voice engine lets go first)
+  // the director (agentic phase 3): runs the crew in order; paid shots only go to the queue for the person's OK
+  handle('productions:direct', (id) => productions.direct(id))
+  handle('productions:stopDirecting', (id) => productions.stopDirecting(id))
+  handle('productions:ask', async (id, msg) => {
+    await voices.release()
+    return productions.ask(id, msg)
+  })
   handle('productions:editCut', async (id) => {
     await voices.release()
     return productions.editCut(id)

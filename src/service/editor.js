@@ -189,11 +189,12 @@ export const WATCH_SYSTEM = `You are the film's editor, watching your own cut be
 - verdict good with no fixes when nothing needs changing.`
 
 // The brief for the writer's look: which frame is which.
-export function watchBrief({ shots, cuts, length, round }) {
+export function watchBrief({ shots, cuts, length, round, note = '' }) {
   // other_take only where there is one (a finished or paid take is the only one: Morning Kiln's first look asked
   // to swap the paid Seedance shot, 2026-12-01)
   const lines = shots.map((s, i) => `Shot ${i + 1}: ${s.label} (${s.seconds.toFixed(1)} s${s.trim ? `, ${s.trim}` : ''}${s.line ? `, says: "${s.line}"` : ''}; ${s.others ? 'another take can be used' : 'no other take'})`)
-  return `The cut is ${length.toFixed(1)} seconds, ${shots.length} shot${shots.length === 1 ? '' : 's'}${cuts.length ? `, cut at ${cuts.map((c) => `${c.toFixed(2)} s`).join(', ')}` : ''}. This is look ${round + 1}.\n${lines.join('\n')}`
+  const asked = note ? `\nThe director's note for this cut: "${note}". Follow it with trims or another take where you can. Your first note answers it: what you did, or why you couldn't.` : ''
+  return `The cut is ${length.toFixed(1)} seconds, ${shots.length} shot${shots.length === 1 ? '' : 's'}${cuts.length ? `, cut at ${cuts.map((c) => `${c.toFixed(2)} s`).join(', ')}` : ''}. This is look ${round + 1}.${asked}\n${lines.join('\n')}`
 }
 
 // The writer's answer tidied: fixes kept to real shots and sane amounts.
@@ -231,6 +232,9 @@ export function watchFrames(segs, { lead = 0, endCard = 0 } = {}) {
     if (i < segs.length - 1 || endCard) {
       frames.push({ at: r3(Math.max(t, t + len - 0.08)), label: `shot ${i + 1}, last frame` })
       frames.push({ at: r3(t + len + 0.08), label: i < segs.length - 1 ? `shot ${i + 2}, first frame` : 'end card, first frame' })
+    } else {
+      // the film's last frame, so the editor can judge how it ends ("end on her smile", 2026-11-30)
+      frames.push({ at: r3(Math.max(t, t + len - 0.08)), label: `shot ${i + 1}, the film's last frame` })
     }
     t += len
   })

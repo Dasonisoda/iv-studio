@@ -172,6 +172,8 @@ await ok('its own look: the frames around each cut, the brief, and the writer’
   assert.deepEqual(paid.fixes.map((f) => f.shot), [2])
   assert.deepEqual(paid.skipped, ['Shot 1: no other take to use (the kiln differs)'])
   assert.match(WATCH_SYSTEM, /Never ask to film again/)
+  // without an end card, the film's last frame is shown too
+  assert.deepEqual(watchFrames(segs).at(-1), { at: 7.62, label: "shot 2, the film's last frame" })
   const w = tidyWatch({ verdict: 'fix', notes: ['Shot 2 starts on a blur.'], fixes: [{ shot: 2, kind: 'trim_head', seconds: 3, why: 'blur' }, { shot: 9, kind: 'trim_tail', seconds: 0.5, why: 'x' }, { shot: 1, kind: 'reshoot', seconds: 0, why: 'x' }, { shot: 1, kind: 'trim_tail', seconds: 0.02, why: 'x' }] }, 2)
   assert.deepEqual(w.fixes, [{ shot: 2, kind: 'trim_head', seconds: 1.5, why: 'blur' }])
   assert.equal(w.verdict, 'fix')
@@ -363,7 +365,7 @@ await ok('the window: the editor on Watch and on the crew card, its cut saved as
   assert.match(ui, /<EditorCard v=\{v\} act=\{act\} compact onWatch=\{onWatch\} \/>/, 'on the crew card')
   assert.match(ui, /const r = ed \? \{ editId: ed\.editId \} : await P\(\)\.roughCut\(v\.id\)/, 'Save the film uses the editor’s cut')
   assert.match(ui, /The editor's cut[\s\S]*The takes in order/)
-  assert.match(ui, /v\.editing \|\| v\.breakdown/, 'the page looks again while the editor works')
+  assert.match(ui, /v\.writing \|\| v\.filming \|\| v\.editing \|\|/, 'the page looks again while the editor works')
   assert.match(read('../src/preload/index.js'), /editCut: call\('productions:editCut'\)/)
   assert.match(read('../src/main/index.js'), /handle\('productions:editCut', async \(id\) => \{\n?\s*await voices\.release\(\)\n?\s*return productions\.editCut\(id\)/)
   assert.doesNotMatch(ui.slice(ui.indexOf('// The editor (agentic'), ui.indexOf('function FilmSettings')), /—/, 'no em dashes')
