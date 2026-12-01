@@ -84,9 +84,12 @@ await ok('a changed file is described again', async () => {
 })
 await ok('a render starting stops the description in flight; it is done later', async () => {
   fs.utimesSync(clip, new Date(Date.now() + 9000), new Date(Date.now() + 9000))
-  answer = (req) => new Promise((resolve, reject) => req.signal.addEventListener('abort', () => reject(new Error('aborted'))))
+  // wait until the request has reached the writer (a fixed wait raced on slow runners: the 1.1.29 Intel Mac hang)
+  let inFlight
+  const reached = new Promise((r) => (inFlight = r))
+  answer = (req) => (inFlight(), new Promise((resolve, reject) => req.signal.addEventListener('abort', () => reject(new Error('aborted')))))
   const p = d.tick()
-  await new Promise((r) => setTimeout(r, 300))
+  await reached
   d.pause()
   assert.deepEqual(await p, { skipped: 'paused' })
   assert.equal(d.about(clip), null)
