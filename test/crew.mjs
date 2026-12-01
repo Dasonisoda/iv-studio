@@ -259,7 +259,7 @@ await ok('the cut: the reviewer’s pick goes in until the person picks, and the
   const a1 = e.clips.filter((c) => c.track === 'A1')
   assert.equal(a1.length, 1)
   assert.deepEqual([a1[0].start, a1[0].out, a1[0].volume, a1[0].fadeOut], [0, 10, 0.3, 2], 'under the whole 10 s cut, faded out')
-  assert.equal(e.cutMusic, a1[0].id)
+  assert.deepEqual(e.cutMusic, [a1[0].id])
   // a rebuild keeps one music track; no music, none
   r = await films.roughCut(id)
   e = edits.saved.e1

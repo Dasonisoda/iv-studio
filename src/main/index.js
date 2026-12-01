@@ -1359,6 +1359,12 @@ app.whenReady().then(() => {
     return productions.lookBook(id, opts)
   })
   handle('productions:review', (id, shotId) => productions.reviewShot(id, shotId, { force: true }))
+  // the editor (agentic phase 2): cuts, exports, watches its own cut and fixes it (the writer may be a local model
+  // on the GPU, so the voice engine lets go first)
+  handle('productions:editCut', async (id) => {
+    await voices.release()
+    return productions.editCut(id)
+  })
   // GitHub #35: a film shot's Film it request, for Create to open (its line said first, so the voice engine runs)
   handle('productions:createRequest', (id, shotId, opts) => productions.createRequest(id, shotId, opts))
   handle('productions:rewriteOutfitShots', (id) => productions.rewriteOutfitShots(id))

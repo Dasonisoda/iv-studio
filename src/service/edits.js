@@ -11,7 +11,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { probe } from './media.js'
-import { audible, clipEnd, clipLength, shown, tracksOf, videoLayers } from './timeline.js'
+import { audible, clipEnd, clipLength, gradeFilter, shown, titleLines, tracksOf, videoLayers } from './timeline.js'
 
 export const FORMATS = {
   '1080p': { width: 1920, height: 1080, label: '1080p 16:9' },
@@ -171,7 +171,8 @@ export class Edits {
       if (!shown(tracks, c.track)) continue
       const fades = [c.fadeIn > 0 && `fade=t=in:st=0:d=${c.fadeIn}:alpha=1`, c.fadeOut > 0 && `fade=t=out:st=${Math.max(0, len - c.fadeOut).toFixed(3)}:d=${c.fadeOut}:alpha=1`].filter(Boolean)
       const trim = m.kind === 'image' ? '' : `trim=start=${c.in.toFixed(3)}:end=${c.out.toFixed(3)},`
-      filters.push(`[${i}:v]${trim}setpts=PTS-STARTPTS,fps=${fps},scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black@0,format=yuva420p${fades.length ? ',' + fades.join(',') : ''},setpts=PTS+${c.start.toFixed(3)}/TB[v${i}]`)
+      const eq = gradeFilter(c.grade)
+      filters.push(`[${i}:v]${trim}setpts=PTS-STARTPTS,fps=${fps},${eq ? eq + ',' : ''}scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black@0,format=yuva420p${fades.length ? ',' + fades.join(',') : ''},setpts=PTS+${c.start.toFixed(3)}/TB[v${i}]`)
       filters.push(`[${last}][v${i}]overlay=eof_action=pass:enable='between(t,${c.start.toFixed(3)},${clipEnd(c).toFixed(3)})'[o${i}]`)
       last = `o${i}`
     }
@@ -186,16 +187,26 @@ export class Edits {
     // Titles: each text goes through a file, so no quoting of the user's words is needed.
     const titles = e.clips.filter((c) => c.track === 'T1' && c.text?.content && (c.endCard || shown(tracks, 'T1')))
     titles.forEach((c, k) => {
-      const tf = path.join(textDir, `title${k}.txt`)
-      fs.writeFileSync(tf, c.text.content)
       const size = Math.round((c.text.size || 8) * H / 100)
-      const y = { top: `h*0.08`, center: `(h-text_h)/2`, lower: `h*0.74-text_h`, bottom: `h*0.92-text_h` }[c.text.position || 'bottom']
       const a = `if(lt(t-${c.start},${c.fadeIn || 0.001}),(t-${c.start})/${c.fadeIn || 0.001},if(gt(t,${clipEnd(c) - (c.fadeOut || 0.001)}),(${clipEnd(c)}-t)/${c.fadeOut || 0.001},1))`
       const font = titleFont(c.text.content, this.fontFile).replace(/\\/g, '/').replace(':', '\\:')
-      const tfile = tf.replace(/\\/g, '/').replace(':', '\\:')
       const box = c.text.box ? `:box=1:boxcolor=black@0.55:boxborderw=${Math.round(size * 0.35)}` : ''
-      filters.push(`[${last}]drawtext=fontfile='${font}':textfile='${tfile}':fontsize=${size}:fontcolor=${c.text.color || '#f4ecdc'}:x=(w-text_w)/2:y=${y}${box}:alpha='${a}':enable='between(t,${c.start.toFixed(3)},${clipEnd(c).toFixed(3)})'[t${k}]`)
-      last = `t${k}`
+      // a line too wide for the frame is wrapped (titleLines), each line centred on its own, as the preview draws it
+      const lines = titleLines(c.text.content, c.text.size, W, H)
+      const lh = Math.round(size * 1.15)
+      const block = lh * lines.length
+      lines.forEach((line, j) => {
+        const tf = path.join(textDir, `title${k}${lines.length > 1 ? `_${j}` : ''}.txt`)
+        fs.writeFileSync(tf, lines.length > 1 ? line : c.text.content)
+        const tfile = tf.replace(/\\/g, '/').replace(':', '\\:')
+        const y =
+          lines.length > 1
+            ? { top: `h*0.08+${j * lh}`, center: `(h-${block})/2+${j * lh}`, lower: `h*0.74-${block - j * lh}`, bottom: `h*0.92-${block - j * lh}` }[c.text.position || 'bottom']
+            : { top: `h*0.08`, center: `(h-text_h)/2`, lower: `h*0.74-text_h`, bottom: `h*0.92-text_h` }[c.text.position || 'bottom']
+        const out = lines.length > 1 ? `t${k}_${j}` : `t${k}`
+        filters.push(`[${last}]drawtext=fontfile='${font}':textfile='${tfile}':fontsize=${size}:fontcolor=${c.text.color || '#f4ecdc'}:x=(w-text_w)/2:y=${y}${box}:alpha='${a}':enable='between(t,${c.start.toFixed(3)},${clipEnd(c).toFixed(3)})'[${out}]`)
+        last = out
+      })
     })
     filters.push(`[${last}]null[vout]`)
     if (audio.length) {

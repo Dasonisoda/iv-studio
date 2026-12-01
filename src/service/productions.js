@@ -1,4 +1,4 @@
-import { isHarness } from './harness.js'
+import { harnessJson, isHarness } from './harness.js'
 // Projects: a short film from script to rough cut. (Called "productions" in the code: a "project" already means
 // one shot's renders, see Studio.createProject.) A production holds:
 //   brief    name, logline, aspect, target length, look (style LoRAs, notes)
@@ -20,10 +20,15 @@ import { probe } from './media.js'
 import { ASPECTS } from './plan.js'
 import { SPEED_IDS, SPEEDS, applySpeed, finishFor, isSpeed } from './speed.js'
 import { LTX, writeLtx } from './ltx.js'
-import { DEFAULT_LOCAL_MODEL, jpegOf, noMusic, writeHarness, writeLocal } from './prompter.js'
+import { DEFAULT_LOCAL_MODEL, jpegOf, localChat, localWriterModel, noMusic, writeHarness, writeLocal } from './prompter.js'
 import { askWriter, continuityCheck, writerSees, coverageRules, promptVariants, rewritePrompt, shotListCsv, shotListMarkdown } from './filmcraft.js'
 import { parseScript, sceneText } from './screenplay.js'
-import { applyOps } from './timeline.js'
+import { applyOps, titleLines, tracksOf } from './timeline.js'
+import { applyTrim, blackStretches, captionCues, colorGrades, EDITOR_ROUNDS, fitMusic, snapToBeats, tidyWatch, trimOf, watchBrief, watchFrames, WATCH_SCHEMA, WATCH_SYSTEM } from './editor.js'
+import { barEnergy, barsOf, sectionsOf } from './musicvideo.js'
+import { findBeats } from './reel.js'
+import { FORMATS } from './edits.js'
+import { spawn } from 'node:child_process'
 import { canUse, NAMES, PAID, promptTarget, shotVideo } from './filmmodels.js'
 import { referenceLabels, writeSeedance } from './seedwriter.js'
 import { AD_BEATS, AD_RULES, adBrief, adLogline, adUser, BEAT_IDS, beatsOf, ctaLine, inventedClaims, PLATFORMS } from './adbrief.js'
@@ -52,6 +57,7 @@ const FORMAT_FOR = { '16:9': '1080p', '9:16': 'vertical', '1:1': 'square' }
 const DONE = ['success', 'error', 'cancelled']
 // Continue mode's previews open with the source's last 23 frames (its 22-frame overlap and one more; measured)
 const CONTINUE_OVERLAP = 23 / 24
+const SONG_RATE = 11025 // the music is read as mono at this rate for its beats (reel.js)
 
 const SHOT_RULES = `You are a film director breaking one scene of a screenplay into shots for an AI video model. Each shot is one continuous camera take of 3 to 10 seconds with native sound.
 - Keep the scene's order. Cover its action within the seconds you are given for the scene: when there's more than fits, keep the moments that tell the story and every spoken line.
@@ -553,6 +559,7 @@ export class Productions {
     this.reviewer = reviewer
     this.looking = new Set() // production ids whose look book is being made
     this.reviewing = new Set() // shot ids being reviewed
+    this.editing = new Map() // production id -> { round, stage } while the editor cuts it (agentic phase 2)
     this.studio = studio
     this.queue = queue // the queue (queue.js), for paid shots: queuePaid lines them up, the window OKs them
     this.voices = voices
@@ -1968,6 +1975,7 @@ export class Productions {
       writing: this.writing.has(id),
       looking: this.looking.has(id),
       reviewing: p.scenes.flatMap((sc) => sc.shots).filter((sh) => this.reviewing.has(sh.id)).map((sh) => sh.id),
+      editing: this.editing.get(id) || null,
       filming: run ? { speaking: run.speaking, waiting: run.waiting.size } : null,
       scenes,
       totals: { shots: all.length, seconds: all.reduce((n, s) => n + s.seconds, 0), finished: count('finished'), pick: count('pick'), rendering: count('rendering') + count('finishing') + count('speaking') + count('queued'), speaking: count('speaking') + count('queued'), ready: count('ready'), draft: count('draft'), sketched: all.filter((s) => s.sketch).length, sketching: all.filter((s) => s.sketchSet && !s.sketch).length }
@@ -2091,9 +2099,43 @@ export class Productions {
   }
 
   // ---------- the cut ----------
+  // Each shot's part of the cut, in script order: { shotId, label, line, file, in, out, duration, n, final,
+  // continued }. The finished take, else the picked, the reviewer's or the first preview (takes: shot id -> a
+  // preview's number, to use that take instead). A continuous shot opens with a replay of the previous take: its
+  // previews repeat the last 23 frames, its finished take ("continued") the whole 4 s source. Either way the new
+  // footage is the preview's length less those 23 frames, so the part starts that far from the end.
+  async mediaSeconds(file) {
+    return (await probe(this.edits.ffprobe, file).catch(() => null))?.duration || null
+  }
+  async cutParts(v, missing = [], takes = {}) {
+    const parts = []
+    for (const sc of v.scenes)
+      for (const sh of sc.shots) {
+        const st = sh.state
+        const n = takes[sh.id]
+        const src = (n == null && st.final) || (st.candidates?.length ? st.candidates.find((c) => c.n === (n ?? (st.picked || st.suggested || 1))) || st.candidates[0] : null)
+        if (!src) {
+          missing.push({ scene: sc.heading, shot: sh.id, status: st.status })
+          continue
+        }
+        const file = await this.localCopy(src)
+        const duration = await this.mediaSeconds(file)
+        let from = 0
+        if (sh.filmedFrom === 'continue' && st.candidates?.length && duration) {
+          const pv = await this.mediaSeconds(await this.localCopy(st.candidates[0]))
+          const fresh = pv ? pv - CONTINUE_OVERLAP : 0
+          if (fresh > 0.5 && fresh < duration) from = +(duration - fresh).toFixed(3)
+        }
+        const final = n == null && !!st.final
+        parts.push({ shotId: sh.id, label: `${sc.location || sc.heading} · ${sh.action.slice(0, 40)}`, line: String(sh.line || '').trim(), file, in: from, out: duration, duration, n: final ? st.picked || null : src.n ?? null, final, continued: sh.filmedFrom === 'continue' })
+      }
+    return parts
+  }
+
   // Every shot in script order on V1 of the project's edit (made the first time; V1 is replaced on a rebuild,
-  // other tracks stay): the finished take, else the picked or first preview. Returns { editId, placed, missing }.
-  async roughCut(id) {
+  // other tracks stay). plan (the editor's, editCut): { parts: [{ ...cutParts' part, in, out, grade }], music:
+  // fitMusic's pieces } in place of each whole take and one music clip. Returns { editId, placed, missing, seconds }.
+  async roughCut(id, plan = null) {
     const v = await this.view(id)
     let e
     try {
@@ -2104,77 +2146,281 @@ export class Productions {
     if (!e) e = this.edits.create(`${v.name} · rough cut`)
     e.settings = { ...e.settings, format: FORMAT_FOR[v.aspect] || '1080p', fps: 24 }
     const media = { ...e.media }
-    // V1 is rebuilt; so are the titles the cut put there before (a commercial's captions and call to action), not anyone's own
+    // V1 is rebuilt; so are the titles the cut put there before (a commercial's captions and call to action), and
+    // its music (one clip, or the editor's looped pieces), not anyone's own
     const ours = new Set(e.cutTitles || [])
-    const ops = [...e.clips.filter((c) => c.track === 'V1' || (c.track === 'T1' && ours.has(c.id)) || c.id === e.cutMusic).map((c) => ({ op: 'remove_clip', clip: c.id }))]
+    const music0 = new Set([].concat(e.cutMusic || []))
+    const ops = [...e.clips.filter((c) => c.track === 'V1' || (c.track === 'T1' && ours.has(c.id)) || music0.has(c.id)).map((c) => ({ op: 'remove_clip', clip: c.id }))]
     const missing = []
     let at = 0
     let placed = 0
-    for (const sc of v.scenes)
-      for (const sh of sc.shots) {
-        const st = sh.state
-        const src = st.final || (st.candidates?.length ? st.candidates.find((c) => c.n === (st.picked || st.suggested || 1)) || st.candidates[0] : null)
-        if (!src) {
-          missing.push({ scene: sc.heading, shot: sh.id, status: st.status })
-          continue
-        }
-        const file = await this.localCopy(src)
-        let m = Object.values(media).find((x) => x.path === file)
-        if (!m) {
-          m = await this.edits.addMedia(file, { type: 'iv', label: `${sc.location || sc.heading} · ${sh.action.slice(0, 40)}`, production: v.id })
-          media[m.id] = m
-        }
-        // a continuous shot opens with a replay of the previous take: its previews repeat the last 23 frames, its
-        // finished take ("continued") the whole 4 s source. Either way the new footage is the preview's length less
-        // those 23 frames, so the cut keeps that much from the end.
-        let from = 0
-        if (sh.filmedFrom === 'continue' && st.candidates?.length) {
-          const pv = await probe(this.edits.ffprobe, await this.localCopy(st.candidates[0])).catch(() => null)
-          const fresh = pv?.duration ? pv.duration - CONTINUE_OVERLAP : 0
-          if (fresh > 0.5 && fresh < m.duration) from = +(m.duration - fresh).toFixed(3)
-        }
-        ops.push({ op: 'add_clip', media: m.id, track: 'V1', start: at, in: from, out: m.duration })
-        // a vertical commercial's spoken lines as captions, above the apps' buttons (most watch with the sound off)
-        if (v.kind === 'ad' && v.aspect === '9:16' && String(sh.line || '').trim()) ops.push({ op: 'add_title', content: sh.line.trim(), start: at, duration: +(m.duration - from).toFixed(3), size: 5, position: 'lower', color: '#ffffff', box: true, fadeIn: 0.1, fadeOut: 0.1 })
-        at += m.duration - from
-        placed++
+    const vertical = v.aspect === '9:16'
+    const addMedia = async (file, meta) => {
+      let m = Object.values(media).find((x) => x.path === file)
+      if (!m) {
+        m = await this.edits.addMedia(file, meta)
+        media[m.id] = m
       }
+      return m
+    }
+    for (const s of plan?.parts || (await this.cutParts(v, missing))) {
+      const m = await addMedia(s.file, { type: 'iv', label: s.label, production: v.id })
+      const from = s.in || 0
+      const out = Math.min(s.out ?? m.duration, m.duration || Infinity)
+      ops.push({ op: 'add_clip', media: m.id, track: 'V1', start: +at.toFixed(3), in: from, out, ...(s.grade && { grade: s.grade }) })
+      // a vertical commercial's spoken lines as captions, above the apps' buttons (most watch with the sound off),
+      // in short timed lines that fit the frame (one long line ran off both sides, 2026-11-30)
+      if (v.kind === 'ad' && vertical && s.line) for (const c of captionCues(s.line, +at.toFixed(3), +(out - from).toFixed(3))) ops.push({ op: 'add_title', content: c.content, start: c.start, duration: c.duration, size: 5, position: 'lower', color: '#ffffff', box: true, fadeIn: 0.1, fadeOut: 0.1 })
+      at += out - from
+      placed++
+    }
     // a commercial ends on its end card: the brand colour and logo, with the call to action as real text over it
     if (v.kind === 'ad' && placed) {
       const a = adBrief(v.ad)
       const card = await this.endCardPicture(v).catch(() => null)
       if (card) {
-        let cm = Object.values(media).find((x) => x.path === card)
-        if (!cm) {
-          cm = await this.edits.addMedia(card, { type: 'iv', label: 'End card', production: v.id })
-          media[cm.id] = cm
-        }
-        ops.push({ op: 'add_clip', media: cm.id, track: 'V1', start: at, out: 3, fadeIn: 0.25 })
+        const cm = await addMedia(card, { type: 'iv', label: 'End card', production: v.id })
+        ops.push({ op: 'add_clip', media: cm.id, track: 'V1', start: +at.toFixed(3), out: 3, fadeIn: 0.25 })
       }
-      const vertical = v.aspect === '9:16'
       const color = a.brand.colors[1] || '#f4ecdc'
-      if (!a.brand.logo && a.product.name) ops.push({ op: 'add_title', content: a.product.name, start: at, duration: 3, size: 10, position: 'center', color, fadeIn: 0.3, fadeOut: 0 })
+      if (!a.brand.logo && a.product.name) ops.push({ op: 'add_title', content: a.product.name, start: +at.toFixed(3), duration: 3, size: 10, position: 'center', color, fadeIn: 0.3, fadeOut: 0 })
       const cta = ctaLine(a)
       if (cta) ops.push({ op: 'add_title', content: cta, start: +(at + 0.3).toFixed(3), duration: 2.7, size: vertical ? 5 : 6, position: vertical ? 'lower' : 'bottom', color, fadeIn: 0.3, fadeOut: 0 })
       at += 3
     }
     // one music track under the whole cut (agentic phase 1): the film's music on A1, under the shots' own sound,
-    // faded out at the end. The shots have no music of their own (noMusic).
+    // faded out at the end. The shots have no music of their own (noMusic). The editor's plan fits it to the cut's
+    // length (fitMusic): a shorter song loops on its bar lines, crossfaded between A1 and A2.
+    let tracks = tracksOf(e)
     if (v.music?.file && fs.existsSync(v.music.file) && at > 0) {
-      let mm = Object.values(media).find((x) => x.path === v.music.file)
-      if (!mm) {
-        mm = await this.edits.addMedia(v.music.file, { type: 'music', label: v.music.name || 'Music', production: v.id })
-        media[mm.id] = mm
+      const mm = await addMedia(v.music.file, { type: 'music', label: v.music.name || 'Music', production: v.id })
+      const volume = v.music.volume ?? 0.4
+      const pieces = plan?.music?.pieces?.length ? plan.music.pieces : [{ track: 'A1', start: 0, in: 0, out: +Math.min(mm.duration || at, at).toFixed(3), fadeIn: 0.3, fadeOut: null }]
+      for (const pc of pieces) {
+        if (!tracks.some((t) => t.id === pc.track)) {
+          ops.push({ op: 'add_track', kind: 'audio' })
+          tracks = [...tracks, { id: pc.track, kind: 'audio' }]
+        }
+        const len = pc.out - pc.in
+        ops.push({ op: 'add_clip', media: mm.id, track: pc.track, start: pc.start, in: pc.in, out: +Math.min(pc.out, mm.duration || pc.out).toFixed(3), volume, fadeIn: Math.min(pc.fadeIn, len / 2), fadeOut: +(pc.fadeOut ?? Math.min(2, len / 4)).toFixed(3) })
       }
-      const len = +Math.min(mm.duration || at, at).toFixed(3)
-      ops.push({ op: 'add_clip', media: mm.id, track: 'A1', start: 0, in: 0, out: len, volume: v.music.volume ?? 0.4, fadeIn: 0.3, fadeOut: +Math.min(2, len / 4).toFixed(3) })
     }
     const r = applyOps({ ...e, media }, ops)
-    const music = r.results.find((x) => x.op === 'add_clip' && r.clips.find((c) => c.id === x.clip)?.track === 'A1')?.clip || null
-    Object.assign(e, { clips: r.clips, media: r.media, tracks: r.tracks, markers: r.markers, cutTitles: r.results.filter((x) => x.op === 'add_title').map((x) => x.clip), cutMusic: music })
+    const music = r.results.filter((x) => x.op === 'add_clip' && String(r.clips.find((c) => c.id === x.clip)?.track || '').startsWith('A')).map((x) => x.clip)
+    Object.assign(e, { clips: r.clips, media: r.media, tracks: r.tracks, markers: r.markers, cutTitles: r.results.filter((x) => x.op === 'add_title').map((x) => x.clip), cutMusic: music, cutBy: plan ? 'editor' : 'rough' })
     this.edits.write(e)
     this.patch(id, (q) => (q.editId = e.id))
     return { editId: e.id, placed, missing, seconds: +at.toFixed(2) }
+  }
+
+  // ---------- the editor (agentic co-creating, phase 2, Matthew 2026-12-01) ----------
+  // The film's music as a map: { duration, bpm, beats (only when the beat is clear), bars, sections }.
+  async songMap(file) {
+    const pcm = await this.edits.run(['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', String(SONG_RATE), '-f', 'f32le', 'pipe:1'])
+    const samples = new Float32Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + (pcm.byteLength - (pcm.byteLength % 4))))
+    const duration = +(samples.length / SONG_RATE).toFixed(3)
+    const beat = findBeats(samples, SONG_RATE)
+    const bars = barsOf({ ...beat, duration })
+    const sections = sectionsOf({ bars, energy: barEnergy(samples, SONG_RATE, bars, duration), duration })
+    return { duration, bpm: Math.round(beat.bpm || 0), clear: beat.strength >= 0.3, beats: beat.strength >= 0.3 ? beat.beats : [], bars, sections }
+  }
+
+  // A stretch of a video's picture, measured: { y, sat } (average brightness and colour strength, 0-255), from two
+  // small frames a second.
+  async pictureStats(file, from, len) {
+    const out = String(await this.edits.run(['-v', 'error', '-ss', String(Math.max(0, from)), '-t', String(Math.max(0.3, len)), '-i', file, '-an', '-vf', 'fps=2,scale=160:-2,signalstats,metadata=print:file=-', '-f', 'null', '-']))
+    const avg = (key) => {
+      const xs = [...out.matchAll(new RegExp(`lavfi\\.signalstats\\.${key}=([\\d.]+)`, 'g'))].map((m) => Number(m[1]))
+      return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null
+    }
+    const y = avg('YAVG')
+    return y == null ? null : { y: +y.toFixed(2), sat: +(avg('SATAVG') || 0).toFixed(2) }
+  }
+
+  // The editor's own checks on its export: decodes without errors, no black stretch inside the shots, every title
+  // fits the frame (at most 3 lines), and how loud it came out.
+  async checkExport(file, editId, shotsEnd) {
+    const ff = (args) =>
+      new Promise((resolve) => {
+        const p = spawn(this.edits.ffmpeg, args, { windowsHide: true })
+        let out = ''
+        let err = ''
+        p.stdout.on('data', (d) => (out += d))
+        p.stderr.on('data', (d) => (err += d))
+        p.on('error', () => resolve({ out, err: 'ffmpeg did not start' }))
+        p.on('close', () => resolve({ out, err }))
+      })
+    const decode = await ff(['-v', 'error', '-i', file, '-f', 'null', '-'])
+    const errors = decode.err.trim() ? decode.err.trim().split('\n').length : 0
+    const looked = await ff(['-v', 'error', '-i', file, '-an', '-vf', 'fps=8,scale=96:-2,signalstats,metadata=print:file=-', '-f', 'null', '-'])
+    const ys = []
+    let t = null
+    for (const line of looked.out.split('\n')) {
+      const pt = /pts_time:([\d.]+)/.exec(line)
+      if (pt) t = Number(pt[1])
+      const y = /lavfi\.signalstats\.YAVG=([\d.]+)/.exec(line)
+      if (y && t != null) ys.push({ t, y: Number(y[1]) })
+    }
+    const black = blackStretches(ys, { to: shotsEnd - 0.1 })
+    const e = this.edits.get(editId)
+    const { width: W, height: H } = FORMATS[e.settings.format] || FORMATS['1080p']
+    const titles = e.clips.filter((c) => c.track === 'T1' && c.text?.content)
+    const lines = titles.map((c) => titleLines(c.text.content, c.text.size, W, H).length)
+    return { errors, black, titles: titles.length, wrapped: lines.filter((n) => n > 1).length, tooTall: lines.filter((n) => n > 3).length, loudness: e.exports?.at(-1)?.loudness || null, ok: !errors && !black.length && !lines.some((n) => n > 3) }
+  }
+
+  // The editor watches its own export: frames around every cut and from each shot's middle go to the person's
+  // writer (it needs eyes), which says what to trim or which take to swap. Returns tidyWatch's { verdict, notes, fixes }.
+  async watchCut(file, parts, { endCard = 0, round = 0 } = {}) {
+    const frames = watchFrames(parts, { endCard })
+    const images = []
+    for (const [i, f] of frames.entries()) {
+      const data = await this.edits.run(['-v', 'error', '-ss', String(f.at), '-i', file, '-frames:v', '1', '-vf', 'scale=640:-2', '-f', 'image2pipe', '-c:v', 'mjpeg', '-q:v', '4', 'pipe:1']).catch(() => null)
+      if (data?.length) images.push({ name: `frame-${i + 1}-${f.label.replace(/[^a-z0-9]+/gi, '-')}-at-${f.at}s.jpg`, data: data.toString('base64'), label: `${f.label} (${f.at} s)` })
+    }
+    if (!images.length) throw new Error("Couldn't read frames from the cut.")
+    const cuts = []
+    let t = 0
+    for (const p of parts.slice(0, -1)) cuts.push((t += p.out - p.in))
+    const length = parts.reduce((n, p) => n + p.out - p.in, 0) + endCard
+    const brief = watchBrief({ shots: parts.map((p) => ({ label: p.label, seconds: p.out - p.in, trim: p.why, line: p.line, others: !!p.others })), cuts, length, round })
+    const list = images.map((im) => `${im.name}: ${im.label}`).join('\n')
+    const { engine, model } = this.writer()
+    let data
+    if (isHarness(engine)) {
+      const user = `${brief}\n\nFrames from the cut, in order:\n${list}${engine === 'claude' ? '\nOpen each frame with the Read tool before you answer.' : ''}\n\nAnswer with the JSON object only.`
+      data = await harnessJson({ engine, model, system: WATCH_SYSTEM, user, schema: WATCH_SCHEMA, images })
+    } else {
+      const { name } = await localWriterModel(model || this.model(), { needsEyes: 'watch the cut' })
+      data = await localChat({ model: name, system: WATCH_SYSTEM, schema: WATCH_SCHEMA, temperature: 0.3, ctx: 16384, cpu: await this.studio().gpuBusy().catch(() => false), timeoutMs: 900000, messages: [{ role: 'user', content: `${brief}\n\nThe images attached are frames from the cut, in order:\n${list}`, images: images.map((im) => im.data) }] })
+    }
+    return tidyWatch(data, parts.length, { canSwap: parts.map((p) => !!p.others) })
+  }
+
+  // The editor cuts the film (Matthew 2026-12-01, "start building phase 2"): each shot trimmed to its usable part
+  // from the reviewer's notes, cuts moved onto the music's beats, the music fitted to the cut's length, every shot's
+  // colour matched, captions that fit; then it exports, checks and watches the export, and fixes it (trims or
+  // another take) up to EDITOR_ROUNDS times before the person sees it. Nothing films or spends. The cut is the
+  // film's edit (editId); the export is kept in the app data (productions\cuts\<id>) and on the film as editor.
+  async editCut(id) {
+    if (this.editing.has(id)) throw new Error('The editor is already cutting this film.')
+    const state = { round: 0, stage: 'planning' }
+    this.editing.set(id, state)
+    this.onChange(id)
+    try {
+      return await this.runEditor(id, state)
+    } catch (err) {
+      this.patch(id, (q) => (q.editor = { ...(q.editor || {}), error: String(err.message || err), at: now() }))
+      throw err
+    } finally {
+      this.editing.delete(id)
+      this.onChange(id)
+    }
+  }
+
+  async runEditor(id, state) {
+    const step = (stage, round = state.round) => {
+      Object.assign(state, { stage, round })
+      this.onChange(id)
+    }
+    const v = await this.view(id)
+    const shotOf = Object.fromEntries(v.scenes.flatMap((sc) => sc.shots.map((sh) => [sh.id, sh])))
+    const missing = []
+    const takes = {}
+    const tried = {} // shot id -> the takes the cut has used, so a swap never goes back to one the editor left
+    // each shot's part, trimmed from its review (a continuous shot keeps its start; its review timed the replay too)
+    const partOf = (p) => {
+      const sh = shotOf[p.shotId]
+      const review = p.continued || !p.duration ? null : p.n != null ? sh.state.reviews?.[String(p.n)] : null
+      const t = trimOf(review, p.duration || 0, { spoken: !!p.line })
+      const a = Math.max(p.in, t.in)
+      const b = t.out > a + 0.5 ? t.out : p.out
+      return { ...p, in: a, out: b, why: t.why }
+    }
+    let parts = (await this.cutParts(v, missing)).map(partOf)
+    for (const p of parts) tried[p.shotId] = new Set([p.n])
+    // whether a shot has a take the cut hasn't used (a finished or paid take is the only one)
+    const others = (ps) => ps.map((p) => ({ ...p, others: !p.final && (shotOf[p.shotId].state.candidates || []).some((c) => !tried[p.shotId].has(c.n)) }))
+    if (!parts.length) throw new Error('Film the shots first: the editor cuts what was filmed.')
+    const endCard = v.kind === 'ad' ? 3 : 0
+    const total = (ps) => ps.reduce((n, p) => n + p.out - p.in, 0) + endCard
+    // the music, and the cuts on its beats
+    const song = v.music?.file && fs.existsSync(v.music.file) ? await this.songMap(v.music.file).catch(() => null) : null
+    const onBeats = (ps) => (song?.beats.length ? snapToBeats(ps, fitMusic(song, total(ps)).beats) : ps.map((p) => ({ ...p, onBeat: false })))
+    // colour: every shot toward the film's middle
+    const grade = async (ps) => {
+      step('grading')
+      const stats = []
+      for (const p of ps) stats.push(await this.pictureStats(p.file, p.in, p.out - p.in).catch(() => null))
+      const g = colorGrades(stats)
+      return ps.map((p, i) => ({ ...p, grade: g[i] }))
+    }
+    parts = await grade(onBeats(parts))
+    const dir = path.join(this.dir, 'cuts', id)
+    fs.rmSync(dir, { recursive: true, force: true })
+    const rounds = []
+    let cut = null
+    for (let round = 0; round <= EDITOR_ROUNDS; round++) {
+      step('cutting', round)
+      const music = song ? fitMusic(song, total(parts)) : null
+      cut = await this.roughCut(id, { parts, music })
+      step('exporting', round)
+      const file = await this.edits.export(cut.editId, dir)
+      step('checking', round)
+      const checks = await this.checkExport(file, cut.editId, total(parts) - endCard)
+      step('watching', round)
+      const look = await this.watchCut(file, (parts = others(parts)), { endCard, round }).catch((err) => ({ verdict: 'good', notes: [`The editor couldn't watch the cut: ${err.message}`], fixes: [], failed: true }))
+      const r = { file, seconds: cut.seconds, checks, notes: look.notes, fixes: look.fixes, applied: [], skipped: [...(look.skipped || [])], ...(look.failed && { failed: true }) }
+      rounds.push(r)
+      if (round === EDITOR_ROUNDS || !look.fixes.length) break
+      // the fixes: trims, or the shot's next best take (only a shot not finished yet: its finish is the take)
+      let swapped = false
+      for (const f of look.fixes) {
+        const i = f.shot - 1
+        const p = parts[i]
+        if (f.kind === 'other_take') {
+          const st = shotOf[p.shotId].state
+          const order = Object.entries(st.reviews || {})
+            .map(([n, rv]) => ({ n: Number(n), rank: { usable: 0, usable_with_fixes: 1, redo: 2 }[rv.verdict] ?? 3 }))
+            .filter((x) => !tried[p.shotId].has(x.n) && st.candidates?.some((c) => c.n === x.n))
+            .sort((a, b) => a.rank - b.rank)
+          if (p.final || !order.length) {
+            r.skipped.push(`Shot ${f.shot}: no other take to use`)
+            continue
+          }
+          takes[p.shotId] = order[0].n
+          tried[p.shotId].add(order[0].n)
+          const fresh = (await this.cutParts(v, [], takes)).find((x) => x.shotId === p.shotId)
+          if (!fresh) continue
+          parts[i] = partOf(fresh)
+          swapped = true
+          r.applied.push(`Shot ${f.shot}: take ${order[0].n} instead of take ${p.n}`)
+        } else {
+          const t = applyTrim(p, f)
+          if (!t) {
+            r.skipped.push(`Shot ${f.shot}: too short to trim further`)
+            continue
+          }
+          parts[i] = { ...t, why: [p.why, `${f.kind === 'trim_head' ? 'start' : 'end'} trimmed ${(f.kind === 'trim_head' ? t.in - p.in : p.out - t.out).toFixed(2)} s by the editor`].filter(Boolean).join('; ') }
+          r.applied.push(`Shot ${f.shot}: ${f.kind === 'trim_head' ? 'start' : 'end'} trimmed ${(f.kind === 'trim_head' ? t.in - p.in : p.out - t.out).toFixed(2)} s`)
+        }
+      }
+      if (!r.applied.length) break
+      parts = onBeats(parts)
+      if (swapped) parts = await grade(parts)
+    }
+    const editor = {
+      at: now(),
+      editId: cut.editId,
+      file: rounds.at(-1).file,
+      seconds: rounds.at(-1).seconds,
+      rounds,
+      missing,
+      music: song ? { name: v.music.name || path.basename(v.music.file), bpm: song.bpm, clearBeat: song.clear, looped: fitMusic(song, total(parts)).looped, songSeconds: song.duration } : null,
+      shots: parts.map((p) => ({ shotId: p.shotId, n: p.n, final: p.final, in: p.in, out: p.out, take: p.duration, why: p.why, onBeat: !!p.onBeat, grade: p.grade || null }))
+    }
+    this.patch(id, (q) => (q.editor = editor))
+    return editor
   }
 
   // ---------- the animatic ----------

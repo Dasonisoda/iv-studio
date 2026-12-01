@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { active, audible, clipEnd, fadeGain, fileUrl, shown, videoLayers } from './model'
+import { active, audible, clipEnd, fadeGain, fileUrl, gradeCss, shown, titleLines, videoLayers } from './model'
 
 // The live preview: one hidden <video>/<audio>/<img> per clip, kept in step with the playhead, and a
 // canvas that draws the visible video tracks bottom up (V1, then V2 over it, ...), then titles, each with its
@@ -60,7 +60,9 @@ export default function Preview({ clips, media, tracks, format, time, playing, r
         const sh = el.videoHeight || el.naturalHeight
         const s = Math.min(W / sw, H / sh)
         g.globalAlpha = fadeGain(c, t)
+        g.filter = gradeCss(c.grade)
         g.drawImage(el, (W - sw * s) / 2, (H - sh * s) / 2, sw * s, sh * s)
+        g.filter = 'none'
       }
     }
     for (const c of shown(tr, 'T1') ? active(state.current.clips, 'T1', t) : []) {
@@ -71,7 +73,7 @@ export default function Preview({ clips, media, tracks, format, time, playing, r
       g.font = `600 ${size}px "Barlow Condensed", "Barlow", Impact, sans-serif`
       g.textAlign = 'center'
       g.textBaseline = 'top'
-      const lines = tx.content.split('\n')
+      const lines = titleLines(tx.content, tx.size, W, H)
       const lh = size * 1.15
       const block = lh * lines.length
       const y0 = { top: H * 0.08, center: (H - block) / 2, lower: H * 0.74 - block, bottom: H * 0.92 - block }[tx.position || 'bottom']

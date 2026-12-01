@@ -22804,3 +22804,78 @@ html.chat-window body {
 :root.rm .crew-chip.busy {
   animation: none;
 }
+
+/* The editor (agentic phase 2): its card on Watch, the look-by-look notes, and the cut/takes switch */
+.ed-card {
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin: 0 0 14px;
+  background: rgba(255, 255, 255, 0.02);
+  min-width: 0;
+}
+.ed-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.ed-head > div:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.ed-head h3 {
+  margin: 0 0 2px;
+  font-size: 15px;
+}
+.ed-head p {
+  margin: 0;
+}
+.ed-act {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+.ed-act .btn {
+  min-height: 44px;
+}
+.ed-body {
+  margin-top: 10px;
+  padding-left: 42px;
+}
+.ed-lines,
+.ed-looks {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.ed-looks li + li {
+  margin-top: 4px;
+}
+.ed-fixed {
+  color: var(--accent, #e8c27a);
+}
+.warn-text {
+  color: #e8c27a;
+}
+.ed-switch {
+  margin: 0 0 10px;
+}
+.ed-switch button {
+  min-height: 44px;
+}
+@media (max-width: 760px) {
+  .ed-head {
+    flex-wrap: wrap;
+  }
+  .ed-act {
+    width: 100%;
+  }
+  .ed-act .btn {
+    width: 100%;
+  }
+  .ed-body {
+    padding-left: 0;
+  }
+}

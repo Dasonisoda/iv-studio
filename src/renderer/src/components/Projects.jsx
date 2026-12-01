@@ -405,7 +405,7 @@ export function ProjectPage({ productionId, notify, go, openShot, openEdit, char
   // while anything is being written, planned, sketched or filmed, look again every few seconds
   useEffect(() => {
     clearTimeout(timer.current)
-    if (v && (v.writing || v.filming || v.breakdown?.state === 'running' || v.totals.rendering > 0 || v.totals.sketching > 0)) timer.current = setTimeout(load, 4000)
+    if (v && (v.writing || v.filming || v.editing || v.breakdown?.state === 'running' || v.totals.rendering > 0 || v.totals.sketching > 0)) timer.current = setTimeout(load, 4000)
   }, [v])
   if (!v) return null
   const act = async (fn, ok) => {
@@ -1347,7 +1347,7 @@ function FilmModels({ v, act, ready }) {
 // shot; the cut's one music track; and the take reviewer, which watches every take as it lands on the person's own
 // prompt writer and picks the best one. Nothing here films or spends.
 const VERDICT = { usable: ['Usable', 'ok'], usable_with_fixes: ['Usable with fixes', 'warn'], redo: ['Redo', 'bad'] }
-function CrewCard({ v, act }) {
+function CrewCard({ v, act, onWatch }) {
   const [songs, setSongs] = useState([])
   useEffect(() => {
     let live = true
@@ -1456,6 +1456,116 @@ function CrewCard({ v, act }) {
           {failed.length > 0 && <span className="small pink">Shot {n(failed[0].id)}: {failed[0].crew.error}</span>}
         </div>
       </div>
+      <EditorCard v={v} act={act} compact onWatch={onWatch} />
+    </section>
+  )
+}
+
+// The editor (agentic co-creating, phase 2): trims each shot to its best part from the reviewer's notes, cuts on the
+// music's beat, fits the music to the cut's length, matches the colour, keeps captions in the frame, then watches its
+// own export and fixes it up to twice. Free; nothing is filmed. compact: the crew card's one-line row.
+const EDIT_STAGE = { planning: 'Reading the takes', grading: 'Matching the colour', cutting: 'Cutting', exporting: 'Exporting the cut', checking: 'Checking the export', watching: 'Watching its own cut' }
+const EDIT_LOOKS = 3 // the editor's first cut and up to two fixes
+// The editor's cut no longer matches the takes (a new take was picked or finished since).
+function editorStale(v, ed) {
+  if (!ed?.shots) return false
+  const now = v.scenes.flatMap((s) => s.shots).filter((sh) => sh.state?.final || sh.state?.candidates?.length)
+  if (now.length !== ed.shots.length) return true
+  return ed.shots.some((x) => {
+    const st = now.find((sh) => sh.id === x.shotId)?.state
+    if (!st) return true
+    if (x.final) return !st.final
+    return !!st.final || (st.picked || st.suggested || 1) !== x.n
+  })
+}
+function editorLines(ed) {
+  const out = []
+  const trimmed = ed.shots.filter((s) => s.why)
+  trimmed.forEach((s) => out.push(`Shot ${ed.shots.indexOf(s) + 1}: ${s.why}.`))
+  if (ed.music) {
+    const cuts = Math.max(0, ed.shots.length - 1)
+    if (ed.music.clearBeat) out.push(`${ed.shots.filter((s, i) => i < cuts && s.onBeat).length} of ${plural(cuts, 'cut')} on the beat of ${ed.music.name} (${ed.music.bpm} BPM).`)
+    else out.push(`${ed.music.name} has no clear beat, so the cuts stay where the shots end.`)
+    out.push(ed.music.looped ? `The song (${ed.music.songSeconds.toFixed(0)} s) carries on ${ed.music.looped === 1 ? 'once' : `${ed.music.looped} times`} from a later bar to cover the cut, on the beat.` : 'The song fades out over its last bar.')
+  }
+  const graded = ed.shots.filter((s) => s.grade).length
+  if (graded) out.push(`${plural(graded, 'shot')}' colour matched to the rest.`)
+  return out
+}
+function EditorCard({ v, act, compact = false, onWatch }) {
+  const ed = v.editor || {}
+  const done = ed.rounds?.length ? ed : null
+  const stale = done && editorStale(v, done)
+  const busy = v.editing
+  const run = () => act(() => P().editCut(v.id), (r) => (r ? `The editor's cut is ready: ${r.seconds.toFixed(1)} s, after ${plural(r.rounds.length, 'look')}.` : null))
+  const last = done?.rounds.at(-1)
+  const status = busy ? `${EDIT_STAGE[busy.stage] || 'Working'}… (look ${busy.round + 1} of ${EDIT_LOOKS})` : done ? `${done.seconds.toFixed(1)} s cut · ${plural(done.rounds.length, 'look')}${stale ? ' · the takes changed since' : ''}` : 'Not cut yet'
+  const button = busy ? null : (
+    <button className={`btn btn-small ${done && !stale ? '' : 'btn-primary'}`} onClick={run} title="Trims each shot to its best part, cuts on the beat, fits the music, matches the colour, then watches its own cut and fixes it. Free, on this PC and your prompt writer.">
+      {done ? 'Cut it again' : '✦ Let the editor cut it'}
+    </button>
+  )
+  if (compact)
+    return (
+      <div className="crew-row">
+        <div className="crew-role">
+          <b>Editor</b>
+          <span className="small dim">Trims, cuts on the beat, fits the music, matches the colour, checks its own cut</span>
+        </div>
+        <div className="crew-book">
+          <span className={`mono small ${busy ? 'busy' : 'dim'}`}>{status}</span>
+          {ed.error && !busy && <span className="small pink">{ed.error}</span>}
+        </div>
+        <div className="crew-act">
+          {button}
+          {done && onWatch && (
+            <button className="btn btn-small" onClick={onWatch}>
+              Watch it
+            </button>
+          )}
+        </div>
+      </div>
+    )
+  return (
+    <section className="ed-card" aria-label="The editor">
+      <div className="ed-head">
+        <span className="crew-icon">
+          <WizIcon name="spark" size={18} />
+        </span>
+        <div>
+          <h3>The editor</h3>
+          <p className="small dim">Trims each shot to its best part, cuts on the beat, fits the music, matches the colour and keeps words in the frame. Then it watches its own cut and fixes it, up to twice, before you see it. Free; nothing is filmed.</p>
+        </div>
+        <div className="ed-act">
+          {busy ? <span className="mono small busy">{status}</span> : button}
+        </div>
+      </div>
+      {ed.error && !busy && <p className="small pink">{ed.error}</p>}
+      {done && (
+        <div className="ed-body">
+          {stale && <p className="small warn-text">A take changed since this cut. Cut it again to use it.</p>}
+          <ul className="ed-lines small">
+            {editorLines(done).map((l, i) => (
+              <li key={i}>{l}</li>
+            ))}
+          </ul>
+          <ol className="ed-looks small">
+            {done.rounds.map((r, i) => (
+              <li key={i}>
+                <b className="mono">Look {i + 1}</b>
+                {r.notes.length ? ` ${r.notes.join(' ')}` : r.failed ? '' : ' Nothing to fix.'}
+                {r.applied.length > 0 && <span className="ed-fixed"> Fixed: {r.applied.join('; ')}.</span>}
+                {r.skipped?.length > 0 && <span className="dim"> Couldn't: {r.skipped.join('; ')}.</span>}
+              </li>
+            ))}
+          </ol>
+          <p className={`small ${last.checks.ok ? 'dim' : 'pink'}`}>
+            {last.checks.ok
+              ? `The export plays through cleanly, with no black gaps${last.checks.titles ? `, and every title fits the frame${last.checks.wrapped ? ` (${plural(last.checks.wrapped, 'title')} on two lines)` : ''}` : ''}.`
+              : [last.checks.errors && `${plural(last.checks.errors, 'decoding error')}`, last.checks.black.length && `black from ${last.checks.black[0].from} s`, last.checks.tooTall && `${plural(last.checks.tooTall, 'title')} too long for the frame`].filter(Boolean).join(' · ')}
+          </p>
+        </div>
+      )}
     </section>
   )
 }
@@ -1846,7 +1956,7 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
         </details>
       )}
       <FilmModels v={v} act={act} ready={ready} />
-      <CrewCard v={v} act={act} />
+      <CrewCard v={v} act={act} onWatch={() => setStep('watch')} />
       {film && paidLater.length > 0 && <p className="small dim">{paidLater.length === 1 ? 'One shot is' : `${paidLater.length} shots are`} picked for a paid model. Film it shows {paidLater.length === 1 ? 'its price' : 'their prices'} first, in one confirm, then {paidLater.length === 1 ? 'it films' : 'they film'} through the queue: one take each, final as it is.</p>}
       {b?.sketchError && !film && <p className="small pink">Sketches: {b.sketchError}</p>}
       {b?.state === 'done' && !film && b.cutScenes?.length > 0 && (
@@ -2590,11 +2700,15 @@ function Watch({ v, act, openEdit, setStep, notify }) {
   const [exporting, setExporting] = useState(false)
   const cur = playable[at]
   const previewsOnly = playable.filter((p) => !p.final).length
-  const cut = () => act(() => P().roughCut(v.id))
+  // the editor's cut, when there is one and the takes haven't changed since, is the film: saving and fine-tuning use
+  // it as it is instead of putting the whole takes back end to end
+  const ed = v.editor?.rounds?.length && !editorStale(v, v.editor) ? v.editor : null
+  const [show, setShow] = useState('editor')
+  const cut = () => (ed ? Promise.resolve({ editId: ed.editId }) : act(() => P().roughCut(v.id)))
   async function exportFilm() {
     setExporting(true)
     try {
-      const r = await P().roughCut(v.id)
+      const r = ed ? { editId: ed.editId } : await P().roughCut(v.id)
       const file = await window.ivstudio.edits.export(r.editId)
       notify(`Saved ${file}`, 'info')
       window.ivstudio.files.reveal(file).catch(() => {})
@@ -2615,10 +2729,26 @@ function Watch({ v, act, openEdit, setStep, notify }) {
         </div>
       </section>
     )
+  const edView = ed && show === 'editor'
   return (
     <section className="wiz-page wide">
+      <EditorCard v={v} act={act} />
+      {ed && (
+        <div className="segmented ed-switch" role="tablist" aria-label="What plays">
+          <button role="tab" aria-selected={show === 'editor'} className={show === 'editor' ? 'on' : ''} onClick={() => setShow('editor')}>
+            The editor's cut
+          </button>
+          <button role="tab" aria-selected={show === 'takes'} className={show === 'takes' ? 'on' : ''} onClick={() => setShow('takes')}>
+            The takes in order
+          </button>
+        </div>
+      )}
       <div className="wiz-watch" style={{ '--ratio': ratio(v.aspect) }}>
-        <video key={cur.take.path || cur.take.url} className="wiz-watch-video" src={src(cur.take)} autoPlay={at > 0} controls playsInline onEnded={() => at + 1 < playable.length && setAt(at + 1)} />
+        {edView ? (
+          <video key={ed.file} className="wiz-watch-video" src={fileUrl(ed.file)} controls playsInline />
+        ) : (
+          <video key={cur.take.path || cur.take.url} className="wiz-watch-video" src={src(cur.take)} autoPlay={at > 0} controls playsInline onEnded={() => at + 1 < playable.length && setAt(at + 1)} />
+        )}
         {safe && (
           <span className="wiz-safe" aria-hidden="true">
             <span className="wiz-safe-top" />
