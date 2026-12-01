@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { active, audible, clipEnd, fadeGain, fileUrl, gradeCss, shown, titleLines, videoLayers } from './model'
+import { HOLD_MS, active, audible, clipEnd, fadeGain, fileUrl, gradeCss, holdFrame, mediaBroken, mediaReady, shown, titleLines, videoLayers } from './model'
 
 // The live preview: one hidden <video>/<audio>/<img> per clip, kept in step with the playhead, and a
 // canvas that draws the visible video tracks bottom up (V1, then V2 over it, ...), then titles, each with its
@@ -43,19 +43,38 @@ export default function Preview({ clips, media, tracks, format, time, playing, r
     }
   }, [clips, media])
 
+  // Pausing seeks each video to the exact frame, and a split gives its halves new elements that load their file; for
+  // those few frames a clip isn't ready. Rather than clear to black and blink (1.2.0), keep the last frame up to
+  // HOLD_MS and draw again once it is ready (seeked / loadeddata / onload, the play loop, or the timer below).
+  const drawn = useRef(0) // the canvas height last drawn at: a new format resizes (and wipes) the canvas, so nothing to keep
+  const hold = useRef({ since: 0, timer: 0 })
   function draw(t) {
     const cv = canvas.current
     if (!cv) return
+    const tr = state.current.tracks
+    const layers = videoLayers(tr).filter((x) => !x.hidden)
+    const waiting = layers.some((track) =>
+      active(state.current.clips, track.id, t).some((c) => {
+        const el = els.current.get(c.id)
+        return el && !mediaReady(el) && !mediaBroken(el)
+      })
+    )
+    const h = holdFrame({ waiting, drawn: drawn.current === H, since: hold.current.since, now: performance.now() })
+    clearTimeout(hold.current.timer)
+    hold.current.since = h.since
+    if (h.hold) {
+      hold.current.timer = setTimeout(() => !state.current.playing && draw(state.current.time), HOLD_MS + 20)
+      return
+    }
+    drawn.current = H
     const g = cv.getContext('2d')
     g.globalAlpha = 1
     g.fillStyle = '#000'
     g.fillRect(0, 0, W, H)
-    const tr = state.current.tracks
-    for (const track of videoLayers(tr).filter((x) => !x.hidden)) {
+    for (const track of layers) {
       for (const c of active(state.current.clips, track.id, t)) {
         const el = els.current.get(c.id)
-        const ready = el && (el instanceof HTMLImageElement ? el.complete && el.naturalWidth : el.readyState >= 2)
-        if (!ready) continue
+        if (!el || !mediaReady(el)) continue
         const sw = el.videoWidth || el.naturalWidth
         const sh = el.videoHeight || el.naturalHeight
         const s = Math.min(W / sw, H / sh)
@@ -104,7 +123,9 @@ export default function Preview({ clips, media, tracks, format, time, playing, r
       el.volume = Math.max(0, Math.min(1, (c.volume ?? 1) * fadeGain(c, t)))
       if (play && r > 0) {
         if (el.playbackRate !== r) el.playbackRate = r
-        if (Math.abs(el.currentTime - want) > 0.25 * r) el.currentTime = want
+        // not while it is still seeking: a fresh element (a split's new half) seeks slowly, and seeking it again on
+        // every frame kept it from ever showing a picture (1.2.0: seconds of black after a split)
+        if (!el.seeking && Math.abs(el.currentTime - want) > 0.25 * r) el.currentTime = want
         if (el.paused) el.play().catch(() => {})
       } else {
         if (!el.paused) el.pause()
@@ -157,6 +178,7 @@ export default function Preview({ clips, media, tracks, format, time, playing, r
 
   useEffect(
     () => () => {
+      clearTimeout(hold.current.timer)
       for (const el of els.current.values()) {
         el.pause?.()
         el.removeAttribute('src')
