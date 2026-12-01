@@ -13,7 +13,7 @@ export const TOURS = {
     title: 'The tour',
     steps: [
       { title: 'A quick look round', text: 'Two minutes, page by page. End it any time with Esc or the ×; you can take it again from Settings, About.' },
-      { go: { page: 'home', section: 'video' }, at: '.quick-cards', title: 'The Dashboard', text: 'Where IV Studio opens. Start anything from these cards; your latest work and your cast sit below.' },
+      { go: { page: 'home', section: 'video' }, at: '.dash-start', title: 'The Dashboard', text: 'Where IV Studio opens. Start anything from these posters; your latest work and your cast sit below.' },
       { go: { page: 'create', section: 'video', create: 'video' }, at: 'step:What happens', title: 'Create', text: 'Say what happens in plain words and IV Studio writes the H3 prompt. Pick who is in it and the shape above and below.' },
       { go: { page: 'create', section: 'video', create: 'video' }, at: ['.shot-card', '.create-dock'], title: 'Hunt, pick, finish', text: 'Hunt renders a few quick previews. You pick the best one on its shot page and finish it at full size.' },
       { go: { page: 'library', section: 'video' }, at: '.shelf-grid', title: 'Shots', text: 'Every shot you have made, with its takes and finals.' },
@@ -34,9 +34,9 @@ export const TOURS = {
     steps: [
       { at: '.ivw-launch-logo', title: 'Hivemind', text: 'Click the IV logo to open Hivemind. Open a creative brief from Outreach with its business context attached. Prepare your project here, then hand selected finished files and a caption to Signal as an unapproved draft.' },
       { title: 'Welcome to IV Studio', text: 'Everything here runs on your own ComfyUI with MiniMax H3: shots with sound, pictures, voices, music and films. This tour takes a minute.' },
-      { at: '.quick-cards', title: 'Start something', text: 'Each card opens the right page ready to go: a new shot, a picture, a short film, an edit, a song, a voice line and more.' },
-      { at: '.dash-recent', title: 'Your latest work', text: 'The newest things you made. Click one to watch it and step through its versions.' },
-      { at: '.cast-cards', title: 'Your cast', text: 'Your characters, with their faces and voices. New shot starts a shot with them already picked.' },
+      { at: '.dash-start', title: 'Start something', text: 'Each poster opens the right page ready to go: a new shot, a picture, a short film, an edit, a song, a voice line and more. Scroll a row with the mouse wheel or its arrows.' },
+      { at: '.dash-recent', title: 'Your latest work', text: 'The newest things you made; videos play when you point at them. Click one to watch it and step through its versions.' },
+      { at: '.dash-cast', title: 'Your cast', text: 'Your characters, with their faces and voices. Click one to start a shot with them already picked, or Say a line for one with a voice.' },
       { at: '.nav', title: 'Every page', text: 'The sidebar has every page. Visual and Audio at the bottom switch between the picture side and the sound side.' },
       { at: '.chat-open', title: 'Chat with your agent', text: 'Your own Claude, ChatGPT, Hermes or Local AI (free, in Ollama), inside IV Studio. Type or talk; it knows what you’re looking at. History keeps earlier conversations, Activity shows what agents did (with Undo), and it can pop out into its own window.' },
       { at: '.engine-badge', title: 'ComfyUI and your GPU', text: 'Whether ComfyUI is ready, and how much of your graphics card and memory is in use. Free memory unloads models when you need room.' },

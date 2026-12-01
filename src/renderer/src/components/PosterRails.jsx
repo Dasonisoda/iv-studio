@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Children, useEffect, useRef, useState } from 'react'
 import WizIcon from './WizIcons'
 import Loading from './Loading'
 import { fileUrl } from './edit/model'
@@ -6,10 +6,18 @@ import { fileUrl } from './edit/model'
 // "New game / load game" rows of posters (Matthew 2026-11-30: "a catalog up here ... netflix style that you can mouse
 // wheel or arrow through"), shared by Projects, Shots and Edit: Start new (what you can make) and Continue (what you
 // made last). Each row scrolls sideways with its arrows, the mouse wheel (only while it has further to go, so at its
-// ends the page scrolls as usual) and the arrow keys (from poster to poster).
-export function Rail({ label, children }) {
+// ends the page scrolls as usual) and the arrow keys (from poster to poster). more: [words, onClick], a link beside the
+// row's name (the Dashboard's "Everything in the Library →").
+export function Rail({ label, more = null, className = '', children }) {
   const row = useRef(null)
   const [edge, setEdge] = useState({ left: false, right: false })
+  // posters that arrive after the row first draws (the Dashboard's cast) would leave it snapped to the last one: until
+  // the person scrolls it themselves, a row starts at its beginning whenever its posters change
+  const touched = useRef(false)
+  const count = Children.count(children)
+  useEffect(() => {
+    if (!touched.current && row.current) row.current.scrollLeft = 0
+  }, [count])
   const look = () => {
     const el = row.current
     if (el) setEdge({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 })
@@ -23,6 +31,7 @@ export function Rail({ label, children }) {
       if (!d) return
       if ((d > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 2) || (d < 0 && el.scrollLeft > 2)) {
         e.preventDefault()
+        touched.current = true
         el.scrollLeft += d
       }
     }
@@ -31,9 +40,10 @@ export function Rail({ label, children }) {
     ro.observe(el)
     return () => (el.removeEventListener('wheel', wheel), ro.disconnect())
   }, [])
-  const by = (dir) => row.current?.scrollBy({ left: dir * row.current.clientWidth * 0.85, behavior: 'smooth' })
+  const by = (dir) => ((touched.current = true), row.current?.scrollBy({ left: dir * row.current.clientWidth * 0.85, behavior: 'smooth' }))
   const key = (e) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
+    touched.current = true
     const all = [...row.current.querySelectorAll('.proj-poster')]
     const i = all.indexOf(document.activeElement)
     if (i < 0) return
@@ -43,8 +53,17 @@ export function Rail({ label, children }) {
     next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
   }
   return (
-    <section className="proj-rail" aria-label={label}>
-      <h2 className="proj-rail-label mono">{label}</h2>
+    <section className={`proj-rail ${className}`} aria-label={label}>
+      {more ? (
+        <div className="proj-rail-head">
+          <h2 className="proj-rail-label mono">{label}</h2>
+          <button type="button" className="link-btn mono proj-rail-more" onClick={more[1]}>
+            {more[0]} →
+          </button>
+        </div>
+      ) : (
+        <h2 className="proj-rail-label mono">{label}</h2>
+      )}
       <div className="proj-rail-wrap">
         <button className={`proj-rail-arrow left ${edge.left ? '' : 'off'}`} aria-label={`${label}: back`} tabIndex={-1} onClick={() => by(-1)}>
           ‹
@@ -68,8 +87,10 @@ export const focusOf = (aspect) => (TALL.includes(aspect) ? '12%' : aspect === '
 
 // One poster. art: a picture's address behind it; video: a video's address that stands for it instead and plays,
 // silent, while the pointer is on it (a shot's take). aspect: the picture's shape, for where it aims (focusOf).
-// onCover: shows a Cover button that picks its cover.
-export function Poster({ n = 0, kind = 'go', art, video, cover = false, aspect = null, icon, plus, name, sub, title, disabled, onClick, onCover }) {
+// onCover: shows a Cover button that picks its cover. corner: { label, icon, onClick } puts another button in that
+// corner instead (the Dashboard's cast: Say a line); null keeps the same wrapper with no button, so a button that
+// appears later (once voices load) doesn't swap the poster out and make its row snap to the end.
+export function Poster({ n = 0, kind = 'go', art, video, cover = false, aspect = null, icon, plus, name, sub, title, disabled, onClick, onCover, corner }) {
   const vid = useRef(null)
   const play = (on) => {
     const v = vid.current
@@ -96,13 +117,19 @@ export function Poster({ n = 0, kind = 'go', art, video, cover = false, aspect =
       </span>
     </button>
   )
-  if (!onCover) return poster
+  if (!onCover && corner === undefined) return poster
   return (
     <div className="proj-poster-slot" style={{ '--n': n }}>
       {poster}
-      <button type="button" className="proj-poster-cover-btn mono" aria-label={`Pick the cover for ${name}`} title="Pick the cover" onClick={onCover}>
-        <WizIcon name="look" size={16} /> <span className="proj-cover-word">Cover</span>
-      </button>
+      {onCover ? (
+        <button type="button" className="proj-poster-cover-btn mono" aria-label={`Pick the cover for ${name}`} title="Pick the cover" onClick={onCover}>
+          <WizIcon name="look" size={16} /> <span className="proj-cover-word">Cover</span>
+        </button>
+      ) : (
+        corner && <button type="button" className="proj-poster-cover-btn mono" aria-label={`${corner.label}: ${name}`} title={corner.label} onClick={corner.onClick}>
+          <WizIcon name={corner.icon} size={16} /> <span className="proj-cover-word">{corner.label}</span>
+        </button>
+      )}
     </div>
   )
 }
