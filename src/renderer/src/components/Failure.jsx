@@ -35,7 +35,11 @@ export default function Failure({ job, error, explain, go, notify, onRetry }) {
       else if (fix.id === 'open-cloud') to('cloud')
       else if (fix.id === 'comfy-account' || fix.id === 'free-space') {
         to('settings')
-        setTimeout(() => document.getElementById(fix.id === 'free-space' ? 'set-data' : 'prov-comfy')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400)
+        setTimeout(() => {
+          document.getElementById(fix.id === 'free-space' ? 'set-data' : 'set-providers')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          // the Comfy account's own pop-up in Providers (set it up, or a new key)
+          if (fix.id !== 'free-space') window.dispatchEvent(new CustomEvent('iv:add-provider', { detail: 'comfy' }))
+        }, 400)
       } else if (fix.id === 'try-again') await onRetry?.()
     } catch (err) {
       notify?.(err.message)

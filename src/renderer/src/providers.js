@@ -11,10 +11,13 @@
 // model must say characters: 'pictures' and plan them that way (service/seedance.js, service/magi.js).
 
 // The providers people add in Settings → Providers. ready(status) says whether one is set up, from
-// { account, hfPlan, hfKey } (Comfy.org account state, Higgsfield CLI status, whether a Higgsfield key is saved);
-// known(status) is false while that one is still being read (null).
+// { account, hfPlan, hfKey, falKey, orKey } (Comfy.org account state, Higgsfield CLI status, and whether a Higgsfield,
+// fal.ai or OpenRouter key is saved); known(status) is false while that one is still being read (null). mark: the
+// letters on its row; runsToo: what it runs besides Create's models.
 export const PROVIDERS = {
   comfy: {
+    mark: 'C',
+    runsToo: ['Kling', 'Veo', 'the Context IR writer'],
     name: 'Comfy account',
     short: 'Comfy credits',
     tab: 'Comfy credits',
@@ -23,6 +26,7 @@ export const PROVIDERS = {
     known: (s) => s.account != null
   },
   'hf-plan': {
+    mark: 'H',
     name: 'Higgsfield plan',
     short: 'My Higgsfield plan',
     tab: 'Higgsfield plan',
@@ -31,18 +35,45 @@ export const PROVIDERS = {
     known: (s) => s.hfPlan != null
   },
   'hf-key': {
+    mark: 'H',
     name: 'Higgsfield API key',
     short: 'Higgsfield API key',
     tab: 'Higgsfield key',
     what: 'Dollars on a pay-as-you-go Higgsfield API key (open.higgsfield.ai).',
     ready: (s) => !!s.hfKey,
     known: (s) => s.hfKey != null
+  },
+  // fal.ai (Matthew 2026-11-30: "FAL for images and videos as one provider"): one pay-as-you-go key for video and
+  // picture models (service/fal.js)
+  fal: {
+    mark: 'fal',
+    runsToo: ['pictures in Create'],
+    name: 'fal.ai',
+    short: 'fal.ai key',
+    tab: 'fal.ai',
+    what: 'Dollars on your own fal.ai key: video and picture models, billed by fal.',
+    ready: (s) => !!s.falKey,
+    known: (s) => s.falKey != null
+  },
+  // OpenRouter ("openrouter for AI LLMs"): the prompt writer on one key, Gemini included (GitHub #54)
+  openrouter: {
+    mark: 'OR',
+    runsToo: ['the prompt writer: Gemini, Claude, GPT and hundreds more'],
+    name: 'OpenRouter',
+    short: 'OpenRouter key',
+    tab: 'OpenRouter',
+    what: 'Your own OpenRouter key and credits, for the prompt writer.',
+    ready: (s) => !!s.orKey,
+    known: (s) => s.orKey != null
   }
 }
+// the order Providers lists them in
+export const PROVIDER_ORDER = ['comfy', 'hf-plan', 'hf-key', 'fal', 'openrouter']
 
 // route.payer is what the service reads (Create's form.payer); a local model has no provider. Both online models run on
 // either provider (Matthew, 2026-11-29): MAGI-2 and Seedance 2.5 on a Comfy account or on Higgsfield. Seedance 2.5 has
-// no API-key route: Higgsfield's API doesn't list it (2026-11-29).
+// no Higgsfield API-key route: Higgsfield's API doesn't list it (2026-11-29). Seedance 2.5 also runs on a fal.ai key
+// (2026-11-30), with Draft takes like on Comfy; fal has no MAGI-2.
 export const MODELS = [
   { id: 'h3', name: 'MiniMax H3', note: 'On this PC · free', local: true, characters: 'lora', routes: [] },
   {
@@ -63,7 +94,8 @@ export const MODELS = [
     characters: 'pictures',
     routes: [
       { payer: 'comfy', provider: 'comfy' },
-      { payer: 'plan', provider: 'hf-plan' }
+      { payer: 'plan', provider: 'hf-plan' },
+      { payer: 'fal', provider: 'fal' }
     ]
   },
   { id: 'ltx', name: 'LTX 2.5', note: 'Quick takes with sound, good for cartoons', local: true, characters: 'first-frame', routes: [] }

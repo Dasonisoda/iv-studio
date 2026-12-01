@@ -31,7 +31,7 @@ export default function RenderHub({ openShot, openImage, openTarget, notify }) {
     // a queued run that starts is followed like any render, without a pop-up for each
     const offStarted = q.onStarted((job) => startRender({ kind: 'video', job, projectId: job.projectId, quiet: true }))
     // a provider set up again (Settings → Providers): its held runs may start
-    const resume = () => ['hf-plan', 'hf-key'].forEach((lane) => q.resume(lane).catch(() => {}))
+    const resume = () => ['hf-plan', 'hf-key', 'fal'].forEach((lane) => q.resume(lane).catch(() => {}))
     window.addEventListener('iv:providers', resume)
     return () => (offUpdate(), offStarted(), window.removeEventListener('iv:providers', resume))
   }, [])

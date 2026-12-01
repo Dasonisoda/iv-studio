@@ -1324,14 +1324,15 @@ function useFilmProviders() {
   const account = useAccount()
   const [hfPlan] = useHiggsfieldPlan(true)
   const [hfKey, setHfKey] = useState(null)
+  const [falKey, setFalKey] = useState(null)
   useEffect(() => {
     let live = true
-    const read = () => window.ivstudio.settings.get().then((st) => live && setHfKey(!!st?.hasHiggsfieldKey), () => live && setHfKey(false))
+    const read = () => window.ivstudio.settings.get().then((st) => live && (setHfKey(!!st?.hasHiggsfieldKey), setFalKey(!!st?.hasFalKey)), () => live && (setHfKey(false), setFalKey(false)))
     read()
     window.addEventListener('iv:providers', read)
     return () => ((live = false), window.removeEventListener('iv:providers', read))
   }, [])
-  const ok = { comfy: !!account?.hasKey, plan: !!hfPlan?.signedIn, key: !!hfKey }
+  const ok = { comfy: !!account?.hasKey, plan: !!hfPlan?.signedIn, key: !!hfKey, fal: !!falKey }
   return (payer) => !!ok[payer]
 }
 
@@ -1802,6 +1803,9 @@ function FilmSettings({ v, act }) {
         </label>
         <label>
           $<input type="number" min="0" step="0.5" inputMode="decimal" defaultValue={spend.hfKeyUsd ?? ''} placeholder="none" aria-label="Higgsfield key limit in dollars" onBlur={(e) => String(spend.hfKeyUsd ?? '') !== e.target.value && setSpend('hfKeyUsd', e.target.value)} /> Higgsfield key
+        </label>
+        <label>
+          $<input type="number" min="0" step="0.5" inputMode="decimal" defaultValue={spend.falUsd ?? ''} placeholder="none" aria-label="fal.ai key limit in dollars" onBlur={(e) => String(spend.falUsd ?? '') !== e.target.value && setSpend('falUsd', e.target.value)} /> fal.ai key
         </label>
       </span>
     </div>

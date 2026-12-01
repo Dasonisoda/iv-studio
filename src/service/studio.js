@@ -34,6 +34,7 @@ import { LTX, LTX_FILES, ltxGraph, ltxTakes, planLtx, writeLtx } from './ltx.js'
 import { fillDefaults } from './nodeschema.js'
 import { MAGI, MAGI_LABEL, MAGI_NODES, jobStatusOf, magiGraph, magiInput, magiQuote, planMagi, takeError, magiCliParams } from './magi.js'
 import { download as hfDownload, Higgsfield } from './higgsfield.js'
+import { Fal, falDownload, falVideoOf, seedanceFalFinalPrice, seedanceFalInput, seedanceFalPrice, SEEDANCE_FAL } from './fal.js'
 import { fromVolume } from './volumerescue.js'
 
 // A video run with no seed gets a new one each time (as pictures do); the run keeps the seed it used, so a take
@@ -123,6 +124,8 @@ export const seedvr2Batch = (resolution) =>
 // record is left out.
 // A job whose takes Higgsfield runs (refreshMagi, cancelMagi): MAGI-2 on the plan or a key, Seedance 2.5 on the plan.
 // MAGI-2 on Comfy credits and Seedance on Comfy credits are ComfyUI jobs like any other.
+// A job whose takes fal.ai runs (refreshFal, cancelFal): Seedance 2.5 on the person's fal key, takes and draft finishes.
+export const onFal = (job) => job.plan?.payer === 'fal'
 export const onHiggsfield = (job) => (job.plan?.engine === MAGI && job.plan.payer !== 'comfy') || (job.plan?.engine === SEEDANCE && job.plan.payer === 'plan')
 // The CLI's price doesn't depend on the references (checked 2026-11-29: Seedance 2.5 with or without a picture, and
 // MAGI-2 with or without one, cost the same), so they're left out when asking it, as it would upload them. Not for a
@@ -182,7 +185,7 @@ export function renderFacts({ job, jobs = [], output = {}, request = {}, charact
   else if (e) add('Enhanced', e.engine === 'dlss' ? `DLSS 5 ${e.scale}×${e.strength != null ? `, strength ${e.strength}` : ''}${e.style && e.style !== 'Default' ? `, ${e.style}` : ''}` : `SeedVR2 ${e.resolution}p${e.detail ? `, detail ${e.detail}` : ''}`)
   if (job.seconds) add('Render time', job.seconds >= 90 ? `${Math.floor(job.seconds / 60)} min ${job.seconds % 60} s` : `${job.seconds} s`)
   const cost = job.plan?.cost
-  add('Cost', cost?.credits != null && (magi || seedance) ? `${cost.credits} credits on your Higgsfield plan` : cost?.usd != null ? `$${cost.usd.toFixed(2)} ${cost.provider === 'higgsfield' ? 'on your Higgsfield key' : 'of Comfy credits'}` : seedance || magi ? null : 'Free, on this PC')
+  add('Cost', cost?.credits != null && (magi || seedance) ? `${cost.credits} credits on your Higgsfield plan` : cost?.usd != null ? `$${cost.usd.toFixed(2)} ${cost.provider === 'higgsfield' ? 'on your Higgsfield key' : cost.provider === 'fal' ? 'on your fal.ai key' : 'of Comfy credits'}` : seedance || magi ? null : 'Free, on this PC')
   const prompt = run?.plan?.asked?.prompt || request.prompt || null
   const tile = [width && height ? `${width}×${height}` : null, seconds ? `${Math.round(seconds)} s` : null, seedance ? 'Seedance' : magi ? 'MAGI-2' : 'H3'].filter(Boolean).join(' · ')
   return { facts, tile, prompt, model: seedance ? 'seedance' : magi ? MAGI : 'h3', width: width || null, height: height || null, duration: seconds || null, renderSeconds: job.seconds || null, cost: cost?.usd ?? null }
@@ -671,6 +674,11 @@ export class Studio {
   higgsfieldPlan() {
     return this.higgsfieldCli?.() || null
   }
+  // falKey: () => the person's fal.ai key, set by the window's main process only (the MCP server has none, so a chat
+  // can't spend it). Seedance 2.5 and Create's fal pictures run on it (fal.js).
+  fal() {
+    return (this._fal ||= new Fal(() => this.falKey?.() || null))
+  }
 
   magiRequest(asked, durations = {}) {
     const { request, notes } = seedanceMentions(asked, this.cast.members())
@@ -921,6 +929,7 @@ export class Studio {
     }
     if (asked.engine !== SEEDANCE) return { paid: false, label: 'Free on this PC', min: 0, max: 0, nodes: [], unknown: [] }
     const plan = this.seedanceRequest({ ...asked, prompt: asked.prompt || 'x' })
+    if (plan.request.payer === 'fal') return this.seedanceFalQuote(plan)
     if (plan.request.payer === 'plan') {
       // Higgsfield's own price, from its CLI (free to ask)
       const cli = this.higgsfieldPlan()
@@ -939,6 +948,10 @@ export class Studio {
   async priceFinish({ jobId, way = 'seedance' }) {
     const source = this.getJob(jobId)
     if (source.plan?.engine !== SEEDANCE || !source.plan.resolved.draft || way !== 'seedance') return { paid: false, label: 'Free', min: 0, max: 0, nodes: [], unknown: [] }
+    if (source.plan.payer === 'fal') {
+      const usd = seedanceFalFinalPrice(source.plan.resolved.seconds)
+      return { paid: true, provider: 'fal', min: usd, max: usd, likelyUsd: usd, label: `$${usd.toFixed(2)} on your fal.ai key`, nodes: [{ title: `Seedance 2.5 · draft to 1080p · ${source.plan.resolved.seconds} s`, min: usd, max: usd }], unknown: [] }
+    }
     const graph = finalGraph('x', null, 'price')
     const price = await priceGraph(graph, await infoFor(this.comfy, graph))
     // ComfyUI prices Draft to Final as one flat range (any length); a 1080p Seedance 2.5 take of this draft's length
@@ -957,6 +970,7 @@ export class Studio {
     const asked = withSeed(given)
     const plan = this.seedanceRequest(asked)
     if (asked.payer === 'plan') return this.seedancePlanPreviews(plan, asked, { projectId, projectName, spend })
+    if (asked.payer === 'fal') return this.seedanceFalPreviews(plan, asked, { projectId, projectName, spend })
     const key = this.partnerKey?.()
     if (!key) throw new Error('Seedance runs on your Comfy.org credits: add your Comfy.org API key in Settings → Providers → Comfy account.')
     const character = this.characters().find((c) => c.id === plan.request.character)
@@ -997,6 +1011,109 @@ export class Studio {
     const project = projectId ? this.getProject(projectId) : this.createProject(projectName || shotName(String(asked.prompt || '').replace(/@(image|video|audio)\d+/gi, ''), character))
     const name = `${slug(project.name)}_${project.id}_r${project.jobs.length + 1}`
     return this.recordJob({ kind: 'previews', projectId: project.id, name, promptId: null, plan: { engine: SEEDANCE, payer: 'plan', node: plan.node, request: plan.request, resolved: plan.resolved, refs: plan.refs, asked: plan.asked, notes: plan.notes, takes, cost } })
+  }
+
+  // ---------- Seedance 2.5 on the person's fal.ai key (fal.js) ----------
+  // The reference clips' seconds, which fal bills too (at a lower rate).
+  async refClipSeconds(plan) {
+    let s = 0
+    for (const f of plan.refs.videos) s += (await probe(FFPROBE, f).catch(() => null))?.duration || 0
+    return s
+  }
+  async seedanceFalQuote(plan) {
+    const { usd, about } = seedanceFalPrice(plan, await this.refClipSeconds(plan))
+    const { previews, seconds } = plan.resolved
+    const words = `${about ? 'about ' : ''}$${usd.toFixed(2)} on your fal.ai key`
+    return { paid: true, provider: 'fal', model: 'Seedance 2.5', min: usd, max: usd, about, label: words, nodes: [{ title: `Seedance 2.5 · ${plan.request.tier} · ${seconds} s × ${previews} take${previews > 1 ? 's' : ''}`, min: usd, max: usd }], unknown: [] }
+  }
+
+  // fal's price is its published one (fal.js), shown in Create first; the run starts only when the window agreed to
+  // at least that many dollars. The references go up to fal once; each take is its own fal request. A Draft take
+  // brings back fal's draft id, which finishes it at 1080p later (seedanceFinish).
+  async seedanceFalPreviews(plan, asked, { projectId, projectName, spend }) {
+    if (!this.falKey?.()) throw Object.assign(new Error('Seedance 2.5 on fal.ai needs your fal.ai key: Settings → Providers → + Add provider → fal.ai.'), { code: 'no_key' })
+    const price = seedanceFalPrice(plan, await this.refClipSeconds(plan))
+    if (!(Number(spend?.approvedUsd) + 1e-9 >= price.usd)) throw Object.assign(new Error(`Seedance 2.5 costs $${price.usd.toFixed(2)} on your fal.ai key, and that hasn't been agreed. Start it from Create, which asks first.`), { code: 'spend_not_approved' })
+    const character = this.characters().find((c) => c.id === plan.request.character)
+    if (projectId) this.getProject(projectId)
+    const fal = this.fal()
+    const urls = { pictures: [], videos: [], audios: [] }
+    for (const k of ['pictures', 'videos', 'audios']) for (const f of plan.refs[k]) urls[k].push(await fal.upload(f))
+    plan.asked = { prompt: asked.prompt, mode: asked.mode, character: asked.character ?? 'none', media: (asked.media || []).map((m) => ({ kind: m.kind, file: m.file || m.path })), voiceLine: asked.voiceLine || null, engine: SEEDANCE, tier: asked.tier, audio: asked.audio, payer: 'fal' }
+    const takes = []
+    for (let n = 1; n <= plan.resolved.previews; n++) {
+      const { endpoint, input } = seedanceFalInput(plan, n, urls)
+      try {
+        takes.push({ candidate: n, endpoint, ...(await fal.submit(endpoint, input)), status: 'queued', seed: plan.resolved.seeds[n - 1] })
+      } catch (err) {
+        if (!takes.length) throw err
+        takes.push({ candidate: n, endpoint, requestId: null, status: 'failed', error: err.message, seed: plan.resolved.seeds[n - 1] })
+      }
+    }
+    const started = takes.filter((t) => t.requestId).length
+    // the agreed total for the takes that started (each take's share of it, unrounded, so it matches the quote)
+    const cost = { usd: Math.round(((price.usd * started) / plan.resolved.previews) * 100) / 100, provider: 'fal', about: price.about }
+    const project = projectId ? this.getProject(projectId) : this.createProject(projectName || shotName(String(asked.prompt || '').replace(/@(image|video|audio)\d+/gi, ''), character))
+    const name = `${slug(project.name)}_${project.id}_r${project.jobs.length + 1}`
+    return this.recordJob({ kind: 'previews', projectId: project.id, name, promptId: null, plan: { engine: SEEDANCE, payer: 'fal', node: plan.node, request: plan.request, resolved: plan.resolved, refs: plan.refs, asked: plan.asked, notes: plan.notes, takes, cost } })
+  }
+
+  // Asks fal about each take still going; a finished one is downloaded into the data folder's seedance folder, with
+  // its draft id kept for the 1080p finish.
+  async refreshFal(job) {
+    const fal = this.fal()
+    const takes = job.plan.takes || []
+    let note = null
+    for (const t of takes) {
+      if (!t.requestId || ['completed', 'failed', 'cancelled'].includes(t.status)) continue
+      try {
+        const s = await fal.status(t)
+        t.status = s.status
+        if (s.error) t.error = String(s.error).slice(0, 500)
+        if (s.status === 'completed') {
+          const v = falVideoOf(s.result)
+          if (!v.url) throw new Error('fal.ai finished the take but gave no video address.')
+          const file = path.join(this.dataDir, 'seedance', `${job.name}_${job.kind === 'finish' ? 'final' : `c${t.candidate}`}.mp4`)
+          if (!fs.existsSync(file)) await falDownload(v.url, file)
+          t.file = file
+          if (v.draftId) t.draftId = v.draftId
+        }
+      } catch (err) {
+        if (t.status === 'completed' && !t.file) t.status = 'in_progress'
+        note = err.message
+      }
+    }
+    const status = jobStatusOf(takes)
+    const out = { ...job, plan: { ...job.plan, takes }, status }
+    out.outputs =
+      job.kind === 'finish'
+        ? takes.filter((t) => t.file).map((t) => ({ kind: 'final', path: t.file, filename: path.basename(t.file), url: localFileUrl(t.file) }))
+        : takes.filter((t) => t.file).map((t) => ({ kind: 'preview', candidate: t.candidate, seed: t.seed, path: t.file, filename: path.basename(t.file), url: localFileUrl(t.file), draftTaskId: t.draftId || null }))
+    if (['success', 'error', 'cancelled'].includes(status)) {
+      out.finishedAt = now()
+      out.seconds = Math.max(1, Math.round((Date.parse(out.finishedAt) - Date.parse(job.createdAt)) / 1000))
+      const problems = takes.map((t) => (t.status === 'failed' ? `Take ${t.candidate}: Seedance 2.5 on fal.ai failed${t.error ? ` (${t.error.slice(0, 300)})` : ''}.` : t.status === 'cancelled' ? `Take ${t.candidate}: cancelled.` : null)).filter(Boolean)
+      if (problems.length) out[status === 'success' ? 'note' : 'error'] = problems.join(' ')
+    }
+    writeJson(this.jobFile(job.id), out)
+    return this.publicJob(note && !['success', 'error', 'cancelled'].includes(status) ? { ...out, note } : out)
+  }
+
+  // fal takes a take off its queue while it waits; one already rendering may still finish (and be billed).
+  async cancelFal(job) {
+    const fal = this.fal()
+    let stopped = 0
+    let going = 0
+    for (const t of job.plan.takes || []) {
+      if (!t.requestId || !['queued', 'in_progress'].includes(t.status)) continue
+      if (await fal.cancel(t)) (t.status = 'cancelled'), stopped++
+      else going++
+    }
+    job.status = jobStatusOf(job.plan.takes || [])
+    if (job.status === 'cancelled') job.finishedAt = now()
+    writeJson(this.jobFile(job.id), job)
+    const result = !going ? 'removed from queue' : stopped ? `cancelled ${stopped}; ${going} already rendering may finish` : 'already rendering: fal.ai may finish it'
+    return { job: going ? await this.refreshFal(job).catch(() => this.publicJob(job)) : this.publicJob(job), result }
   }
 
   seedanceFinishPlan(source, finish = {}) {
@@ -1047,6 +1164,16 @@ export class Studio {
       return this.updateJob(job.id, { enhanceJob: enhance.id })
     }
     if (!take.draftTaskId) throw new Error("That take has no draft task id, so Seedance can't finish it. Use it as it is, or make it again.")
+    if (source.plan.payer === 'fal') {
+      // fal's draft/complete, on the same fal account the draft was made on (fal keeps a draft 14 days)
+      if (!this.falKey?.()) throw new Error('This draft was made on fal.ai: add your fal.ai key in Settings → Providers to finish it.')
+      const usd = seedanceFalFinalPrice(source.plan.resolved.seconds)
+      if (!(Number(spend?.approvedUsd) + 1e-9 >= usd)) throw Object.assign(new Error(`Finishing it at 1080p costs $${usd.toFixed(2)} on your fal.ai key, and that hasn't been agreed.`), { code: 'spend_not_approved' })
+      const name = `${source.name}_c${candidate}`
+      const sent = await this.fal().submit(SEEDANCE_FAL.final, { draft_id: take.draftTaskId, resolution: '1080p' })
+      const takes = [{ candidate, endpoint: SEEDANCE_FAL.final, ...sent, status: 'queued' }]
+      return this.recordJob({ kind: 'finish', projectId: source.projectId, name, parent: source.id, promptId: null, plan: { engine: SEEDANCE, payer: 'fal', finish: { candidate, way: 'seedance' }, request: source.plan.request, resolved, takes, cost: { usd, provider: 'fal' } } })
+    }
     const key = this.partnerKey?.()
     if (!key) throw new Error('Seedance runs on your Comfy.org credits: add your Comfy.org API key in Settings → Providers → Comfy account.')
     const name = `${source.name}_c${candidate}`
@@ -1830,6 +1957,7 @@ export class Studio {
   async refreshJob(id) {
     const job = this.getJob(id)
     if (['success', 'error', 'cancelled'].includes(job.status)) return this.publicJob(job)
+    if (onFal(job)) return this.refreshFal(job)
     if (onHiggsfield(job)) return this.refreshMagi(job)
     let h
     try {
@@ -1931,6 +2059,7 @@ export class Studio {
   async cancelJob(id) {
     const job = this.getJob(id)
     if (['success', 'error', 'cancelled'].includes(job.status)) return { job: this.publicJob(job), result: 'already finished' }
+    if (onFal(job)) return this.cancelFal(job)
     if (onHiggsfield(job)) return this.cancelMagi(job)
     const result = await this.comfy.cancel(job.promptId)
     if (result === 'removed from queue') {

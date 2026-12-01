@@ -12849,6 +12849,191 @@ button.set-chip:hover {
   }
 }
 
+/* Settings → Providers as a list with + Add provider and a pop-up to set up or edit each (Matthew 2026-11-30) */
+.prov-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.prov-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.02);
+  scroll-margin-top: 80px;
+}
+.prov-row .btn {
+  min-height: 36px;
+}
+.prov-words {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.prov-words b {
+  font: 800 16px/1.1 'Barlow Condensed', sans-serif;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--cream);
+}
+.prov-words .small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.prov-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--red-hi);
+  font: 800 13px/1 'Barlow Condensed', sans-serif;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.prov-mark-fal,
+.prov-mark-openrouter {
+  background: rgba(241, 237, 229, 0.08);
+  color: var(--cream);
+}
+.prov-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+  background: transparent;
+}
+.prov-add span {
+  font-size: 20px;
+  line-height: 1;
+  color: var(--red-hi);
+}
+.prov-add:hover:not(:disabled) {
+  border-color: var(--red);
+  border-style: solid;
+}
+.prov-empty {
+  margin: 0 0 12px;
+}
+/* above Live preview (65), so the pop-up's own buttons are never under it */
+.modal-backdrop:has(> .prov-modal) {
+  z-index: 70;
+}
+.modal.prov-modal {
+  width: min(620px, 100%);
+  border-radius: 16px;
+}
+.prov-modal .modal-head {
+  align-items: flex-start;
+}
+.prov-modal .modal-head h2 {
+  font-size: 26px;
+}
+.prov-modal .modal-head .label {
+  margin: 0 0 4px;
+}
+.prov-close {
+  min-width: 44px;
+  min-height: 44px;
+  font-size: 24px;
+  line-height: 1;
+  background: transparent;
+  border: 0;
+  color: var(--paper);
+  cursor: pointer;
+}
+.prov-pick {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.prov-pick-card {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  text-align: left;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--paper);
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.15s;
+}
+.prov-pick-card b {
+  font: 800 17px/1.1 'Barlow Condensed', sans-serif;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--cream);
+}
+.prov-pick-card:hover,
+.prov-pick-card:focus-visible {
+  border-color: var(--red);
+  transform: translateY(-1px);
+  outline: none;
+}
+@media (max-width: 560px) {
+  .prov-row {
+    flex-wrap: wrap;
+  }
+  .prov-words {
+    flex-basis: calc(100% - 48px);
+  }
+  .prov-pick {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Prompt writer → OpenRouter: quick picks and a searchable model list */
+.or-quick {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.or-models {
+  display: grid;
+  gap: 4px;
+  max-height: 280px;
+  overflow-y: auto;
+  margin-top: 8px;
+  padding-right: 4px;
+}
+.or-model {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  padding: 8px 10px;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--paper);
+  cursor: pointer;
+}
+.or-model .mono {
+  overflow-wrap: anywhere;
+}
+.or-model:hover {
+  border-color: var(--line-strong);
+}
+.or-model.on {
+  border-color: var(--red);
+  background: rgba(var(--accent-rgb), 0.1);
+}
+.or-model-name {
+  font-weight: 600;
+}
+
 /* ---------- Compare: up to four versions, a grid, and a zoom that looks at the same spot in each ---------- */
 .compare-slots {
   display: flex;
@@ -16180,6 +16365,39 @@ html.rm .agent-dot.live {
   color: var(--agent-color);
   font-size: 11px;
   letter-spacing: 0.04em;
+}
+/* Copy on the agent's replies (GitHub #66): quiet until the bubble is hovered or the button has focus */
+.chat-copy {
+  float: right;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px -4px -4px 8px;
+  padding: 3px 7px;
+  min-height: 24px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--paper);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  opacity: 0.45;
+  cursor: pointer;
+  transition: opacity 0.15s, border-color 0.15s, color 0.15s;
+}
+.chat-bubble.agent:hover .chat-copy,
+.chat-copy:focus-visible,
+.chat-copy.done {
+  opacity: 1;
+  border-color: rgba(241, 237, 229, 0.18);
+}
+.chat-copy:hover {
+  color: var(--agent-color);
+}
+@media (hover: none) {
+  .chat-copy {
+    opacity: 0.8;
+  }
 }
 .chat-time {
   float: right;

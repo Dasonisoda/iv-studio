@@ -11,10 +11,10 @@ export const FREE = ['h3', 'ltx']
 export const PAID = ['magi2', 'seedance']
 export const NAMES = { h3: 'MiniMax H3', ltx: 'LTX 2.5', magi2: 'MAGI-2', seedance: 'Seedance 2.5' }
 export const SHORT = { h3: 'H3', ltx: 'LTX', magi2: 'MAGI-2', seedance: 'Seedance' }
-export const PAYERS = { comfy: 'Comfy credits', plan: 'Higgsfield plan', key: 'Higgsfield key' }
+export const PAYERS = { comfy: 'Comfy credits', plan: 'Higgsfield plan', key: 'Higgsfield key', fal: 'fal.ai key' }
 // the routes each paid model has (renderer/providers.js MODELS), in the order a suggestion prefers them
-export const ROUTES = { magi2: ['plan', 'comfy', 'key'], seedance: ['plan', 'comfy'] }
-const PROVIDER_OF = { comfy: 'comfy', plan: 'hf-plan', key: 'hf-key' }
+export const ROUTES = { magi2: ['plan', 'comfy', 'key'], seedance: ['plan', 'comfy', 'fal'] }
+const PROVIDER_OF = { comfy: 'comfy', plan: 'hf-plan', key: 'hf-key', fal: 'fal' }
 // the length each model makes (Create: H3 1-15 s, LTX 2-20 s, MAGI-2 and Seedance 4-30 s); a film shot is 1-15 s today
 const LENGTH = { h3: [1, 15], ltx: [2, 20], magi2: [4, 30], seedance: [4, 30] }
 
@@ -27,10 +27,12 @@ export const RATE = {
   'magi2:comfy': { usd: 0.1144 },
   'magi2:key': { usd: 0.08 },
   'seedance:plan': { credits: 7 },
-  'seedance:comfy': { usd: 0.148 }
+  'seedance:comfy': { usd: 0.148 },
+  // fal's Seedance 2.5 at 480p Draft, $0.2205 a second (fal.js); the builders hunt with Drafts
+  'seedance:fal': { usd: 0.2205 }
 }
 // which money a payer spends: Comfy credits and a Higgsfield key are dollars, the plan is credits
-export const MONEY = { comfy: 'comfyUsd', key: 'hfKeyUsd', plan: 'hfCredits' }
+export const MONEY = { comfy: 'comfyUsd', key: 'hfKeyUsd', plan: 'hfCredits', fal: 'falUsd' }
 
 // The model a shot is filmed with: its own pick, else the film's.
 export function shotVideo(film, sh) {
@@ -134,7 +136,7 @@ const nice = (n) => String(n || '').charAt(0).toUpperCase() + String(n || '').sl
 // Returns { picks: [{ sceneId, shotId, video }], held: [{ shotId, why }], spent: { comfyUsd, hfCredits, hfKeyUsd } }.
 export function applySuggestions(film, { ready = () => false, sceneId = null } = {}) {
   const limits = film?.settings?.spend || {}
-  const spent = { comfyUsd: 0, hfCredits: 0, hfKeyUsd: 0 }
+  const spent = { comfyUsd: 0, hfCredits: 0, hfKeyUsd: 0, falUsd: 0 }
   // what the film's paid picks already come to (a person's own, or ones used before), counted against the limits
   for (const sc of film?.scenes || [])
     for (const sh of sc.shots || []) {
@@ -189,7 +191,7 @@ export function filmMix(film) {
   return { counts, cost }
 }
 export function costWords(cost = {}) {
-  return [cost.comfyUsd ? `about $${cost.comfyUsd.toFixed(2)} of Comfy credits` : '', cost.hfKeyUsd ? `about $${cost.hfKeyUsd.toFixed(2)} on your Higgsfield key` : '', cost.hfCredits ? `about ${Math.round(cost.hfCredits * 10) / 10} Higgsfield credits` : ''].filter(Boolean).join(' + ')
+  return [cost.comfyUsd ? `about $${cost.comfyUsd.toFixed(2)} of Comfy credits` : '', cost.hfKeyUsd ? `about $${cost.hfKeyUsd.toFixed(2)} on your Higgsfield key` : '', cost.falUsd ? `about $${cost.falUsd.toFixed(2)} on your fal.ai key` : '', cost.hfCredits ? `about ${Math.round(cost.hfCredits * 10) / 10} Higgsfield credits` : ''].filter(Boolean).join(' + ')
 }
 
 export const providerOf = (payer) => PROVIDER_OF[payer]

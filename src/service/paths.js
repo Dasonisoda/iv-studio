@@ -220,11 +220,13 @@ export function writeSettings(patch, dir = dataDir()) {
 
 // The prompt writer chosen in Settings, as { engine, model }.
 // the prompt writers a person can pick in Settings → Prompt writer
-export const PROMPT_WRITERS = ['local', 'openai', 'claude', 'codex', 'hermes', 'contextir']
+export const PROMPT_WRITERS = ['local', 'openai', 'openrouter', 'claude', 'codex', 'hermes', 'contextir']
 export function writerOf(settings) {
   const engine = settings.promptEngine || 'local'
   // the OpenAI-compatible server writes exactly as the local writer does; only the transport differs (llm.js)
   if (engine === 'openai') return { engine: 'local', provider: 'openai', model: settings.openaiModel || '' }
+  // OpenRouter is an OpenAI-compatible server with its address built in (openrouter.js)
+  if (engine === 'openrouter') return { engine: 'local', provider: 'openai', model: settings.openrouterModel || '' }
   return { engine, model: engine === 'claude' ? settings.claudeModel || '' : engine === 'codex' ? settings.codexModel || '' : engine === 'hermes' ? settings.hermesModel || '' : settings.ollamaModel }
 }
 // The writer for one "Write it for me": Settings' choice, unless the request names a writer. request.engine is the

@@ -62,6 +62,8 @@ import ffmpegStatic from 'ffmpeg-ffprobe-static'
 import { ModelInstaller, hfLoginFrom, setSavedHfToken } from '../service/models'
 import { CONTEXT_IR_PRICE, localChat, localWriterModel, normalizeOllamaUrl, ollamaExe, ollamaIsLocal, ollamaStatus, pullModel, setOllamaSource, unloadOllama } from '../service/prompter'
 import { normalizeApiBase, openaiStatus, parseHeaders, setLlmSource } from '../service/llm'
+import { checkOpenrouterKey, openrouterLlm, openrouterModels, OPENROUTER_KEYS_PAGE } from '../service/openrouter'
+import { Fal, FAL_KEYS_PAGE, normalizeFalKey } from '../service/fal'
 import { askWriter, loadSlate, lookbook, promptVariants, rewritePrompt, writerName } from '../service/filmcraft'
 import { Studio } from '../service/studio'
 import { cleanStretchFile, Ranker } from '../service/ranking'
@@ -306,6 +308,8 @@ const unseal = (enc) => {
 }
 // the OpenAI-compatible prompt writer (llm.js): its address and model, with the key and headers unsealed here
 const llmOf = (s) => {
+  // OpenRouter (Settings → Providers holds its key) writes through the same OpenAI-compatible code
+  if (s.promptEngine === 'openrouter') return openrouterLlm(s, unseal(s.openrouterKey))
   let headers = {}
   try {
     headers = parseHeaders(unseal(s.openaiHeaders) || '')
@@ -362,6 +366,7 @@ function makeStudio() {
   // MAGI-2 (magi.js): the person's Higgsfield API key, read only here when a render needs it (never sent to the window,
   // and the MCP server has none, so a chat can't spend it)
   studio.higgsfieldKey = () => unseal(readSettings(BASE).higgsfieldKey)
+  studio.falKey = () => unseal(readSettings(BASE).falKey)
   // MAGI-2 on the person's Higgsfield plan: Higgsfield's own CLI, signed in with their account (higgsfieldcli.js)
   studio.higgsfieldCli = () => {
     const exe = higgsfieldCliExe()
@@ -619,8 +624,8 @@ app.whenReady().then(() => {
   handle('app:info', () => ({ examplesDir, version: app.getVersion(), platform: process.platform, dataDir: DATA, dataSource: LOCATION.missing ? 'default' : LOCATION.source, portable: PORTABLE, mcp: mcpCommand(), testCopy: TEST_COPY, incognito: INCOGNITO, links }))
   // The window never sees the Comfy.org or Civitai key, only whether one is saved.
   const publicSettings = (s) => {
-    const { comfyApiKey, cloudToken, civitaiKey, runpodKey, runpodToken, comfyCloudKey: _ck, hfToken, openaiKey, openaiHeaders, higgsfieldKey, ...rest } = s
-    return { ...rest, hasHiggsfieldKey: !!higgsfieldKey, hasComfyKey: !!comfyApiKey, hasCloudToken: !!cloudToken, hasCivitaiKey: !!civitaiKey, hasRunpodKey: !!runpodKey, hasHfToken: !!hfToken, hasOpenaiKey: !!openaiKey, hasOpenaiHeaders: !!openaiHeaders }
+    const { comfyApiKey, cloudToken, civitaiKey, runpodKey, runpodToken, comfyCloudKey: _ck, hfToken, openaiKey, openaiHeaders, higgsfieldKey, openrouterKey, falKey, ...rest } = s
+    return { ...rest, hasOpenrouterKey: !!openrouterKey, hasFalKey: !!falKey, hasHiggsfieldKey: !!higgsfieldKey, hasComfyKey: !!comfyApiKey, hasCloudToken: !!cloudToken, hasCivitaiKey: !!civitaiKey, hasRunpodKey: !!runpodKey, hasHfToken: !!hfToken, hasOpenaiKey: !!openaiKey, hasOpenaiHeaders: !!openaiHeaders }
   }
   const comfyKey = () => unseal(readSettings(BASE).comfyApiKey)
   // Anonymous usage counting and the cloud beta signup (usage.js): both off until the person says yes. A test copy
@@ -724,6 +729,51 @@ app.whenReady().then(() => {
     return { ...publicSettings(writeSettings({ higgsfieldKey: seal(k) }, BASE)), higgsfieldChecked: checked }
   })
   handle('higgsfield:openKeys', () => shell.openExternal(HIGGSFIELD_KEYS_PAGE))
+  // Settings → Providers → OpenRouter: the key the OpenRouter prompt writer uses. Checked first without spending
+  // (GET /key): a refused key isn't saved; with no answer it's kept. '' removes it (and moves the writer off it).
+  handle('settings:setOpenrouterKey', async (key) => {
+    if (!String(key || '').trim()) {
+      const s = readSettings(BASE)
+      return publicSettings(writeSettings({ openrouterKey: null, ...(s.promptEngine === 'openrouter' ? { promptEngine: 'local' } : {}) }, BASE))
+    }
+    const k = String(key).trim()
+    if (!keysSafe()) throw new Error(KEY_STORE_MISSING)
+    let info = null
+    try {
+      info = await checkOpenrouterKey(k)
+    } catch (e) {
+      if (e.code === 'bad_key') throw e
+    }
+    return { ...publicSettings(writeSettings({ openrouterKey: seal(k) }, BASE)), openrouterChecked: !!info, openrouterInfo: info }
+  })
+  // the saved key's limit and usage, for its row in Providers (no spend)
+  handle('openrouter:account', async () => {
+    const k = unseal(readSettings(BASE).openrouterKey)
+    if (!k) return null
+    try {
+      return { ok: true, ...(await checkOpenrouterKey(k)) }
+    } catch (e) {
+      return { ok: false, problem: e.code, message: e.message }
+    }
+  })
+  handle('openrouter:models', () => openrouterModels())
+  handle('openrouter:openKeys', () => shell.openExternal(OPENROUTER_KEYS_PAGE))
+  // Settings → Providers → fal.ai: the key Seedance 2.5 and Create's fal pictures run on. Checked first without
+  // spending (fal's price list needs a key): a refused key isn't saved; with no answer it's kept. '' removes it.
+  handle('settings:setFalKey', async (key) => {
+    if (!String(key || '').trim()) return publicSettings(writeSettings({ falKey: null }, BASE))
+    const k = normalizeFalKey(key)
+    if (!keysSafe()) throw new Error(KEY_STORE_MISSING)
+    let checked = true
+    try {
+      await new Fal(k).check()
+    } catch (e) {
+      if (e.code === 'bad_key') throw e
+      checked = false
+    }
+    return { ...publicSettings(writeSettings({ falKey: seal(k) }, BASE)), falChecked: checked }
+  })
+  handle('fal:openKeys', () => shell.openExternal(FAL_KEYS_PAGE))
   // The plan route: is Higgsfield's CLI here, signed in, and with how many credits (no email, no token to the window)
   handle('higgsfield:plan', async () => {
     const exe = higgsfieldCliExe()
@@ -2051,7 +2101,7 @@ app.whenReady().then(() => {
   })
   handle('prompts:status', async () => ({
     ...(await ollamaStatus()),
-    openai: readSettings(BASE).promptEngine === 'openai' ? { ...(await openaiStatus({ ...llmOf(readSettings(BASE)), provider: 'openai' })), model: readSettings(BASE).openaiModel || '', vision: !!readSettings(BASE).openaiVision } : null,
+    openai: ['openai', 'openrouter'].includes(readSettings(BASE).promptEngine) ? { ...(await openaiStatus({ ...llmOf(readSettings(BASE)), provider: 'openai' })), model: llmOf(readSettings(BASE)).model || '', vision: !!llmOf(readSettings(BASE)).vision } : null,
     engine: readSettings(BASE).promptEngine, model: readSettings(BASE).ollamaModel, hasComfyKey: !!readSettings(BASE).comfyApiKey, contextIrPrice: CONTEXT_IR_PRICE, harnesses: agentsStatus() }))
   handle('prompts:write', (request) => {
     const s = readSettings(BASE)

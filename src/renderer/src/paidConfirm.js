@@ -33,7 +33,8 @@ export async function confirmPaid(items, { free = 0, held = [], noun = 'shot' } 
   const MONEY = [
     { lane: 'comfyui', money: 'Comfy credits', total: (t) => `up to ${dollars(t.comfyUsd)}`, sum: (t) => t.comfyUsd, balance: balances.comfyUsd, words: dollars },
     { lane: 'hf-plan', money: 'Higgsfield plan', total: (t) => credits(t.hfCredits), sum: (t) => t.hfCredits, balance: balances.hfCredits, words: credits },
-    { lane: 'hf-key', money: 'Higgsfield key', total: (t) => dollars(t.hfKeyUsd), sum: (t) => t.hfKeyUsd, balance: null, words: dollars }
+    { lane: 'hf-key', money: 'Higgsfield key', total: (t) => dollars(t.hfKeyUsd), sum: (t) => t.hfKeyUsd, balance: null, words: dollars },
+    { lane: 'fal', money: 'fal.ai key', total: (t) => dollars(t.falUsd), sum: (t) => t.falUsd, balance: null, words: dollars }
   ]
   const groups = MONEY.map((m) => ({ ...m, items: items.filter((i) => i.lane === m.lane) }))
     .filter((m) => m.items.length)

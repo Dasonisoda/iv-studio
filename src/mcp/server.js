@@ -26,6 +26,7 @@ import { Reviewer } from '../service/review'
 import { Previs } from '../service/previs'
 import { setOllamaSource, unloadOllama } from '../service/prompter'
 import { parseHeaders, setLlmSource } from '../service/llm'
+import { openrouterLlm } from '../service/openrouter'
 import { LOOK_FIELDS, PROMPT_TOOLS, askWriter, loadSlate, lookbook, promptVariants, rewritePrompt, setupSnippets, withSetups } from '../service/filmcraft'
 import { CAMERA_MOVES, lineCheck } from '../service/staging'
 import { DIRECTING, DIRECTING_SOURCE } from '../service/directing'
@@ -103,6 +104,8 @@ setOllamaSource(() => readSettings(BASE).ollamaUrl)
 // can unseal the ones saved in Settings. A server that needs no key works without them.
 setLlmSource(() => {
   const s = readSettings(BASE)
+  // OpenRouter's key comes from this server's environment too (IV_STUDIO_OPENROUTER_KEY or OPENROUTER_API_KEY)
+  if (s.promptEngine === 'openrouter') return openrouterLlm(s, process.env.IV_STUDIO_OPENROUTER_KEY || process.env.OPENROUTER_API_KEY || '')
   let headers = {}
   try {
     headers = parseHeaders(process.env.IV_STUDIO_LLM_HEADERS || '')

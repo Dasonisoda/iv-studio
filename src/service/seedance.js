@@ -73,7 +73,8 @@ export function planSeedance(request, characters = [], { face = null, pictures: 
   const errors = []
   const tier = SEEDANCE_TIERS[r.tier]
   if (!tier) errors.push(`Unknown Seedance quality "${r.tier}". Use ${Object.keys(SEEDANCE_TIERS).join(', ')}.`)
-  // who runs it: the person's Comfy.org credits (ComfyUI's ByteDance nodes, the default) or their Higgsfield plan
+  // who runs it: the person's Comfy.org credits (ComfyUI's ByteDance nodes, the default), their Higgsfield plan, or
+  // their fal.ai key (fal.js: every quality, Draft and Flash included)
   if (r.payer === 'key') errors.push('Higgsfield’s API doesn’t offer Seedance 2.5 yet. Use your Higgsfield plan or your Comfy account.')
   else if (r.payer === 'plan' && tier && !SEEDANCE_HF_TIERS.includes(r.tier)) errors.push('On your Higgsfield plan, Seedance 2.5 makes 720p or 1080p takes.')
   if (!['text', 'reference', 'frames', 'continue'].includes(r.mode)) errors.push(`Unknown mode "${r.mode}".`)

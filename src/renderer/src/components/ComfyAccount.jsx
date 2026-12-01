@@ -143,6 +143,13 @@ export async function confirmSpend(price, { what = 'this run' } = {}) {
     const yes = await ask({ kicker: 'Paid run', title: `Spend ${dollars(price.max)} on Higgsfield?`, message, details, confirm: `Run it · ${dollars(price.max)}` })
     return yes ? { approvedUsd: price.max, provider: 'higgsfield' } : null
   }
+  // Seedance 2.5 on the person's fal.ai key (fal.js): fal's published price, billed by fal
+  if (price.provider === 'fal') {
+    const message = [`This runs ${price.model || 'Seedance 2.5'} on your fal.ai key (${what}). fal bills it at its own published price${price.about ? '; with reference clips the clips’ own seconds are billed too, so it’s about this' : ''}.`, 'fal can take a take off its queue while it waits; one already rendering may finish and be billed.'].join('\n')
+    const details = [...price.nodes.map((nd) => [nd.title, dollars(nd.max)]), ['Total', price.label], ['Your balance', 'see fal.ai → Billing']]
+    const yes = await ask({ kicker: 'Paid run', title: `Spend ${price.about ? 'about ' : ''}${dollars(price.max)} on fal.ai?`, message, details, confirm: `Run it · ${dollars(price.max)}` })
+    return yes ? { approvedUsd: price.max, provider: 'fal' } : null
+  }
   const a = await window.ivstudio.account.state()
   const cost = (nd) => (nd.unknown ? (nd.text ? `${nd.text}, total not known` : 'no price shown') : nd.min === nd.max ? `about ${dollars(nd.max)}` : `${dollars(nd.min)} to ${dollars(nd.max)}`)
   const range = price.max - price.min > 0.005

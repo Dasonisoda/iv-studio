@@ -128,6 +128,26 @@ function ChatText({ text }) {
   )
 }
 
+// Copy on each of the agent's replies (GitHub #66): the whole reply as written, Markdown and all, for another
+// assistant or a document.
+function CopyReply({ text }) {
+  const [done, setDone] = useState(false)
+  if (!text) return null
+  const copy = () =>
+    navigator.clipboard?.writeText(text).then(
+      () => (setDone(true), setTimeout(() => setDone(false), 1500)),
+      () => {}
+    )
+  return (
+    <button type="button" className={`chat-copy mono ${done ? 'done' : ''}`} onClick={copy} aria-label="Copy this reply" title="Copy this reply, with its Markdown">
+      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+        {done ? <path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /> : <path d="M5.5 5.5V3.2c0-.4.3-.7.7-.7h6.6c.4 0 .7.3.7.7v6.6c0 .4-.3.7-.7.7h-2.3M3.2 5.5h6.6c.4 0 .7.3.7.7v6.6c0 .4-.3.7-.7.7H3.2c-.4 0-.7-.3-.7-.7V6.2c0-.4.3-.7.7-.7z" fill="none" stroke="currentColor" strokeWidth="1.3" />}
+      </svg>
+      {done ? 'Copied' : 'Copy'}
+    </button>
+  )
+}
+
 function Entry({ e, onAnswer, onUndo, onOpenShot, agentName, userName, first }) {
   if (e.kind === 'you')
     return (
@@ -152,6 +172,7 @@ function Entry({ e, onAnswer, onUndo, onOpenShot, agentName, userName, first }) 
         <div className="chat-bubble agent">
           {first && <span className="chat-name mono">{agentName}</span>}
           <ChatText text={e.text} />
+          <CopyReply text={e.text} />
           {e.at && <span className="chat-time mono">{timeOf(e.at)}</span>}
         </div>
       </div>

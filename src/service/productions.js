@@ -665,7 +665,7 @@ export class Productions {
       if (s.video != null && !['h3', 'ltx'].includes(s.video)) throw new Error('video must be h3 or ltx.')
       // spend: the most a film's paid suggestions may come to, per money (filmmodels.js applySuggestions); none: never applied
       const limit = (x) => (Number(x) > 0 ? Math.round(Number(x) * 100) / 100 : undefined)
-      const spend = Object.fromEntries(['comfyUsd', 'hfCredits', 'hfKeyUsd'].map((k) => [k, limit(s.spend?.[k])]).filter(([, x]) => x !== undefined))
+      const spend = Object.fromEntries(['comfyUsd', 'hfCredits', 'hfKeyUsd', 'falUsd'].map((k) => [k, limit(s.spend?.[k])]).filter(([, x]) => x !== undefined))
       p.settings = { picture: typeof s.picture === 'string' && s.picture ? s.picture : 'auto', speed: s.speed || null, video: s.video || 'h3', ...(Object.keys(spend).length ? { spend } : {}) }
     }
     // the cut's one music track ({ file, name, volume } or null) and the crew's settings ({ review: false } turns the

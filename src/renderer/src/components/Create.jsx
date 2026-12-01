@@ -223,7 +223,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
   useEffect(() => {
     window.ivstudio.render.seedanceTiers?.().then((t) => setTiersHere(t?.length ? t : null), () => {})
   }, [])
-  const tiersShown = TIERS.filter(([id]) => !tiersHere || tiersHere.includes(id) || form.tier === id)
+  const tiersShown = TIERS.filter(([id]) => !tiersHere || form.payer === 'fal' || tiersHere.includes(id) || form.tier === id)
   // @ mentions: the cast and places a prompt can name (cast.js), and the new-place dialog with what to do after it
   const [members, setMembers] = useState([])
   const [newPlace, setNewPlace] = useState(null)
@@ -365,15 +365,16 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
   const [pickerOpen, setPickerOpen] = useState(false)
   const account = useAccount()
   const [hfKey, setHfKey] = useState(null)
+  const [falKey, setFalKey] = useState(null)
   useEffect(() => {
     let live = true
-    const read = () => window.ivstudio.settings.get().then((st) => live && setHfKey(!!st?.hasHiggsfieldKey), () => live && setHfKey(false))
+    const read = () => window.ivstudio.settings.get().then((st) => live && (setHfKey(!!st?.hasHiggsfieldKey), setFalKey(!!st?.hasFalKey)), () => live && (setHfKey(false), setFalKey(false)))
     read()
     window.addEventListener('iv:providers', read)
     return () => ((live = false), window.removeEventListener('iv:providers', read))
   }, [])
   const [hfPlan] = useHiggsfieldPlan(web || pickerOpen)
-  const provStatus = { account, hfPlan, hfKey }
+  const provStatus = { account, hfPlan, hfKey, falKey }
   const route = web ? pickRoute(form.engine, provStatus, form.payer) : null
   const routes = web ? readyRoutes(form.engine, provStatus) : []
   const checkingProviders = web && stillChecking(form.engine, provStatus)
@@ -1230,7 +1231,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                       <span className="pays-one">{PROVIDERS[route.provider].short}</span>
                     )}
                     <span className="dim small">
-                      {route.provider === 'hf-plan' ? `Plan credits, through Higgsfield’s own CLI${Number.isFinite(hfPlan?.credits) ? ` · ${Math.floor(hfPlan.credits).toLocaleString()} credits left` : ''}.` : route.provider === 'hf-key' ? 'Dollars on your Higgsfield API key (open.higgsfield.ai).' : `Your Comfy.org credits${account?.balance ? ` · ${credits(account.balance.credits)} left` : ''}.`}{' '}
+                      {route.provider === 'hf-plan' ? `Plan credits, through Higgsfield’s own CLI${Number.isFinite(hfPlan?.credits) ? ` · ${Math.floor(hfPlan.credits).toLocaleString()} credits left` : ''}.` : route.provider === 'hf-key' ? 'Dollars on your Higgsfield API key (open.higgsfield.ai).' : route.provider === 'fal' ? 'Dollars on your fal.ai key, at fal’s price. Draft takes work here too.' : `Your Comfy.org credits${account?.balance ? ` · ${credits(account.balance.credits)} left` : ''}.`}{' '}
                       <button className="link-btn" onClick={() => openProviders(go)}>
                         {routes.length < modelOf(form.engine).routes.length ? 'Add another provider' : 'Providers'}
                       </button>
@@ -1253,7 +1254,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 <div className="create-field">
                   <span className="create-label mono">Price</span>
                   <span className="sd-price">{noRoute ? 'Add a provider first' : comfyDown ? 'Start ComfyUI to see it' : price ? price.label : 'Working it out…'}</span>
-                  <span className="dim small">{route?.provider === 'hf-plan' ? (mg ? 'Higgsfield’s price, 2.5 credits a second, from your plan.' : 'Higgsfield’s own price, from your plan.') : route?.provider === 'hf-key' ? 'Higgsfield’s price, $0.08 a second, billed to your Higgsfield key.' : 'ComfyUI’s own price, on your Comfy.org credits.'} You confirm before anything runs.</span>
+                  <span className="dim small">{route?.provider === 'hf-plan' ? (mg ? 'Higgsfield’s price, 2.5 credits a second, from your plan.' : 'Higgsfield’s own price, from your plan.') : route?.provider === 'hf-key' ? 'Higgsfield’s price, $0.08 a second, billed to your Higgsfield key.' : route?.provider === 'fal' ? 'fal’s published price, billed to your fal.ai key: about $0.22 a second for a Draft, $0.47 at 720p, $1.16 at 1080p.' : 'ComfyUI’s own price, on your Comfy.org credits.'} You confirm before anything runs.</span>
                 </div>
               </div>
             )}

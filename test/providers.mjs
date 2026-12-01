@@ -100,7 +100,7 @@ ok('while providers are still being read it says so, not "Add a provider"', () =
 
 ok('"Add a provider" lists every provider the model runs on', () => {
   assert.deepEqual(providersFor('magi2').map((p) => p.id), ['hf-plan', 'hf-key', 'comfy'])
-  assert.deepEqual(providersFor('seedance').map((p) => p.id), ['comfy', 'hf-plan'])
+  assert.deepEqual(providersFor('seedance').map((p) => p.id), ['comfy', 'hf-plan', 'fal'])
   assert.deepEqual(providersFor('h3'), [])
 })
 
@@ -159,8 +159,9 @@ ok('Settings: one Providers section in place of Comfy account and Higgsfield', (
   assert.doesNotMatch(s, /\['account', 'Comfy account'\]|\['higgsfield', 'Higgsfield'\]/)
   assert.match(s, /<ProvidersCard/)
   const p = src('../src/renderer/src/components/Providers.jsx')
-  for (const id of Object.keys(PROVIDERS)) assert.match(p, new RegExp(`<Provider id="${id}"`), id)
-  assert.match(src('../src/renderer/src/components/Failure.jsx'), /prov-comfy/)
+  // a list of the ones set up, + Add provider, and a pop-up with each provider's own fields (2026-11-30)
+  for (const id of Object.keys(PROVIDERS)) assert.match(p, new RegExp(`id === '${id}'`), id)
+  assert.match(src('../src/renderer/src/components/Failure.jsx'), /iv:add-provider', \{ detail: 'comfy' \}/)
   assert.match(src('../src/renderer/src/tours.js'), /#set-providers/)
 })
 
