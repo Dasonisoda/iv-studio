@@ -2,6 +2,14 @@
 // version's once, until it's dismissed; Settings → Updates lists the last few versions'.
 export const NEWS = [
   {
+    version: '1.2.1',
+    items: [
+      { text: 'Create → Image: pick the sampler and the scheduler under More, from everything your ComfyUI offers. Each model starts on its own (shown first, marked “its own”), Back to its own puts it back, and Again uses your pick. Your agent can pick them too.' },
+      { text: 'Incognito keeps its own Create: a prompt or LoRA from Incognito no longer shows up in the normal app, or the other way round. What you type in Incognito is kept only while it’s open and never saved to disk; templates you save there stay in Incognito.' },
+      { text: 'Edit: the Program monitor keeps its picture when you pause and after a split, instead of flashing black.' }
+    ]
+  },
+  {
     version: '1.2.0',
     items: [
       { text: 'New in Create: More models. Beside MiniMax H3, pick MAGI-2 (1080p with sound, 4 to 30 seconds), Seedance 2.5 or LTX 2.5. MAGI-2 and Seedance carry your characters: their pictures, their look in words, and what each picture is for. Every paid take shows its price and asks before it runs.' },

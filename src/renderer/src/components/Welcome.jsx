@@ -15,6 +15,7 @@ import NewsletterBox from './NewsletterBox'
 import { openStarter } from './Starters'
 import { AgentRows, useAgentSetup } from './AgentSetup'
 import { openH3Terms, useH3Terms } from './H3Terms'
+import WizIcon from './WizIcons'
 
 // The welcome wizard (Check my PC): opens on first launch, and again from Settings. It reads this computer
 // (hardware:scan; nothing leaves the PC), says plainly what it can do, suggests a way of working (this PC, the
@@ -100,6 +101,15 @@ export default function Welcome({ onClose, go, notify, first }) {
   }, [])
   const body = useRef(null)
   const at = STEPS.findIndex(([id]) => id === step)
+  // which way the steps move, so a step slides in from the right going on and from the left going back
+  // (worked out once per step change, so later renders of the same step don't flip it and restart the slide)
+  const lastAt = useRef(at)
+  const dirRef = useRef('fwd')
+  if (lastAt.current !== at) {
+    dirRef.current = at > lastAt.current ? 'fwd' : 'back'
+    lastAt.current = at
+  }
+  const dir = dirRef.current
   const stepRef = useRef(step)
   stepRef.current = step
   const skipRef = useRef(null) // Esc always runs the latest close (with the latest choices)
@@ -306,7 +316,7 @@ export default function Welcome({ onClose, go, notify, first }) {
             ))}
           </ol>
 
-          <div className="welcome-body" key={`b-${step}`} ref={stepBody}>
+          <div className={`welcome-body wel-${dir}`} key={`b-${step}`} ref={stepBody}>
             {step === 'hello' && <Hello level={level} knows={knows} />}
             {step === 'you' && <MakeItYours isNew={isNew} names={names} setNames={setNames} agents={agents} simple={simple} words={words} hc={hc} contrast={contrast} accent={accent} tint={tint} fx={fx} setFx={setFx} />}
             {step === 'pc' && (scanned && rec ? <YourPc rec={rec} scan={data.scan} isNew={isNew} /> : <Scan rows={rows} shown={shown} error={error} retry={scan} />)}
@@ -316,7 +326,9 @@ export default function Welcome({ onClose, go, notify, first }) {
           </div>
         </div>
 
-        <footer className="welcome-foot">
+        <footer className="welcome-foot" style={{ '--done': `${((at + (lastPart ? 1 : (part + 1) / Math.max(1, pages.length))) / STEPS.length) * 100}%` }}>
+          {/* how far along: fills step by step (and page by page within a step) */}
+          <span className="welcome-foot-fill" aria-hidden="true" />
           <span className="mono small dim">
             Step {at + 1} of {STEPS.length}
             {pages.length > 1 && ` · page ${part + 1} of ${pages.length}`}
@@ -369,10 +381,11 @@ export default function Welcome({ onClose, go, notify, first }) {
   )
 }
 
+// [id, title, what they'd say, what IV Studio does, icon (WizIcons)]
 const LEVELS = [
-  ['new', 'New to it', 'I haven’t made AI video or pictures before.', 'Everyday words, fewer choices, and IV Studio picks the settings.'],
-  ['some', 'Tried a little', 'I’ve used an app or two.', 'The usual choices, with what IV Studio suggests already picked.'],
-  ['lots', 'Know it well', 'LoRAs, seeds and samplers are old friends.', 'Every setting, from the first step.']
+  ['new', 'New to it', 'I haven’t made AI video or pictures before.', 'Everyday words, fewer choices, and IV Studio picks the settings.', 'idea'],
+  ['some', 'Tried a little', 'I’ve used an app or two.', 'The usual choices, with what IV Studio suggests already picked.', 'spark'],
+  ['lots', 'Know it well', 'LoRAs, seeds and samplers are old friends.', 'Every setting, from the first step.', 'tune']
 ]
 
 function Hello({ level, knows }) {
@@ -381,8 +394,16 @@ function Hello({ level, knows }) {
       <h2 className="wel-first-q">How much do you know about making AI video and pictures?</h2>
       <p className="wel-first-sub dim">There’s no wrong answer. IV Studio sets itself up to match, and you can change it later.</p>
       <div className="wel-ways wel-levels wel-levels-big">
-        {LEVELS.map(([id, title, desc, more], i) => (
-          <button key={id} className={`wel-way ${level === id ? 'on' : ''}`} style={{ '--i': i }} onClick={() => knows(id)} aria-pressed={level === id}>
+        {LEVELS.map(([id, title, desc, more, icon], i) => (
+          <button key={id} className={`wel-way wel-level ${level === id ? 'on' : ''}`} style={{ '--i': i }} onClick={() => knows(id)} aria-pressed={level === id}>
+            <span className="wel-level-icon" aria-hidden="true">
+              <WizIcon name={icon} size={26} />
+            </span>
+            {level === id && (
+              <span className="wel-level-check" aria-hidden="true">
+                <WizIcon name="check" size={15} />
+              </span>
+            )}
             <h3>{title}</h3>
             <p className="words-exact">{desc}</p>
             <p className="dim small words-exact">{more}</p>
