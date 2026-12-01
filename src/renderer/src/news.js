@@ -4,6 +4,8 @@ export const NEWS = [
   {
     version: '1.2.1',
     items: [
+      { text: 'A new Dashboard, in the same poster rows as Shots and Projects: start something with one click, pick up your latest work (videos play when you point at them), and your cast as big face posters. Click a face for a new shot with them, or Say a line.' },
+      { text: 'The welcome setup is softer and moves: rounded cards that lift and tick when you pick, steps that slide the way you’re going, and a line that fills as you go. Reduce motion in Settings → Accessibility keeps it still.' },
       { text: 'Create → Image: pick the sampler and the scheduler under More, from everything your ComfyUI offers. Each model starts on its own (shown first, marked “its own”), Back to its own puts it back, and Again uses your pick. Your agent can pick them too.' },
       { text: 'Incognito keeps its own Create: a prompt or LoRA from Incognito no longer shows up in the normal app, or the other way round. What you type in Incognito is kept only while it’s open and never saved to disk; templates you save there stay in Incognito.' },
       { text: 'Edit: the Program monitor keeps its picture when you pause and after a split, instead of flashing black.' }
