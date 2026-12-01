@@ -64,9 +64,13 @@ const SHORT = `- Check what the brief asks for against what the frames show: ide
 - Earlier reviews of this shot, when given, say how each run was made and what went wrong. A problem that came back after the prompt was revised is a habit of the model that more words won't move: don't pick revise_prompt for it again. Pick change_reference (start from a picture that already shows it, such as a first frame with the right eyeline or pose), split_action, clean_stretch or edit, and say which in why. If it also came back after the references changed, don't pick change_reference either.
 - When you aren't told what was heard, you can't hear the take: leave the spoken words alone unless the frames show a problem, such as a closed mouth through the line.`
 
-export function reviewSystem({ full = false } = {}) {
-  return `You review one take from MiniMax H3 (a model that makes short videos with sound) against the prompt it was made from, as a practical director would. You see frames from the take at the times given. Answer with JSON only, in the shape you are given. Write in plain English, briefly.
-${SHORT}${full ? `\n\nTHE DIRECTING METHOD\n${DIRECTING_SOURCE}. Review the take as its "Inspect, revise and assemble" part says.\n\n${DIRECTING}` : ''}`
+// target: the model the take is from (h3, seedance, magi2, ltx). A paid model's take is final as it is, and its
+// prompt isn't in H3's format, so the reviewer says what to change instead of rewriting it.
+const MODEL_WORDS = { h3: 'MiniMax H3 (a model that makes short videos with sound)', seedance: 'ByteDance Seedance 2.5 (a model that makes short videos with sound)', magi2: 'Sand AI MAGI-2 (a model that makes short videos with sound)', ltx: 'LTX 2.5 (a model that makes short videos with sound)' }
+export function reviewSystem({ full = false, target = 'h3' } = {}) {
+  const other = target && target !== 'h3'
+  return `You review one take from ${MODEL_WORDS[target] || MODEL_WORDS.h3} against the prompt it was made from, as a practical director would. You see frames from the take at the times given. Answer with JSON only, in the shape you are given. Write in plain English, briefly.
+${SHORT}${other ? '\n- This take is from another model than H3: when it needs a new prompt, pick revise_prompt, say exactly what to change in why, and leave revised_prompt empty.' : ''}${full ? `\n\nTHE DIRECTING METHOD\n${DIRECTING_SOURCE}. Review the take as its "Inspect, revise and assemble" part says.\n\n${DIRECTING}` : ''}`
 }
 
 // How a run was made, in words: its mode and references ("Text mode", "Frames mode from a first picture").
@@ -167,8 +171,10 @@ export class Reviewer {
     return { duration: +dur.toFixed(2), shots }
   }
 
-  // engine/model: the person's prompt writer (writerOf in paths.js).
-  async review(jobId, candidate, { engine = 'local', model } = {}) {
+  // engine/model: the person's prompt writer (writerOf in paths.js). notes: what else the take must show, from a
+  // builder's look book (who is on screen and what they wear, the place, exactly one of each prop); target: the
+  // take's model (a builder's paid shot).
+  async review(jobId, candidate, { engine = 'local', model, notes = [], target = 'h3' } = {}) {
     const key = `${jobId}:${candidate}`
     if (this.busy.has(key)) throw new Error('That take is already being reviewed.')
     this.busy.add(key)
@@ -192,26 +198,30 @@ export class Reviewer {
             .map((r, i) => `Run ${i + 1}, made ${r.how}, ${r.revised ? 'with an earlier prompt' : 'with this same prompt'}:\n${r.takes.map((x) => `  ${take(x)}: ${x.unmet.map((u) => `${u.kind}: ${u.what}`).join('; ') || 'nothing unmet'}${x.fix ? ` (fix chosen: ${x.fix})` : ''}`).join('\n')}`)
             .join('\n')}\n`
         : ''
-      const brief = `The take is ${duration} seconds long, made ${madeWith(req)}.\n${named}${refs}${said}${before}\nThe prompt (the brief):\n${prompt}`
+      const book = notes.length ? `\nThe film's look book: check the take against it too, and name anything it breaks as a problem:\n${notes.map((n) => `- ${n}`).join('\n')}\n` : ''
+      const brief = `The take is ${duration} seconds long, made ${madeWith(req)}.\n${named}${refs}${said}${before}${book}\nThe prompt (the brief):\n${prompt}`
       const images = shots.map((s, i) => ({ name: `frame-${i + 1}-at-${s.at}s.jpg`, data: s.data, label: `frame at ${s.at} s` }))
       const list = images.map((im) => `${im.name}: ${im.label}`).join('\n')
       let data
       const useHarness = isHarness(engine)
       if (useHarness) {
         const user = `${brief}\n\nFrames from the take, in order:\n${list}${engine === 'claude' ? '\nOpen each frame with the Read tool before you answer.' : ''}\n\nAnswer with the JSON object only.`
-        data = await harnessJson({ engine, model, system: reviewSystem({ full: true }), user, schema: reviewSchema(), images })
-      } else data = await this.local({ brief, images, list, model })
-      return this.save(jobId, t.key, this.tidy(data, { prompt, req, character, heard: heard.text, past }), useHarness ? engine : 'local')
+        data = await harnessJson({ engine, model, system: reviewSystem({ full: true, target }), user, schema: reviewSchema(), images })
+      } else data = await this.local({ brief, images, list, model, target })
+      const tidy = this.tidy(data, { prompt, req, character, heard: heard.text, past })
+      // a paid take's prompt isn't H3's: no H3 rewrite of it
+      if (target && target !== 'h3') Object.assign(tidy, { revisedPrompt: '', revisedErrors: [] })
+      return this.save(jobId, t.key, { ...tidy, ...(notes.length ? { notes } : {}), target }, useHarness ? engine : 'local')
     } finally {
       this.busy.delete(key)
     }
   }
 
-  async local({ brief, images, list, model }) {
+  async local({ brief, images, list, model, target = 'h3' }) {
     const { name } = await localWriterModel(model, { needsEyes: 'review a take' })
     return localChat({
       model: name,
-      system: reviewSystem(),
+      system: reviewSystem({ target }),
       schema: reviewSchema(),
       temperature: 0.3,
       ctx: 16384,

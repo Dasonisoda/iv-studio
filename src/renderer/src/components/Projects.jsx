@@ -1343,6 +1343,123 @@ function FilmModels({ v, act, ready }) {
   )
 }
 
+// The crew (agentic co-creating, phase 1): the art department's places, props and outfits, kept the same in every
+// shot; the cut's one music track; and the take reviewer, which watches every take as it lands on the person's own
+// prompt writer and picks the best one. Nothing here films or spends.
+const VERDICT = { usable: ['Usable', 'ok'], usable_with_fixes: ['Usable with fixes', 'warn'], redo: ['Redo', 'bad'] }
+function CrewCard({ v, act }) {
+  const [songs, setSongs] = useState([])
+  useEffect(() => {
+    let live = true
+    window.ivstudio.music
+      .list()
+      .then((l) => live && setSongs((l || []).filter((s) => s.file && s.status === 'success')), () => {})
+    return () => {
+      live = false
+    }
+  }, [])
+  const shots = v.scenes.flatMap((s) => s.shots)
+  const used = new Set(v.scenes.map((sc) => (sc.location || '').toLowerCase()))
+  const places = (v.locations || []).filter((l) => used.has(l.name.toLowerCase()))
+  const pic = (x) => (x.pictures || [])[0] || null
+  const outfits = (v.cast || []).filter((c) => c.outfit)
+  const book = v.lookbook || {}
+  const reviewOn = v.crew?.review !== false
+  const filmed = shots.filter((s) => s.state?.previewsStatus === 'success')
+  const reviewed = filmed.filter((s) => s.crew?.job && s.crew.job === s.state.previewsJob && !s.crew.error)
+  const failed = filmed.filter((s) => s.crew?.job === s.state.previewsJob && s.crew.error)
+  const n = (id) => shots.findIndex((s) => s.id === id) + 1
+  const make = (redo) => act(() => P().lookBook(v.id, { redo }), (r) => (r ? `The art department drew ${plural(r.places, 'place')} and ${plural(r.props, 'prop')}${r.outfits ? `, and dressed ${r.outfits} ${r.outfits === 1 ? 'person' : 'people'}` : ''}. Every shot now carries them.` : null))
+  const setMusic = (file) => {
+    const s = songs.find((x) => x.file === file)
+    return act(() => P().update(v.id, { music: s ? { file: s.file, name: s.name, volume: v.music?.volume ?? 0.4 } : null }), s ? `The cut's music: ${s.name}. It plays under the whole cut.` : 'The cut has no music track.')
+  }
+  return (
+    <section className="crew-card" aria-label="The crew">
+      <div className="crew-head">
+        <span className="crew-icon">
+          <WizIcon name="spark" size={18} />
+        </span>
+        <div>
+          <h3>The crew</h3>
+          <p className="small dim">They work on your own prompt writer and picture models, and only suggest: you decide. Nothing they do films or spends.</p>
+        </div>
+      </div>
+      <div className="crew-row">
+        <div className="crew-role">
+          <b>Art department</b>
+          <span className="small dim">Places, props and clothes, the same in every shot</span>
+        </div>
+        <div className="crew-book">
+          {places.map((l) => (
+            <figure key={l.id} className="crew-thumb" title={l.description || l.name}>
+              {pic(l) ? <img src={fileUrl(pic(l))} alt="" /> : <span className="crew-thumb-empty" />}
+              <figcaption className="mono">{l.name}</figcaption>
+            </figure>
+          ))}
+          {(v.props || []).map((x) => (
+            <figure key={x.id} className="crew-thumb prop" title={x.description || x.name}>
+              {pic(x) ? <img src={fileUrl(pic(x))} alt="" /> : <span className="crew-thumb-empty" />}
+              <figcaption className="mono">{x.name}</figcaption>
+            </figure>
+          ))}
+          {outfits.length > 0 && (
+            <ul className="crew-outfits small">
+              {outfits.map((c) => (
+                <li key={c.as}>
+                  <b>{c.as}</b> {c.outfit}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="crew-act">
+          {v.looking ? (
+            <span className="mono small busy">Drawing…</span>
+          ) : (
+            <button className={`btn btn-small ${book.at ? '' : 'btn-primary'}`} onClick={() => make(!!book.at)} title="Draws each place and the props that matter, and writes everyone's clothes once. Free, on this PC.">
+              {book.at ? 'Make it again' : '✦ Make the look'}
+            </button>
+          )}
+          {book.error && !v.looking && <span className="small pink">{book.error}</span>}
+        </div>
+      </div>
+      <div className="crew-row">
+        <div className="crew-role">
+          <b>Music</b>
+          <span className="small dim">One track under the whole cut; the shots have none of their own</span>
+        </div>
+        <div className="crew-book">
+          <select className="crew-select" value={v.music?.file || ''} onChange={(e) => setMusic(e.target.value)} aria-label="The cut's music">
+            <option value="">No music</option>
+            {songs.map((s) => (
+              <option key={s.id} value={s.file}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          {!songs.length && <span className="small dim">Make a song on Audio → Music, then pick it here.</span>}
+        </div>
+      </div>
+      <div className="crew-row">
+        <div className="crew-role">
+          <b>Take reviewer</b>
+          <span className="small dim">Watches every take and picks the best</span>
+        </div>
+        <div className="crew-book">
+          <label className="wiz-check small">
+            <input type="checkbox" checked={reviewOn} onChange={(e) => act(() => P().update(v.id, { crew: { review: e.target.checked } }), e.target.checked ? 'The reviewer watches every take as it lands.' : 'The reviewer is off for this film.')} /> Review every take as it lands
+          </label>
+          <span className="mono small dim">
+            {v.reviewing?.length ? `Reviewing shot ${n(v.reviewing[0])}…` : filmed.length ? `${reviewed.length} of ${plural(filmed.length, 'filmed shot')} reviewed` : 'No takes yet'}
+          </span>
+          {failed.length > 0 && <span className="small pink">Shot {n(failed[0].id)}: {failed[0].crew.error}</span>}
+        </div>
+      </div>
+    </section>
+  )
+}
+
 function FilmSettings({ v, act }) {
   const [fams, setFams] = useState(null)
   // the app-wide first-render size (Settings → Your PC → First renders) beats a preset's preview size
@@ -1729,6 +1846,7 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
         </details>
       )}
       <FilmModels v={v} act={act} ready={ready} />
+      <CrewCard v={v} act={act} />
       {film && paidLater.length > 0 && <p className="small dim">{paidLater.length === 1 ? 'One shot is' : `${paidLater.length} shots are`} picked for a paid model. Film it shows {paidLater.length === 1 ? 'its price' : 'their prices'} first, in one confirm, then {paidLater.length === 1 ? 'it films' : 'they film'} through the queue: one take each, final as it is.</p>}
       {b?.sketchError && !film && <p className="small pink">Sketches: {b.sketchError}</p>}
       {b?.state === 'done' && !film && b.cutScenes?.length > 0 && (
@@ -1906,7 +2024,12 @@ function Panel({ v, sh, n, film, ch, face, onClick }) {
   const [stateLabel, tone] = FILM_STATE[st.status] || FILM_STATE.draft
   // a paid shot in the queue says where it stands (waiting for your OK, or its turn)
   const label = st.status === 'queued' && st.why ? st.why : stateLabel
-  const video = film && (st.final || (st.candidates?.length ? st.candidates.find((c) => c.n === st.picked) || st.candidates[0] : null))
+  const video = film && (st.final || (st.candidates?.length ? st.candidates.find((c) => c.n === (st.picked || st.suggested)) || st.candidates[0] : null))
+  // the take reviewer: reviewing now, its pick, or every take needs redoing
+  // (a one-take shot, or a finished one, shows the verdict; a shot with takes to pick, the reviewer's pick)
+  const verdictChip = { usable: ['✓ Usable', 'ok'], usable_with_fixes: ['⚠ Fixes', 'warn'], redo: ['⚠ Redo', 'bad'] }
+  const reviewed = sh.crew?.job && sh.crew.job === st.previewsJob && sh.crew.best
+  const crew = !film ? null : v.reviewing?.includes(sh.id) ? ['Reviewing…', 'busy'] : !reviewed ? null : st.status === 'pick' && (st.candidates?.length || 0) > 1 ? (sh.crew.allRedo ? ['⚠ Redo', 'bad'] : [`★ Take ${sh.crew.best}`, sh.crew.verdict === 'usable' ? 'ok' : 'warn']) : ['pick', 'finished'].includes(st.status) ? verdictChip[sh.crew.verdict] || null : null
   return (
     <button className={`wiz-panel ${film ? `film ${st.status}` : ''}`} style={{ '--ratio': ratio(v.aspect) }} onClick={onClick}>
       <span className="wiz-panel-frame">
@@ -1928,6 +2051,11 @@ function Panel({ v, sh, n, film, ch, face, onClick }) {
         )}
         {ch && face(ch) && <img className="wiz-panel-face" src={fileUrl(face(ch))} alt={ch.name} title={ch.name} />}
         {film && <span className={`wiz-panel-state ${tone}`}>{st.status === 'pick' ? `${label} · ${st.candidates.length}` : label}</span>}
+        {crew && (
+          <span className={`crew-chip mono ${crew[1]}`} title="The take reviewer">
+            {crew[0]}
+          </span>
+        )}
       </span>
       <span className="wiz-panel-action">{sh.action || <span className="dim">Say what happens.</span>}</span>
       {sh.line && (
@@ -2356,6 +2484,24 @@ function ShotDrawer({ v, sceneId, sh, act, ready, characters, face, openShot, to
 // A shot's takes side by side; picking one finishes it at 2 MP.
 function Takes({ v, sh, act, onClose, onOpen }) {
   const st = sh.state
+  const [busy, setBusy] = useState(false)
+  const reviewingNow = v.reviewing?.includes(sh.id)
+  const sceneId = v.scenes.find((s) => s.shots.some((x) => x.id === sh.id))?.id
+  // the reviewer's problems, as one note for the writer, when its pick still needs fixing
+  const reviews = Object.entries(st.reviews || {}).filter(([k]) => /^\d+$/.test(k))
+  const best = st.reviews?.[String(st.suggested)]
+  const notes = best && best.verdict !== 'usable' ? [...new Set(reviews.flatMap(([, r]) => (r.issues || []).filter((x) => x.unmet).map((x) => x.what)))].slice(0, 5).join(' ') : ''
+  const fixWhy = best?.fix?.why || ''
+  const rewrite = async () => {
+    setBusy(true)
+    await act(() => P().rework(v.id, sceneId, sh.id, { tool: 'note', note: `Fix what the take reviewer found: ${notes} ${fixWhy}`.trim() }), 'The prompt was written again with the reviewer’s notes. Film it again to see.')
+    setBusy(false)
+  }
+  const reviewAgain = async () => {
+    setBusy(true)
+    await act(() => P().review(v.id, sh.id), (r) => (r?.best ? `The reviewer picks take ${r.best.n}.` : 'Reviewed.'))
+    setBusy(false)
+  }
   useEffect(() => {
     const key = (e) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', key)
@@ -2369,18 +2515,52 @@ function Takes({ v, sh, act, onClose, onOpen }) {
           <span className="small dim">{sh.action}</span>
         </div>
         <div className="wiz-takes-row">
-          {(st.candidates || []).map((c) => (
-            <figure key={c.n} className={st.picked === c.n ? 'on' : ''}>
-              <video src={src(c)} controls loop playsInline preload="metadata" style={{ aspectRatio: ratio(v.aspect) }} />
-              <button className="btn btn-primary" disabled={st.status === 'finishing'} onClick={() => act(() => track(P().finish(v.id, sh.id, c.n), { open: { page: 'project', id: v.id }, what: 'shot' }), `Finishing take ${c.n} in full quality.`).then(onClose)}>
-                Use take {c.n}
-              </button>
-            </figure>
-          ))}
+          {(st.candidates || []).map((c) => {
+            const r = st.reviews?.[String(c.n)]
+            const [word, tone] = r ? VERDICT[r.verdict] || VERDICT.usable_with_fixes : []
+            return (
+              <figure key={c.n} className={`${st.picked === c.n ? 'on' : ''} ${st.suggested === c.n ? 'crew-pick' : ''}`}>
+                {st.suggested === c.n && <span className="crew-pick-tag mono">★ The reviewer’s pick</span>}
+                <video src={src(c)} controls loop playsInline preload="metadata" style={{ aspectRatio: ratio(v.aspect) }} />
+                {r && (
+                  <div className="crew-verdict">
+                    <span className={`crew-badge ${tone}`}>{word}</span>
+                    {(r.issues || []).slice(0, 3).map((x, k) => (
+                      <p key={k} className="small">
+                        <span className="mono dim">
+                          {x.from}–{x.to}s
+                        </span>{' '}
+                        {x.what}
+                      </p>
+                    ))}
+                    {!r.issues?.length && r.works?.[0] && <p className="small dim">{r.works[0]}</p>}
+                  </div>
+                )}
+                <button className="btn btn-primary" disabled={st.status === 'finishing'} onClick={() => act(() => track(P().finish(v.id, sh.id, c.n), { open: { page: 'project', id: v.id }, what: 'shot' }), `Finishing take ${c.n} in full quality.`).then(onClose)}>
+                  Use take {c.n}
+                </button>
+              </figure>
+            )
+          })}
         </div>
+        {notes && (
+          <div className="crew-notes">
+            <span className="small">
+              <b>The reviewer:</b> {sh.crew?.allRedo ? 'none of these takes is right.' : 'the takes have problems worth fixing.'} {fixWhy}
+            </span>
+            <button className="btn btn-small" disabled={busy} onClick={rewrite}>
+              {busy ? 'Writing…' : '✦ Write it again with these notes'}
+            </button>
+          </div>
+        )}
         <div className="modal-foot">
-          <span className="small dim">None of them right? Open the shot to change it, say the line again or film new takes.</span>
+          <span className="small dim">{st.reviews ? 'The reviewer looked at each take against its prompt and the art department’s look.' : 'None of them right? Open the shot to change it, say the line again or film new takes.'}</span>
           <span className="wiz-takes-acts">
+            {st.candidates?.length > 0 && (
+              <button className="btn" disabled={busy || reviewingNow} onClick={reviewAgain}>
+                {reviewingNow ? 'Reviewing…' : st.reviews ? 'Review again' : 'Review the takes'}
+              </button>
+            )}
             <button className="btn" onClick={onOpen}>
               Open the shot
             </button>
@@ -2402,7 +2582,7 @@ function Watch({ v, act, openEdit, setStep, notify }) {
   const shots = v.scenes.flatMap((s) => s.shots)
   const pieces = shots.map((sh) => {
     const st = sh.state
-    const take = st.final || (st.candidates?.length ? st.candidates.find((c) => c.n === st.picked) || st.candidates[0] : null)
+    const take = st.final || (st.candidates?.length ? st.candidates.find((c) => c.n === (st.picked || st.suggested)) || st.candidates[0] : null)
     return { sh, take, final: !!st.final }
   })
   const playable = pieces.filter((p) => p.take)

@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { AD_BEATS, AD_RULES, adBrief, adLogline, adUser, beatsOf, ctaLine, inventedClaims, PLATFORMS } from '../src/service/adbrief.js'
 import { Productions, withRoom } from '../src/service/productions.js'
+import { referenceLabels, seedanceSystem } from '../src/service/seedwriter.js'
 import { applyOps } from '../src/service/timeline.js'
 
 let n = 0
@@ -172,7 +173,12 @@ await ok('a MAGI-2 or Seedance shot gets the product photo as a named reference 
   films.seedWriter = async (a) => (asked.push(a), 'prompt')
   films.writer = () => ({ engine: 'claude' })
   await films.writeShotPrompt(p.id, sid, shot.id)
-  assert.deepEqual(asked[0].media, [{ kind: 'picture', file: photo }])
+  assert.deepEqual(asked[0].media, [{ kind: 'picture', file: photo, what: 'the product: Kiln Club, kept exactly as in the photo' }])
+  // the writer is told the photo is the product, never the person (real run 2026-11-30: "@image1 defines Tess's body ...
+  // and wardrobe" with @image1 the mug)
+  const told = seedanceSystem({ ...asked[0], labels: referenceLabels(asked[0]) })
+  assert.match(told, /@image1: the product: Kiln Club, kept exactly as in the photo/)
+  assert.doesNotMatch(told, /the person's picture/)
   assert.match(asked[0].idea, /The product's photo shows Kiln Club: keep it exactly as it is\./)
   assert.deepEqual(films.get(p.id).scenes[0].shots[1].promptRefs.map((r) => r.what), ['the product: Kiln Club, kept exactly as in the photo'])
   fs.rmSync(dir, { recursive: true, force: true })

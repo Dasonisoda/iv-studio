@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { applySuggestions, canUse, estimate, filmMix, costWords, promptTarget, shotVideo, signals, suggest } from '../src/service/filmmodels.js'
 import { Productions } from '../src/service/productions.js'
-import { CORE_RULES, MAGI_RULES, seedanceSystem } from '../src/service/seedwriter.js'
+import { CORE_RULES, MAGI_RULES, referenceLabels, seedanceSystem } from '../src/service/seedwriter.js'
 
 let n = 0
 let failed = 0
@@ -245,7 +245,10 @@ await ok('a film shot picked for Seedance or MAGI-2 is written for that model, w
   assert.equal(a.mode, 'reference')
   assert.equal(a.seconds, 5)
   assert.equal(a.face, face)
-  assert.deepEqual(a.media, [{ kind: 'picture', file: room }])
+  assert.deepEqual(a.media, [{ kind: 'picture', file: room, what: 'the place: Pottery studio' }])
+  // what the writer is told, in attach order: the place is the place, then the face (not "the person's picture")
+  assert.deepEqual(referenceLabels(a).map((l) => [l.tag, l.what]), [['@image1', 'the place: Pottery studio'], ['@image2', "Tess's face (a portrait of them)"]])
+  assert.match(seedanceSystem({ ...a, labels: referenceLabels(a) }), /@image1: the place: Pottery studio\n@image2: Tess's face/)
   assert.match(a.idea, /Tess wears a navy sweatshirt under a rust-orange apron, exactly the same as in every other shot/)
   assert.match(a.idea, /It is one shot: one continuous take unless the action says to cut\./)
   assert.doesNotMatch(a.idea, /\[Shot 1\]/)

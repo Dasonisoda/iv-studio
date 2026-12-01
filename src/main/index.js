@@ -1285,7 +1285,7 @@ app.whenReady().then(() => {
   // ---------- Projects (a short film from script to rough cut) ----------
   // the queue (runQueue, made further down) for paid shots and scenes; null until it exists
   const queueRef = { q: null }
-  const productions = new Productions({ queue: () => queueRef.q, dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, previs: () => previs, catalog: () => catalog, edits, localCopy, onChange: (id) => send('productions:changed', { id }), model: () => readSettings(BASE).ollamaModel || undefined, writer: () => writerOf(toolSettings(readSettings(BASE), 'films')), capture: (url, outDir) => captureSite({ url, browser: shinobi.browser(), outDir }) })
+  const productions = new Productions({ queue: () => queueRef.q, reviewer: () => reviewer, dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, previs: () => previs, catalog: () => catalog, edits, localCopy, onChange: (id) => send('productions:changed', { id }), model: () => readSettings(BASE).ollamaModel || undefined, writer: () => writerOf(toolSettings(readSettings(BASE), 'films')), capture: (url, outDir) => captureSite({ url, browser: shinobi.browser(), outDir }) })
   ivWorkspace = workspaceHost({appId:'studio',dataDir:DATA,disabled:INCOGNITO,receive:(h,w)=>receiveStudio(h,w,productions)})
   ivWorkspace.capture(pendingWorkspaceArgs);ivWorkspace.ready()
   handle('workspace:call',(method,args)=>{if(!Object.hasOwn(ivWorkspace.api,method))throw Error('Unknown workspace action.');return ivWorkspace.api[method](args||{})})
@@ -1353,6 +1353,12 @@ app.whenReady().then(() => {
   handle('productions:continuity', (id, sceneId) => productions.checkContinuity(id, sceneId))
   // outfits (GitHub #37): the writer as costume designer, and shots written before an outfit changed written again
   handle('productions:writeOutfits', (id, opts) => productions.writeOutfits(id, opts))
+  // the crew (agentic phase 1): the look book (places, props, outfits) and the take reviewer on one shot
+  handle('productions:lookBook', async (id, opts) => {
+    await voices.release()
+    return productions.lookBook(id, opts)
+  })
+  handle('productions:review', (id, shotId) => productions.reviewShot(id, shotId, { force: true }))
   // GitHub #35: a film shot's Film it request, for Create to open (its line said first, so the voice engine runs)
   handle('productions:createRequest', (id, shotId, opts) => productions.createRequest(id, shotId, opts))
   handle('productions:rewriteOutfitShots', (id) => productions.rewriteOutfitShots(id))
@@ -3044,7 +3050,7 @@ app.whenReady().then(() => {
   handle('sequences:linkRun', (id, opts) => studio.linkShotRun(id, opts))
   // Music video: a song cut into scenes on its bars, each an H3 shot on its own stretch of the song, laid over the
   // song as an edit (Workflows → Music video; src/service/musicvideo.js)
-  const musicVideos = new MusicVideos({ dataDir: DATA, studio: () => studio, edits, queue: () => queueRef.q })
+  const musicVideos = new MusicVideos({ dataDir: DATA, studio: () => studio, edits, queue: () => queueRef.q, ask: async (req) => askWriter(writerNow(), { ...req, cpu: await busyGpu() }) })
   const mvWriter = (request) => {
     // Music video's own writer (its menu), else Settings → Prompt writer's
     const w = writerFor(toolSettings(readSettings(BASE), 'musicvideo'), request)

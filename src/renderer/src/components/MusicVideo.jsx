@@ -6,7 +6,7 @@ import { FirstRenders } from './Speed'
 import Stage from './Stage'
 import { ToolShelf, ShelfTile, WorkflowNeeds } from './FlowKit'
 import { fileUrl } from './edit/model'
-import { usePeaks, Wave } from './edit/thumbs'
+import { Filmstrip, usePeaks, useStrip, Wave } from './edit/thumbs'
 import TileDelete from './TileDelete'
 import { track } from '../renders'
 import { ToolWriter } from './PromptWriter'
@@ -355,6 +355,14 @@ function sceneStatus(s, live) {
 }
 
 // The picture a scene's block shows: its finished clip, else its first take.
+// the file on this PC behind a scene's video, for its filmstrip (a take on another PC's ComfyUI has none here)
+function scenePath(s, live) {
+  if (s.state.clip?.path) return s.state.clip.path
+  const pj = s.state.previews && (live[s.state.previews.id] || s.state.previews)
+  return pj?.outputs?.find((o) => o.kind === 'preview')?.path || null
+}
+const SCENE_H = 96 // the video track's height, as studio.css .mv-tl-editor .mv-tl-scenes
+
 function sceneVideo(s, live) {
   if (s.state.clip?.url) return s.state.clip.url
   const pj = s.state.previews && (live[s.state.previews.id] || s.state.previews)
@@ -602,8 +610,11 @@ function SongTimeline({ v, sel, setSel, time, seek, playing, play, pause, live, 
   const ticks = []
   const step = D > 150 ? 30 : D > 60 ? 10 : 5
   for (let t = 0; t <= D; t += step) ticks.push(t)
+  // Laid out like an editor (Matthew, 2026-11-30: "focus on seeing the visuals of the clips more than the waveform"):
+  // the timecode on top, the scenes as a tall video track of filmstrips (V1), the song as a slim audio track under it
+  // (A1), its parts as a thin lane, and the playhead through all of them.
   return (
-    <section className="mv-timeline">
+    <section className="mv-timeline mv-tl-editor">
       <div className="mv-tl-head">
         <button className="mv-play" onClick={() => (playing ? pause() : play())} aria-label={playing ? 'Pause' : 'Play the song'}>
           {playing ? '❚❚' : '▶'}
@@ -613,49 +624,78 @@ function SongTimeline({ v, sel, setSel, time, seek, playing, play, pause, live, 
         </span>
         <span className="small dim mv-tl-hint">Click a scene to open it. Drag the line between two scenes to move the cut; it snaps to the bars.</span>
       </div>
-      <div ref={ref} className={`mv-tl ${drag ? 'dragging' : ''}`} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={() => setDrag(null)}>
-        <div className="mv-tl-parts">
-          {v.song.sections.map((p, k) => (
-            <span key={p.label} className="mv-tl-part" style={{ left: x(p.start), width: Math.max(0, x(p.end) - x(p.start) - 1), '--part': k }}>
-              {p.label}
-            </span>
-          ))}
+      <div className="mv-ed">
+        <div className="mv-ed-heads mono" aria-hidden="true">
+          <span className="mv-ed-h-ruler" />
+          <span className="mv-ed-h-parts" />
+          <span className="mv-ed-h mv-ed-h-v">V1</span>
+          <span className="mv-ed-h mv-ed-h-a">A1</span>
         </div>
-        <div className="mv-tl-wave" onClick={(e) => seek(tOf(e.clientX))}>
-          {v.song.bars.map((b) => (
-            <span key={b} className="mv-tl-bar" style={{ left: x(b) }} />
-          ))}
-          {W > 0 && <Wave wave={wave} from={0} to={D} width={W} height={52} color="rgba(244, 236, 220, 0.55)" />}
+        <div ref={ref} className={`mv-tl ${drag ? 'dragging' : ''}`} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={() => setDrag(null)}>
+          <div className="mv-tl-ruler mono" onClick={(e) => seek(tOf(e.clientX))}>
+            {ticks.map((t) => (
+              <span key={t} style={{ left: x(t) }}>
+                {clock(t)}
+              </span>
+            ))}
+            {v.song.bars.map((b) => (
+              <i key={b} className="mv-tl-tick" style={{ left: x(b) }} />
+            ))}
+          </div>
+          <div className="mv-tl-parts">
+            {v.song.sections.map((p, k) => (
+              <span key={p.label} className="mv-tl-part" style={{ left: x(p.start), width: Math.max(0, x(p.end) - x(p.start) - 1), '--part': k }}>
+                {p.label}
+              </span>
+            ))}
+          </div>
+          <div className="mv-tl-scenes">
+            {v.scenes.map((s, k) => (
+              <TimelineClip key={s.id} s={s} k={k} live={live} on={k === sel} left={x(s.start)} width={x(s.end) - x(s.start)} part={parts.indexOf(s.part)} onClick={() => (setSel(k), seek(s.start))} />
+            ))}
+            {v.scenes.slice(0, -1).map((s, k) => (
+              <span key={`cut${s.id}`} className={`mv-tl-cut ${drag?.i === k ? 'on' : ''}`} style={{ left: x(drag?.i === k ? drag.t : s.end) }} onPointerDown={busy ? undefined : startDrag(k)} role="slider" aria-label={`The cut after scene ${k + 1}`} aria-valuenow={+(drag?.i === k ? drag.t : s.end).toFixed(2)}>
+                {drag?.i === k && <span className="mv-tl-cut-time mono">{clock(drag.t)}.{String(Math.round((drag.t % 1) * 10))}</span>}
+              </span>
+            ))}
+          </div>
+          <div className="mv-tl-wave" onClick={(e) => seek(tOf(e.clientX))} title={v.song.name || 'The song'}>
+            {v.song.bars.map((b) => (
+              <span key={b} className="mv-tl-bar" style={{ left: x(b) }} />
+            ))}
+            {W > 0 && <Wave wave={wave} from={0} to={D} width={W} height={30} color="rgba(178, 236, 205, 0.7)" />}
+            <span className="mv-tl-wave-name mono">♪ {v.song.name || 'Song'}</span>
+          </div>
+          <span className="mv-tl-head-line" style={{ left: x(time) }} />
         </div>
-        <div className="mv-tl-scenes">
-          {v.scenes.map((s, k) => {
-            const st = sceneStatus(s, live)
-            const vid = sceneVideo(s, live)
-            const w = x(s.end) - x(s.start)
-            return (
-              <button key={s.id} className={`mv-tl-scene t-${st.tone} ${k === sel ? 'on' : ''}`} style={{ left: x(s.start), width: Math.max(4, w - 2), '--part': parts.indexOf(s.part) }} onClick={() => (setSel(k), seek(s.start))} title={`Scene ${k + 1}: ${clock(s.start)}–${clock(s.end)} · ${st.word}`}>
-                {vid && w > 40 && <video src={`${media(vid)}#t=0.5`} muted preload="metadata" />}
-                <span className="mv-tl-scene-n mono">{k + 1}</span>
-                <span className="mv-tl-dot" />
-              </button>
-            )
-          })}
-          {v.scenes.slice(0, -1).map((s, k) => (
-            <span key={`cut${s.id}`} className={`mv-tl-cut ${drag?.i === k ? 'on' : ''}`} style={{ left: x(drag?.i === k ? drag.t : s.end) }} onPointerDown={busy ? undefined : startDrag(k)} role="slider" aria-label={`The cut after scene ${k + 1}`} aria-valuenow={+(drag?.i === k ? drag.t : s.end).toFixed(2)}>
-              {drag?.i === k && <span className="mv-tl-cut-time mono">{clock(drag.t)}.{String(Math.round((drag.t % 1) * 10))}</span>}
-            </span>
-          ))}
-        </div>
-        <span className="mv-tl-head-line" style={{ left: x(time) }} />
-      </div>
-      <div className="mv-tl-ruler mono">
-        {ticks.map((t) => (
-          <span key={t} style={{ left: x(t) }}>
-            {clock(t)}
-          </span>
-        ))}
       </div>
     </section>
+  )
+}
+
+// A scene on the video track: a filmstrip of its take or finished clip across its length (edits.filmstrip, the Edit
+// page's own), its number, model and length on top, and its state as a dot. Before it has a take: an empty slot.
+function TimelineClip({ s, k, live, on, left, width, part, onClick }) {
+  const st = sceneStatus(s, live)
+  const vid = sceneVideo(s, live)
+  const file = scenePath(s, live)
+  const len = s.end - s.start
+  const strip = useStrip(file ? { kind: 'video', path: file, duration: len } : null)
+  const w = Math.max(4, width - 2)
+  const engine = s.video?.engine && s.video.engine !== 'h3' ? s.video.engine : null
+  return (
+    <button className={`mv-tl-scene t-${st.tone} ${on ? 'on' : ''} ${vid ? 'has-take' : 'empty'}`} style={{ left, width: w, '--part': part }} onClick={onClick} title={`Scene ${k + 1}: ${clock(s.start)}–${clock(s.end)} · ${st.word}`}>
+      {strip ? <Filmstrip m={{ kind: 'video' }} strip={strip} from={0} to={len} width={w} height={SCENE_H} /> : vid && w > 40 ? <video src={`${media(vid)}#t=0.5`} muted preload="metadata" /> : null}
+      {w > 56 && (
+        <span className="mv-tl-scene-label">
+          <b className="mono">{k + 1}</b>
+          {w > 120 && <span className="mono">{engine ? NAMES[engine] || engine : 'H3'}</span>}
+          {w > 170 && <span className="mono dim">{len.toFixed(1)} s</span>}
+        </span>
+      )}
+      {!vid && w > 90 && <span className="mv-tl-scene-empty small">{st.word}</span>}
+      <span className="mv-tl-dot" />
+    </button>
   )
 }
 
@@ -683,6 +723,7 @@ function CastCard({ v, characters, faceOf, run, id }) {
                   ))}
                 </select>
                 {c.character !== 'none' && <input key={`${k}:${c.character}`} defaultValue={c.part} placeholder="Their part: lead singer, drums…" onBlur={(e) => e.target.value !== c.part && save(k, { part: e.target.value })} aria-label={`Part of cast member ${k + 1}`} />}
+                {c.character !== 'none' && <input key={`${k}:${c.character}:o:${c.outfit || ''}`} className="mv-outfit" defaultValue={c.outfit || ''} placeholder="What they wear in every scene (the crew writes it when the scenes are written)" onBlur={(e) => e.target.value !== (c.outfit || '') && save(k, { outfit: e.target.value })} aria-label={`Outfit of cast member ${k + 1}`} />}
               </div>
               {c.character !== 'none' && (
                 <button className={`mv-mic ${c.singer ? 'on' : ''}`} onClick={() => save(k, { singer: !c.singer })} aria-pressed={!!c.singer} title={c.singer ? 'Sings (press to make no one sing)' : 'Make them the singer'}>

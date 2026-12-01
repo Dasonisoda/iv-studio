@@ -50,6 +50,8 @@ contextBridge.exposeInMainWorld('ivstudio', {
     sketch: call('productions:sketch'),
     breakDown: call('productions:breakDown'),
     writePrompt: call('productions:writePrompt'),
+    lookBook: call('productions:lookBook'),
+    review: call('productions:review'),
     editShot: call('productions:editShot'),
     setVideos: call('productions:setVideos'),
     fromWebsite: call('productions:fromWebsite'),

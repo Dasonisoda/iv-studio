@@ -1233,6 +1233,20 @@ export class Studio {
     return this.submitGraph({ kind: 'enhance', graph, projectId: project?.id || null, plan: { enhance: { engine: 'seedvr2', resolution, model: dit, from: out.path || out.url, ...(noise ? { detail: noise } : {}) }, resolved: { ...source.plan?.resolved, fps } }, name, parent: source.id })
   }
 
+  // What a take was asked for: its own request, else its parent's (a finish's is its hunt's; an enhance's, its finish's).
+  requestOf(job) {
+    let j = job
+    for (let k = 0; k < 4 && j; k++) {
+      if (j.plan?.request) return j.plan.request
+      try {
+        j = j.parent ? this.getJob(j.parent, { refresh: false }) : null
+      } catch {
+        j = null
+      }
+    }
+    return {}
+  }
+
   // Refine faces (facerefine.js): the face tracked, redrawn by H3 against the shot's character (their face picture and
   // LoRA), or the face picture given, and stitched back. strength: H3's denoise for small faces (0.3 light to 0.55).
   async enhanceFaces(source, out, { strength = null, face = null } = {}) {
@@ -1244,7 +1258,9 @@ export class Studio {
     const loras = info.LoraLoaderModelOnly?.input?.required?.lora_name
     const loraList = Array.isArray(loras?.[0]) ? loras[0] : loras?.[1]?.options || []
     if (!loraList.some((l) => fileBase(l) === FACE_TURBO)) throw new Error('Refine faces needs the H3 ref2v turbo LoRA (8 steps, 768p): download it in Settings → Setup (Refine faces).')
-    const request = source.plan?.request || {}
+    // a finish (or an enhance of one) keeps no request of its own: the character is its hunt's (2026-11-30, a final's
+    // Refine faces ran with no face picture and no LoRA)
+    const request = this.requestOf(source)
     const character = this.characters().find((c) => c.id === request.character) || null
     const pic = face && fs.existsSync(face) ? face : character ? this.facePicture(character, this.resourcesDir) : null
     const faceName = pic ? await this.comfy.upload(pic, 'iv_studio/faces') : null

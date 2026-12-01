@@ -15,6 +15,9 @@ import { applyOps } from './timeline.js'
 import { resolveFrames } from './plan.js'
 import { handleOf } from './cast.js'
 import { NAMES, PAID, sceneCanUse, sceneVideo } from './filmmodels.js'
+import { noMusic } from './prompter.js'
+// Text cut to at most max characters at the end of a sentence (an outfit ended mid-word at a hard cut).
+const sentences = (t, max) => (t.length <= max ? t : (t.slice(0, max).match(/^[\s\S]*[.!?](?=\s|$)/)?.[0] || t.slice(0, max)).trim())
 
 export const MV_MAX = 15 // H3's longest shot, s
 export const MV_MIN = 2 // a shorter scene is merged into its neighbour
@@ -279,9 +282,12 @@ export function sceneBrief(mv, scene, index, characters = []) {
   const refs = sceneRefs(mv, scene)
   const what = { person: 'the person', product: 'the product', place: 'the place', thing: 'the' }
   if (refs.length) lines.push(`Also in it, each kept exactly as in its picture: ${refs.map((r) => `${what[r.kind] || 'the'} ${r.name}${r.description ? ` (${r.description})` : ''}`).join('; ')}. Show ${refs.length > 1 ? 'each of them' : 'it'} clearly${refs.some((r) => r.kind === 'product') ? ', a product with its label to the camera at least once' : ''}.`)
+  // what each person wears, the same in every scene (the real run's two scenes dressed Tess differently)
+  for (const c of who.inIt) if (String(c.outfit || '').trim()) lines.push(`${name(c)} wears ${String(c.outfit).trim().replace(/[.\s]+$/, '')}, exactly the same as in every other scene.`)
   if (who.singer) lines.push(`${name(who.singer)} sings the song's words in time with the music, mouth moving with the singing.${who.others.length ? ' Everyone else keeps their mouth closed and plays or moves to the music.' : ''}`)
   else lines.push('No one sings in this scene: every mouth stays closed. People play, dance or move to the music.')
   lines.push('No spoken lines and no subtitles or text on screen. Movement and cuts follow the music.')
+  lines.push('No background music of its own: the song is laid over the scene in the edit.')
   return lines.join('\n')
 }
 
@@ -291,7 +297,9 @@ export class MusicVideos {
   // create, write)
   // (studio may be a function returning the current Studio: the app makes a new one when it switches to the cloud)
   // queue: () => the queue (queue.js), for paid scenes (queuePaid lines them up; only the window OKs them)
-  constructor({ dataDir, studio, edits, queue = () => null }) {
+  // ask: (request) => the person's writer's JSON answer (filmcraft.js askWriter), for the outfits; null: not written
+  constructor({ dataDir, studio, edits, queue = () => null, ask = null }) {
+    this.ask = ask
     this.dir = path.join(dataDir, 'musicvideos')
     this.queue = queue
     this.studioOf = typeof studio === 'function' ? studio : () => studio
@@ -484,7 +492,7 @@ export class MusicVideos {
     const refs = sceneRefs(m, scene).filter((r) => r.picture && fs.existsSync(r.picture))
     const request = {
       projectId: m.projectId,
-      prompt: withRefMentions(scene.prompt, refs),
+      prompt: noMusic(withRefMentions(scene.prompt, refs)),
       ...(refs.length ? { members: refs.map((r) => ({ handle: r.handle, kind: r.kind, id: `mv:${r.id}`, name: r.name, picture: r.picture, description: r.description || '' })) } : {}),
       character: who.lead?.character || 'none',
       ...(who.others.length ? { with: who.others.map((c) => c.character) } : {}),
@@ -655,9 +663,38 @@ export class MusicVideos {
     return j
   }
 
+  // What everyone in the video wears, written once by the person's writer for each cast member who has no outfit
+  // yet (redo: all of them), so every scene dresses them the same. Returns the number written.
+  async writeOutfits(id, { redo = false } = {}) {
+    if (!this.ask) return 0
+    const m = this.get(id)
+    const chars = this.studio.characters()
+    const cast = (m.cast || []).map((c, i) => ({ ...c, i })).filter((c) => c.character && c.character !== 'none')
+    const want = cast.filter((c) => redo || !String(c.outfit || '').trim())
+    if (!want.length) return 0
+    const name = (c) => chars.find((x) => x.id === c.character)?.name || c.character
+    const out = await this.ask({
+      system: 'You are the costume designer of a music video. Dress each person once, for the whole video: one outfit each, in plain words (the garments, their colours and materials, shoes), that suits the idea and the song. Answer with JSON only.',
+      user: `The idea: ${m.idea || m.name}\nThe song: ${m.song?.name || ''}${m.song?.bpm ? `, ${Math.round(m.song.bpm)} BPM` : ''}\nThe people:\n${want.map((c) => `- ${name(c)}${c.part ? ` (${c.part})` : ''}`).join('\n')}`,
+      schema: { type: 'object', properties: { outfits: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, outfit: { type: 'string' } }, required: ['name', 'outfit'] } } }, required: ['outfits'] },
+      temperature: 0.5
+    })
+    const fresh = this.get(id)
+    let n = 0
+    for (const c of want) {
+      const first = (s) => String(s || '').trim().split(/\s+/)[0].toLowerCase()
+      const o = (out?.outfits || []).find((x) => first(x.name) === first(name(c)))?.outfit
+      if (o?.trim() && fresh.cast[c.i]) (fresh.cast[c.i].outfit = sentences(o.trim(), 400)), n++
+    }
+    if (n) this.write(fresh)
+    return n
+  }
+
   // Writes the prompt of scene i (or every scene without one: `only` indexes) with write(request) -> prompt text,
   // the writer chosen in Settings. The brief: sceneBrief; what's already in the scene's prompt is kept as the idea.
   async writePrompts(id, { only = null, overwrite = false } = {}, write) {
+    // the crew dresses everyone once first, so every scene's prompt says the same clothes
+    await this.writeOutfits(id).catch(() => null)
     const m = this.get(id)
     const chars = this.studio.characters()
     const written = []
@@ -671,7 +708,7 @@ export class MusicVideos {
       const fresh = this.get(id)
       const at = fresh.scenes.findIndex((s) => s.id === scene.id)
       if (at < 0) continue
-      fresh.scenes[at].prompt = String(prompt || '').trim()
+      fresh.scenes[at].prompt = target === 'h3' ? noMusic(String(prompt || '').trim()) : String(prompt || '').trim()
       fresh.scenes[at].promptFor = target
       this.write(fresh)
       written.push(i)
@@ -758,7 +795,7 @@ export function cleanCast(cast) {
   let sung = false
   return (Array.isArray(cast) ? cast : [])
     .slice(0, MV_CAST)
-    .map((c) => ({ character: String(c?.character || 'none'), part: String(c?.part || '').slice(0, 60), singer: !!c?.singer }))
+    .map((c) => ({ character: String(c?.character || 'none'), part: String(c?.part || '').slice(0, 60), singer: !!c?.singer, ...(String(c?.outfit || '').trim() ? { outfit: sentences(String(c.outfit).trim(), 400) } : {}) }))
     .map((c) => {
       const singer = c.singer && !sung && c.character !== 'none'
       if (singer) sung = true

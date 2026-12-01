@@ -65,7 +65,8 @@ const SCHEMA = {
   additionalProperties: false
 }
 
-// labels: [{ tag, what, file, at? }] for every reference, in attach order.
+// labels: [{ tag, what, file, at? }] for every reference, in attach order. A media item may say what it is (m.what:
+// a film's place, a commercial's product); otherwise a picture or video is the person's.
 export function referenceLabels({ mode, media = [], face = null, character = null, voiceLine = null }) {
   const out = []
   const n = { picture: 0, video: 0, audio: 0 }
@@ -75,7 +76,7 @@ export function referenceLabels({ mode, media = [], face = null, character = nul
     const k = ++n[m.kind]
     const file = m.file || m.path
     const tag = `@${m.kind === 'picture' ? 'image' : m.kind}${k}`
-    const what = mode === 'frames' && m.kind === 'picture' ? (k === 1 ? 'the first frame' : 'the last frame') : mode === 'continue' && m.kind === 'video' ? 'the clip to carry on' : `the person's ${m.kind}`
+    const what = mode === 'frames' && m.kind === 'picture' ? (k === 1 ? 'the first frame' : 'the last frame') : mode === 'continue' && m.kind === 'video' ? 'the clip to carry on' : m.what || `the person's ${m.kind}`
     out.push({ tag, kind: m.kind, what, file })
   }
   if (face && mode !== 'frames') out.push({ tag: `@image${++n.picture}`, kind: 'picture', what: `${who || 'the character'}'s face (a portrait of them)`, file: face })

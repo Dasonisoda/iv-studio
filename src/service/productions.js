@@ -20,7 +20,7 @@ import { probe } from './media.js'
 import { ASPECTS } from './plan.js'
 import { SPEED_IDS, SPEEDS, applySpeed, finishFor, isSpeed } from './speed.js'
 import { LTX, writeLtx } from './ltx.js'
-import { DEFAULT_LOCAL_MODEL, jpegOf, writeHarness, writeLocal } from './prompter.js'
+import { DEFAULT_LOCAL_MODEL, jpegOf, noMusic, writeHarness, writeLocal } from './prompter.js'
 import { askWriter, continuityCheck, writerSees, coverageRules, promptVariants, rewritePrompt, shotListCsv, shotListMarkdown } from './filmcraft.js'
 import { parseScript, sceneText } from './screenplay.js'
 import { applyOps } from './timeline.js'
@@ -394,7 +394,7 @@ export function withRoom(prompt, { place, description, people = [], sketch = tru
     ...(sk ? [`<Picture ${sk}> is the first frame of [Shot 1], the storyboard sketch of this shot.`] : []),
     ...(rm ? [`<Subject 1> is the place in <Picture ${rm}>: ${place || 'the set'}${description ? `, ${description.replace(/[.\s]+$/, '')}` : ''}.`] : []),
     ...people.map((name, i) => `<Subject ${subject(i)}> is ${name}, the person in <Picture ${face[i]}>.`),
-    ...things.map((t, i) => `<Subject ${thingSubject(i)}> is ${t.name}, the product in <Picture ${thing[i]}>.`),
+    ...things.map((t, i) => `<Subject ${thingSubject(i)}> is ${t.name}, the ${t.kind === 'prop' ? 'prop' : 'product'} in <Picture ${thing[i]}>.`),
     '',
     'summary:',
     `[${sk ? 'keyframe completion + ' : ''}reference generation] The target video ${opens || 'is one shot'}.${people.length ? ` ${people.map((name, i) => `${name} is <Subject ${subject(i)}>`).join(' and ')}.` : ''}${previs ? ' Its camera move and blocking follow <Video 1>.' : ''}`,
@@ -438,12 +438,51 @@ export function sketchPrompt({ action, camera, place, time, description, look, f
     .join(' ')
 }
 
+// Text cut to at most max characters at the end of a sentence (a place's look ended mid-sentence at a hard cut).
+const sentences = (t, max) => (t.length <= max ? t : (t.slice(0, max).match(/^[\s\S]*[.!?](?=\s|$)/)?.[0] || t.slice(0, max)).trim())
+// A prop on its own, for the look book: kept exactly in every shot that shows it.
+export function propPrompt({ name, description, look }) {
+  return [
+    `Product photograph of ${name || 'the prop'}${description ? `: ${String(description).replace(/[.\s]+$/, '')}` : ''}.`,
+    'Alone on a plain light grey background, centred, the whole object in view, soft even studio light.',
+    look ? `Look: ${look}.` : 'Realistic.',
+    'Only this one object: no people, no hands, no copies of it, no text, no labels, no logos. One single frame.'
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+// The props that matter (the look book): the writer names them from the script, each with one fixed look.
+export const PROPS_RULES = `You are the art department of a short film. From the script:
+1. props: list the 1 to 4 physical objects that matter: ones the story turns on, or that appear in more than one shot. Not people, clothes, places, buildings or furniture. For each, give its name as the script calls it ("the blue bowl") and its look in one sentence: colour, material, shape, size and finish, so it can be made the same in every shot. If no object matters, give an empty list.
+2. places: for each place you are given, its look in one or two sentences, so it can be drawn once and kept the same in every shot: what kind of place it is, what is in it and where, the materials, the light and the weather at that time of day. No people, and no signs or lettering.
+Use what the script says; where it says nothing, choose something plain that fits. Answer with JSON only.`
+export const PROPS_SCHEMA = {
+  type: 'object',
+  properties: {
+    props: { type: 'array', maxItems: 4, items: { type: 'object', properties: { name: { type: 'string' }, description: { type: 'string' } }, required: ['name', 'description'] } },
+    places: { type: 'array', maxItems: 12, items: { type: 'object', properties: { name: { type: 'string' }, description: { type: 'string' } }, required: ['name', 'description'] } }
+  },
+  required: ['props', 'places']
+}
+// The take the reviewer picks from its reviews (review.js) and the ranking: usable over usable with fixes over redo,
+// fewer unmet problems, then the ranking's score. { n, verdict, allRedo } or null.
+export function bestTake(reviews = {}, ranking = null) {
+  const V = { usable: 3, usable_with_fixes: 2, redo: 0 }
+  const list = Object.entries(reviews || {}).filter(([k, r]) => /^\d+$/.test(k) && r?.verdict)
+  if (!list.length) return null
+  const rank = (n) => Number(ranking?.takes?.find((t) => String(t.candidate) === String(n))?.score) || 0
+  const score = ([n, r]) => (V[r.verdict] ?? 1) - 0.4 * (r.issues || []).filter((x) => x.unmet).length - 0.1 * (r.issues || []).length + 0.5 * rank(n)
+  const [n, r] = list.sort((a, b) => score(b) - score(a))[0]
+  return { n: Number(n), verdict: r.verdict, allRedo: list.every(([, x]) => x.verdict === 'redo') }
+}
+
 // The empty place, drawn once so every sketch there shares its room, light and colours.
 export function placePrompt({ place, time, description, look }) {
   return [
     `Cinematic film still, wide establishing shot of ${place || 'the place'}${time ? `, ${time.toLowerCase()}` : ''}.`,
     description ? `${description}.` : '',
     'Nobody in it: an empty set, ready for the actors.',
+    'No signs, no lettering and no words anywhere in the picture.',
     look ? `Look: ${look}.` : 'Natural light, realistic.',
     'One single frame: no split screen, no collage, no text, no captions, no borders.'
   ]
@@ -508,8 +547,12 @@ export class Productions {
   // studio: () => the current Studio. voices: () => the voice engine (or null). images: () => Images (sketches).
   // edits: Edits. localCopy(file): an output as a file on this PC. onChange(id): a production changed
   // (breakdown progress, renders).
-  constructor({ dataDir, studio, voices = () => null, images = () => null, previs = () => null, catalog = () => null, edits, localCopy, onChange = () => {}, model = () => DEFAULT_LOCAL_MODEL, writer = () => ({ engine: 'local' }), capture = null, queue = () => null }) {
+  constructor({ dataDir, studio, voices = () => null, images = () => null, previs = () => null, catalog = () => null, edits, localCopy, onChange = () => {}, model = () => DEFAULT_LOCAL_MODEL, writer = () => ({ engine: 'local' }), capture = null, queue = () => null, reviewer = () => null }) {
     this.dir = path.join(dataDir, 'productions')
+    // the take reviewer (review.js) and what it and the look book are doing (agentic phase 1)
+    this.reviewer = reviewer
+    this.looking = new Set() // production ids whose look book is being made
+    this.reviewing = new Set() // shot ids being reviewed
     this.studio = studio
     this.queue = queue // the queue (queue.js), for paid shots: queuePaid lines them up, the window OKs them
     this.voices = voices
@@ -597,6 +640,10 @@ export class Productions {
       const spend = Object.fromEntries(['comfyUsd', 'hfCredits', 'hfKeyUsd'].map((k) => [k, limit(s.spend?.[k])]).filter(([, x]) => x !== undefined))
       p.settings = { picture: typeof s.picture === 'string' && s.picture ? s.picture : 'auto', speed: s.speed || null, video: s.video || 'h3', ...(Object.keys(spend).length ? { spend } : {}) }
     }
+    // the cut's one music track ({ file, name, volume } or null) and the crew's settings ({ review: false } turns the
+    // take reviewer off for this film)
+    if (patch.music !== undefined) p.music = patch.music?.file ? { file: String(patch.music.file), name: String(patch.music.name || path.basename(patch.music.file)), volume: Math.min(1, Math.max(0.05, Number(patch.music.volume) || 0.4)) } : null
+    if (patch.crew !== undefined) p.crew = { ...(p.crew || {}), ...(patch.crew || {}) }
     if (!ASPECTS[p.aspect]) throw new Error(`aspect must be ${Object.keys(ASPECTS).join(', ')}.`)
     if (!STEPS.includes(p.step || 'idea')) throw new Error(`step must be ${STEPS.join(', ')}.`)
     // a place keeps its drawn angles when the new list doesn't give them
@@ -776,6 +823,21 @@ export class Productions {
 
   // A commercial's product in a shot: its photos (two at most) when the shot names the product, or the word product,
   // or it's the last shot (the call to action shows it). [{ name, file }]
+  // The film's props a shot names (by the last word of the prop's name: "the blue bowl" is in a shot with "bowl"):
+  // [{ name, description, file }], file the prop's picture when it has one (the look book draws it).
+  propsNamed(p, sh) {
+    const text = [sh.action, sh.staging, sh.camera, sh.ends, sh.line].filter(Boolean).join(' ').toLowerCase()
+    return (p.props || [])
+      .filter((x) => {
+        const head = String(x.name || '').toLowerCase().replace(/[^a-z0-9\s-]/g, '').split(/\s+/).filter((w) => w.length > 2).pop()
+        return head && new RegExp(`\\b${head}(e?s)?\\b`).test(text)
+      })
+      .map((x) => ({ name: x.name, description: x.description || '', file: (x.pictures || []).find((f) => fs.existsSync(f)) || null }))
+  }
+  // A shot's things kept exactly as in their pictures: a commercial's product, then the props it names.
+  thingsIn(p, sh) {
+    return [...this.productIn(p, sh).map((x) => ({ ...x, kind: 'product' })), ...this.propsNamed(p, sh).filter((x) => x.file).map((x) => ({ ...x, kind: 'prop' }))]
+  }
   productIn(p, sh) {
     if (p.kind !== 'ad') return []
     const a = adBrief(p.ad)
@@ -1040,6 +1102,7 @@ export class Productions {
       sh.camera ? `Camera: ${sh.camera}.` : '',
       sh.ends ? `It ends with: ${dot(sh.ends)}` : '',
       others.length ? `Also in the shot: ${others.join(', ')}.` : '',
+      ...this.propsNamed(p, sh).filter((x) => x.description).map((x) => `${x.name.replace(/^\w/, (c) => c.toUpperCase())} looks like this in every shot: ${dot(x.description)}`),
       sh.line ? `${sh.speaker || 'They'} says exactly these words: "${sh.line}"` : 'No one speaks.',
       lookWords(p.look) ? `Look: ${lookWords(p.look).replace(/[.\s]+$/, '')}.` : '',
       sh.setups?.length ? `Cinematography for this shot: ${sh.setups.map((x) => x.snippet.replace(/[.\s]+$/, '')).join('. ')}.` : '',
@@ -1056,17 +1119,19 @@ export class Productions {
     if (PAID.includes(target)) {
       const loc = p.locations.find((l) => l.name.toLowerCase() === (sc.location || '').toLowerCase())
       const place = placePicture(loc, sh)
-      const product = this.productIn(p, sh)
-      const media = [...(place && fs.existsSync(place) ? [{ kind: 'picture', file: place }] : []), ...product.map((x) => ({ kind: 'picture', file: x.file }))]
+      const things = this.thingsIn(p, sh)
+      const product = things.filter((x) => x.kind === 'product')
+      // each picture says what it is, so the writer is told the place is the place, the prop the prop, the product the product
+      const media = [...(place && fs.existsSync(place) ? [{ kind: 'picture', file: place, what: `the place: ${loc?.name || 'where it happens'}` }] : []), ...things.map((x) => ({ kind: 'picture', file: x.file, what: x.kind === 'prop' ? `the prop: ${x.name}, kept exactly as in its picture` : `the product: ${x.name}, kept exactly as in the photo` }))]
       const face = ch ? this.facePicture(ch) : null
       const voiceLine = sh.voiceLine?.file && fs.existsSync(sh.voiceLine.file) ? sh.voiceLine.file : null
       const mode = media.length || face || voiceLine ? 'reference' : 'text'
-      const refs = referenceLabels({ mode, media, face, character: ch, voiceLine }).map((l) => (l.what === "the person's picture" && l.file === place ? { ...l, what: `the place: ${loc?.name || 'where it happens'}` } : l.what === "the person's picture" && product.some((x) => x.file === l.file) ? { ...l, what: `the product: ${product[0].name}, kept exactly as in the photo` } : l))
+      const refs = referenceLabels({ mode, media, face, character: ch, voiceLine })
       const engine = isHarness(w.engine) ? w.engine : 'local'
       const said = await this.seedWriter({
         engine,
         model: engine === 'local' ? this.model() : w.model,
-        idea: idea.replace(' It is one continuous take with no cuts: write a single [Shot 1].', target === 'magi2' ? ' It is one continuous take with no cuts.' : ' It is one shot: one continuous take unless the action says to cut.') + (place ? ` The place's picture shows ${loc?.name || 'where it happens'}.` : '') + (product.length ? ` The product's photo shows ${product[0].name}: keep it exactly as it is.` : ''),
+        idea: idea.replace(' It is one continuous take with no cuts: write a single [Shot 1].', target === 'magi2' ? ' It is one continuous take with no cuts.' : ' It is one shot: one continuous take unless the action says to cut.') + (place ? ` The place's picture shows ${loc?.name || 'where it happens'}.` : '') + (product.length ? ` The product's photo shows ${product[0].name}: keep it exactly as it is.` : '') + ' No background music: the music is laid over the cut in the edit.',
         mode,
         seconds: Math.max(4, sh.seconds),
         character: ch,
@@ -1098,7 +1163,7 @@ export class Productions {
       isHarness(w.engine)
         ? await writeHarness({ engine: w.engine, model: w.model, idea, mode: 'text', seconds: sh.seconds, character: ch })
         : await writeLocal({ idea, mode: 'text', seconds: sh.seconds, character: ch, model: this.model(), cpu: cpu ?? (await this.studio().gpuBusy().catch(() => false)) })
-    const prompt = oneTake(withLine(written, ch && first(ch.name) === first(sh.speaker) ? '{char}' : sh.speaker, sh.line))
+    const prompt = noMusic(oneTake(withLine(written, ch && first(ch.name) === first(sh.speaker) ? '{char}' : sh.speaker, sh.line)))
     this.patch(id, (q) => {
       const t = q.scenes.find((s) => s.id === sceneId)?.shots.find((s) => s.id === shotId)
       if (t) (remember(t, 'written again'), (t.prompt = prompt), (t.promptFor = 'h3'), delete t.promptRefs, delete t.outfitStale)
@@ -1570,14 +1635,15 @@ export class Productions {
         filmed: { filmedFrom: sketch ? 'sketch' : 'prompt', previs: null }
       }
     }
-    const said = oneTake(sh.line ? sh.prompt : withSilence(sh.prompt))
+    const said = noMusic(oneTake(sh.line ? sh.prompt : withSilence(sh.prompt)))
     previews = previews ?? (this.speedFor(p).speed ? undefined : 3)
     if (sh.continues) return this.continuedRequest(p, sc, sh, { projectId, said, previews, seed })
     const seconds = sh.voiceLine ? Math.min(15, Math.max(sh.seconds, Math.ceil(sh.voiceLine.duration + 0.5))) : sh.seconds
     const sketch = fromSketch && sh.sketch && !sh.sketchStale && fs.existsSync(sh.sketch) ? sh.sketch : null
     // with a picture of the place too, reference to video keeps the room the same however the camera moves
     const loc = p.locations.find((l) => l.name.toLowerCase() === (sc.location || '').toLowerCase())
-    const room = sketch && useRoom ? placePicture(loc, sh) : null
+    // with a look book the place's picture goes into every shot, sketch or not, so the place stays the same
+    const room = useRoom && (sketch || p.lookbook?.at) ? placePicture(loc, sh) : null
     // a staged shot whose camera arcs films from its previs: H3 follows a previs's arc and barely arcs from words
     // (other moves and walks do as well from the staging words, and faster)
     const moving = usePrevis && needsPrevis(sh.stage)
@@ -1586,13 +1652,13 @@ export class Productions {
     // a made-up person's drawn face always comes along (References mode), or H3 makes up a new face each shot
     const faces = this.onScreen(p, sh).filter((x) => x.ch.id !== sh.character)
     // a commercial's product, when the shot shows it: its photo, kept exactly (productIn)
-    const product = this.productIn(p, sh)
+    const product = this.thingsIn(p, sh)
     const reference = room || clip || faces.some((x) => x.made) || product.length > 0
     const others = reference ? faces : []
     const input = {
       projectId,
       mode: reference ? 'reference' : sketch ? 'frames' : 'text',
-      prompt: reference ? withRoom(said, { place: loc?.name, description: loc?.description, people: others.map((x) => x.ch.name.split(/\s+/)[0]), outfits: Object.fromEntries(others.map((x) => [first(x.ch.name), this.outfitOf(p, x.ch.name)])), sketch: !!sketch, room: !!room, previs: clip ? sh.stage : null, outside: isOutside(sc), things: product.map((x) => ({ name: x.name })) }) : sketch ? asFirstFrame(said) : said,
+      prompt: reference ? withRoom(said, { place: loc?.name, description: loc?.description, people: others.map((x) => x.ch.name.split(/\s+/)[0]), outfits: Object.fromEntries(others.map((x) => [first(x.ch.name), this.outfitOf(p, x.ch.name)])), sketch: !!sketch, room: !!room, previs: clip ? sh.stage : null, outside: isOutside(sc), things: product.map((x) => ({ name: x.name, kind: x.kind })) }) : sketch ? asFirstFrame(said) : said,
       media: reference
         ? [...(sketch ? [{ kind: 'picture', file: sketch }] : []), ...(room ? [{ kind: 'picture', file: room }] : []), ...others.map((x) => ({ kind: 'picture', file: x.face })), ...product.map((x) => ({ kind: 'picture', file: x.file })), ...(clip ? [{ kind: 'video', file: clip.file, hasAudio: false }] : [])]
         : sketch
@@ -1617,7 +1683,7 @@ export class Productions {
     const prev = sc.shots[n - 1]
     if (!prev) throw new Error('The first shot of a scene has nothing to carry on from.')
     const st = this.shotState(prev)
-    const take = st.final || st.candidates?.find((c) => c.n === (st.picked || 1)) || st.candidates?.[0]
+    const take = st.final || st.candidates?.find((c) => c.n === (st.picked || st.suggested || 1)) || st.candidates?.[0]
     if (!take) throw new Error(`Film shot ${n} first: shot ${n + 1} carries straight on from its take.`)
     const file = await this.localCopy(take)
     const info = await probe(this.edits.ffprobe, file)
@@ -1862,7 +1928,19 @@ export class Productions {
     out.candidates = pv?.status === 'success' ? (pv.outputs || []).filter((o) => o.kind === 'preview').map((o) => ({ n: o.candidate, url: o.url, path: o.path })) : []
     const finalOut = fin?.status === 'success' ? (fin.outputs || []).find((o) => o.kind === 'final') || (fin.outputs || []).find((o) => /before_dlss$/.test(o.kind)) : null
     if (finalOut) out.final = { url: finalOut.url, path: finalOut.path }
+    // an enhanced final (Refine faces, SeedVR2, DLSS 5) stands for the shot in the board and the cut: the newest one
+    // that finished. One still running says so (Matthew 2026-11-30: the H3 shot needs face refinement and upscaling).
+    if (finalOut) {
+      const kids = jobs.filter((j) => j.kind === 'enhance' && j.parent === fin.id).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+      const video = (j) => (j.outputs || []).find((o) => /\.(mp4|mov|webm|mkv)$/i.test(o.path || o.filename || ''))
+      const done = kids.find((j) => j.status === 'success' && video(j))
+      if (done) out.final = { url: video(done).url, path: video(done).path, enhanced: done.plan?.enhance?.engine || 'enhance', from: { url: finalOut.url, path: finalOut.path } }
+      if (kids.some((j) => !DONE.includes(j.status))) out.enhancing = true
+    }
     if (fin && fin.parent === pv?.id) out.picked = fin.plan?.finish?.candidate || null
+    // the take reviewer's pick of this hunt, and each take's review (agentic phase 1)
+    if (pv && sh.crew?.job === pv.id && sh.crew.best) out.suggested = sh.crew.best
+    if (pv?.reviews) out.reviews = pv.reviews
     out.status = finalOut ? 'finished' : fin && !DONE.includes(fin.status) ? 'finishing' : pv && !DONE.includes(pv.status) ? 'rendering' : pv?.status === 'success' ? 'pick' : pv?.status === 'error' || fin?.status === 'error' ? 'error' : 'ready'
     out.error = fin?.status === 'error' ? fin.error : pv?.status === 'error' ? pv.error : null
     return out
@@ -1878,6 +1956,7 @@ export class Productions {
           for (const j of studio.listJobs(sh.projectId))
             if (!DONE.includes(j.status)) await studio.refreshJob(j.id).catch(() => {})
     await this.paidFinals(p)
+    this.crewTick(this.get(id))
     const run = this.filming.get(id)
     const stateOf = (sh) => (run?.speaking === sh.id ? { status: 'speaking' } : run?.waiting.has(sh.id) && !sh.projectId ? { status: 'queued' } : this.queuedState(sh) || this.shotState(sh))
     const scenes = p.scenes.map((sc) => ({ ...sc, shots: sc.shots.map((sh) => ({ ...sh, state: stateOf(sh) })) }))
@@ -1887,10 +1966,128 @@ export class Productions {
       ...p,
       step: p.step || (all.length ? 'board' : p.scenes.length ? 'cast' : 'idea'),
       writing: this.writing.has(id),
+      looking: this.looking.has(id),
+      reviewing: p.scenes.flatMap((sc) => sc.shots).filter((sh) => this.reviewing.has(sh.id)).map((sh) => sh.id),
       filming: run ? { speaking: run.speaking, waiting: run.waiting.size } : null,
       scenes,
       totals: { shots: all.length, seconds: all.reduce((n, s) => n + s.seconds, 0), finished: count('finished'), pick: count('pick'), rendering: count('rendering') + count('finishing') + count('speaking') + count('queued'), speaking: count('speaking') + count('queued'), ready: count('ready'), draft: count('draft'), sketched: all.filter((s) => s.sketch).length, sketching: all.filter((s) => s.sketchSet && !s.sketch).length }
     }
+  }
+
+  // ---------- the crew (agentic co-creating, phase 1, Matthew 2026-11-30) ----------
+  // The look book: every place the film uses gets its picture, the props that matter get a fixed look and a picture,
+  // and everyone's outfit is written once. Every shot then carries them (shotRequest, writeShotPrompt), so the
+  // kiln, the bowl and the clothes stay the same from shot to shot. redo: draw and name them again.
+  async lookBook(id, { redo = false } = {}) {
+    if (this.looking.has(id)) throw new Error('The look book is already being made.')
+    this.looking.add(id)
+    this.onChange(id)
+    const made = { places: 0, props: 0, outfits: 0 }
+    try {
+      let p = this.get(id)
+      if (!p.scenes.length) throw new Error('Write the story first: the look book is made from it.')
+      const { images, drawer } = await this.pictureModels('The look book', p)
+      made.outfits = (await this.writeOutfits(id, { redo }).catch(() => ({ written: 0 }))).written || 0
+      p = this.get(id)
+      const cpu = await this.studio().gpuBusy().catch(() => false)
+      // the props that matter, each with one look, and each place's look, written by the writer from the script
+      // (a place with no words was drawn as whatever its name suggested: the real run's yard became a car park)
+      const used = p.locations.filter((l) => p.scenes.some((sc) => (sc.location || '').toLowerCase() === l.name.toLowerCase()))
+      if (redo || !(p.props || []).length || used.some((l) => !l.description)) {
+        const shots = p.scenes.flatMap((sc) => sc.shots.map((sh) => sh.action)).filter(Boolean)
+        const user = `The script:\n${String(p.script?.text || '').slice(0, 12000)}${shots.length ? `\n\nThe shots:\n${shots.map((a) => `- ${a}`).join('\n')}` : ''}${used.length ? `\n\nThe places:\n${used.map((l) => `- ${l.name}${l.description ? ` (already: ${l.description})` : ''}`).join('\n')}` : ''}`
+        const out = await this.askWriter(this.writer(), { system: PROPS_RULES, user, schema: PROPS_SCHEMA, cpu, temperature: 0.3 })
+        const named = (out?.props || []).map((x) => ({ name: String(x.name || '').trim().slice(0, 60), description: String(x.description || '').trim().slice(0, 240) })).filter((x) => x.name).slice(0, 4)
+        const old = new Map((p.props || []).map((x) => [x.name.toLowerCase(), x]))
+        const looks = new Map((out?.places || []).map((x) => [String(x.name || '').trim().toLowerCase(), sentences(String(x.description || '').trim(), 700)]))
+        const newLook = (l) => (redo || !l.description) && looks.get(l.name.toLowerCase())
+        // a place whose look is new is drawn again
+        const locations = p.locations.map((l) => (newLook(l) ? { ...l, description: looks.get(l.name.toLowerCase()), pictures: [], angles: [] } : l))
+        p = this.update(id, { ...((redo || !(p.props || []).length) && named.length ? { props: named.map((x) => ({ ...(old.get(x.name.toLowerCase()) || {}), ...x, ...(redo ? { pictures: [] } : {}) })) } : {}), locations })
+      }
+      // each place in the film's frame, empty
+      for (const sc of p.scenes) {
+        const loc = p.locations.find((l) => l.name.toLowerCase() === (sc.location || '').toLowerCase())
+        if (!loc || (!redo && loc.pictures.some((f) => fs.existsSync(f))) || made[`place:${loc.id}`]) continue
+        const file = await this.drawPlace(images, drawer, p, loc, sc)
+        p = this.patch(id, (q) => Object.assign(q.locations.find((l) => l.id === loc.id), { pictures: [file], angles: [] }))
+        made[`place:${loc.id}`] = true
+        made.places++
+      }
+      // each prop on its own, as a product photo
+      for (const prop of p.props || []) {
+        if (prop.pictures.some((f) => fs.existsSync(f))) continue
+        const rec = await images.create({ mode: 'generate', model: drawer.models[0], prompt: propPrompt({ name: prop.name, description: prop.description, look: p.look?.notes }), aspect: p.aspect, megapixels: 0.5, count: 1, name: `${p.name} · ${prop.name}`, tag: `film:${p.id}` })
+        const file = await this.picture(images, rec, 'prop picture')
+        p = this.patch(id, (q) => (q.props.find((x) => x.id === prop.id).pictures = [file]))
+        made.props++
+      }
+      this.patch(id, (q) => (q.lookbook = { at: now(), places: q.locations.filter((l) => l.pictures.some((f) => fs.existsSync(f))).length, props: (q.props || []).length }))
+      return { places: made.places, props: made.props, outfits: made.outfits }
+    } catch (e) {
+      this.patch(id, (q) => (q.lookbook = { ...(q.lookbook || {}), error: String(e.message || e), errorAt: now() }))
+      throw e
+    } finally {
+      this.looking.delete(id)
+      this.onChange(id)
+    }
+  }
+
+  // What the reviewer checks a take against besides its prompt: who is on screen and what they wear, the place, and
+  // exactly one of each prop and product the shot shows.
+  crewNotes(p, sc, sh) {
+    // first names as written, each once (first() lowercases)
+    const seen = new Set()
+    const people = [this.character(sh.character)?.name, sh.speaker, ...(sh.characters || [])].filter(Boolean).map((x) => String(x).trim().split(/\s+/)[0]).filter((x) => !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase()))
+    const loc = p.locations.find((l) => l.name.toLowerCase() === (sc.location || '').toLowerCase())
+    return [
+      people.length ? `On screen: ${people.join(', ')}, and no one else in the foreground.` : '',
+      ...this.outfitsFor(p, people).map(([n, o]) => `${n} wears ${String(o).replace(/[.\s]+$/, '')}.`),
+      loc ? `The place: ${loc.name}${loc.description ? `, ${loc.description.replace(/[.\s]+$/, '')}` : ''}. It is the same place in every shot of the scene.` : '',
+      ...this.propsNamed(p, sh).map((x) => `Exactly one ${x.name}${x.description ? `: ${x.description.replace(/[.\s]+$/, '')}` : ''}.`),
+      ...this.productIn(p, sh).slice(0, 1).map((x) => `Exactly one ${x.name}, as in its photo: no copies of it around.`)
+    ].filter(Boolean)
+  }
+  // The take reviewer on a shot's latest takes (review.js, on the person's own prompt writer): each take reviewed
+  // against its prompt and the look book, then the best one picked (the cut uses it until the person picks).
+  // force: review again takes already reviewed.
+  async reviewShot(id, shotId, { force = false } = {}) {
+    const r = this.reviewer()
+    if (!r) throw new Error('The take reviewer needs IV Studio on this PC.')
+    const p = this.get(id)
+    const { sc, sh } = this.find(p, shotId)
+    const st = this.shotState(sh)
+    if (st.previewsStatus !== 'success' || !st.candidates?.length) throw new Error('Film it first: the reviewer looks at its takes.')
+    const notes = this.crewNotes(p, sc, sh)
+    const target = st.engine && st.engine !== 'h3' ? st.engine : 'h3'
+    const had = this.studio().getJob(st.previewsJob, { refresh: false }).reviews || {}
+    for (const c of st.candidates) if (force || !had[String(c.n)]) await r.review(st.previewsJob, c.n, { ...this.writer(), notes, target })
+    const job = this.studio().getJob(st.previewsJob, { refresh: false })
+    const best = bestTake(job.reviews, job.ranking)
+    this.patch(id, (q) => (this.find(q, shotId).sh.crew = { job: st.previewsJob, ...(best ? { best: best.n, verdict: best.verdict, allRedo: best.allRedo } : {}), at: now() }))
+    return { best, reviews: job.reviews }
+  }
+  // The reviewer moves on by itself (unless the film turns it off): one shot at a time, the first whose newest takes
+  // aren't reviewed yet. A review that fails is kept on the shot (crew.error) and not tried again by itself.
+  crewTick(p) {
+    if (p.crew?.review === false || !this.reviewer() || this.reviewing.size) return
+    for (const sc of p.scenes)
+      for (const sh of sc.shots) {
+        if (!sh.projectId) continue
+        const st = this.shotState(sh)
+        if (st.previewsStatus !== 'success' || !st.candidates?.length || sh.crew?.job === st.previewsJob) continue
+        this.reviewing.add(sh.id)
+        this.onChange(p.id)
+        this.reviewShot(p.id, sh.id)
+          .catch((e) =>
+            this.patch(p.id, (q) => {
+              const t = q.scenes.flatMap((x) => x.shots).find((x) => x.id === sh.id)
+              if (t) t.crew = { job: st.previewsJob, error: String(e.message || e), at: now() }
+            })
+          )
+          .finally(() => (this.reviewing.delete(sh.id), this.onChange(p.id)))
+        return
+      }
   }
 
   // ---------- the cut ----------
@@ -1909,14 +2106,14 @@ export class Productions {
     const media = { ...e.media }
     // V1 is rebuilt; so are the titles the cut put there before (a commercial's captions and call to action), not anyone's own
     const ours = new Set(e.cutTitles || [])
-    const ops = [...e.clips.filter((c) => c.track === 'V1' || (c.track === 'T1' && ours.has(c.id))).map((c) => ({ op: 'remove_clip', clip: c.id }))]
+    const ops = [...e.clips.filter((c) => c.track === 'V1' || (c.track === 'T1' && ours.has(c.id)) || c.id === e.cutMusic).map((c) => ({ op: 'remove_clip', clip: c.id }))]
     const missing = []
     let at = 0
     let placed = 0
     for (const sc of v.scenes)
       for (const sh of sc.shots) {
         const st = sh.state
-        const src = st.final || (st.candidates?.length ? st.candidates.find((c) => c.n === (st.picked || 1)) || st.candidates[0] : null)
+        const src = st.final || (st.candidates?.length ? st.candidates.find((c) => c.n === (st.picked || st.suggested || 1)) || st.candidates[0] : null)
         if (!src) {
           missing.push({ scene: sc.heading, shot: sh.id, status: st.status })
           continue
@@ -1961,8 +2158,20 @@ export class Productions {
       if (cta) ops.push({ op: 'add_title', content: cta, start: +(at + 0.3).toFixed(3), duration: 2.7, size: vertical ? 5 : 6, position: vertical ? 'lower' : 'bottom', color, fadeIn: 0.3, fadeOut: 0 })
       at += 3
     }
+    // one music track under the whole cut (agentic phase 1): the film's music on A1, under the shots' own sound,
+    // faded out at the end. The shots have no music of their own (noMusic).
+    if (v.music?.file && fs.existsSync(v.music.file) && at > 0) {
+      let mm = Object.values(media).find((x) => x.path === v.music.file)
+      if (!mm) {
+        mm = await this.edits.addMedia(v.music.file, { type: 'music', label: v.music.name || 'Music', production: v.id })
+        media[mm.id] = mm
+      }
+      const len = +Math.min(mm.duration || at, at).toFixed(3)
+      ops.push({ op: 'add_clip', media: mm.id, track: 'A1', start: 0, in: 0, out: len, volume: v.music.volume ?? 0.4, fadeIn: 0.3, fadeOut: +Math.min(2, len / 4).toFixed(3) })
+    }
     const r = applyOps({ ...e, media }, ops)
-    Object.assign(e, { clips: r.clips, media: r.media, tracks: r.tracks, markers: r.markers, cutTitles: r.results.filter((x) => x.op === 'add_title').map((x) => x.clip) })
+    const music = r.results.find((x) => x.op === 'add_clip' && r.clips.find((c) => c.id === x.clip)?.track === 'A1')?.clip || null
+    Object.assign(e, { clips: r.clips, media: r.media, tracks: r.tracks, markers: r.markers, cutTitles: r.results.filter((x) => x.op === 'add_title').map((x) => x.clip), cutMusic: music })
     this.edits.write(e)
     this.patch(id, (q) => (q.editId = e.id))
     return { editId: e.id, placed, missing, seconds: +at.toFixed(2) }

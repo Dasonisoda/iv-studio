@@ -22383,3 +22383,424 @@ html.chat-window body {
 .rm .paid-head-icon {
   animation: none;
 }
+
+/* ---------- the music video's timeline as an editor (Matthew, 2026-11-30: "focus on seeing the visuals of the clips
+   more than the waveform, almost like an editor"): timecode on top, a tall V1 track of filmstrips, a slim A1 song
+   track, track names on the left, the playhead through everything. MusicVideo.jsx SongTimeline ---------- */
+.mv-tl-editor .mv-ed {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 0 8px;
+}
+.mv-ed-heads {
+  display: grid;
+  grid-template-rows: 22px 16px 96px 34px;
+  row-gap: 4px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--paper-dim);
+}
+.mv-ed-h {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+}
+.mv-ed-h-v {
+  color: var(--cream);
+}
+.mv-tl-editor .mv-tl {
+  display: grid;
+  grid-template-rows: 22px 16px 96px 34px;
+  row-gap: 4px;
+}
+.mv-tl-editor .mv-tl-ruler {
+  height: 22px;
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+  cursor: text;
+}
+.mv-tl-editor .mv-tl-ruler span {
+  top: 2px;
+}
+.mv-tl-tick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 5px;
+  background: rgba(244, 236, 220, 0.25);
+}
+.mv-tl-editor .mv-tl-parts {
+  height: 16px;
+}
+.mv-tl-editor .mv-tl-part {
+  height: 14px;
+  padding: 0 6px;
+  font-size: 10px;
+  line-height: 12px;
+}
+.mv-tl-editor .mv-tl-scenes {
+  height: 96px;
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.02) 0 12px, transparent 12px 24px);
+}
+.mv-tl-editor .mv-tl-scene {
+  height: 96px;
+  border-radius: 6px;
+  border: 1px solid rgba(244, 236, 220, 0.14);
+  border-top: 3px solid hsl(calc(338 + mod(var(--part, 0) * 17, 68)) 70% 58%);
+  background: hsl(calc(338 + mod(var(--part, 0) * 17, 68)) 30% 12%);
+}
+.mv-tl-editor .mv-tl-scene .strip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.mv-tl-editor .mv-tl-scene .strip span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background-repeat: no-repeat;
+  border-right: 1px solid rgba(0, 0, 0, 0.35);
+}
+.mv-tl-editor .mv-tl-scene::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(11, 8, 9, 0.55), transparent 34%, transparent 70%, rgba(11, 8, 9, 0.45));
+}
+.mv-tl-editor .mv-tl-scene.empty {
+  background: repeating-linear-gradient(135deg, rgba(244, 236, 220, 0.05) 0 8px, transparent 8px 16px), hsl(calc(338 + mod(var(--part, 0) * 17, 68)) 25% 10%);
+}
+.mv-tl-editor .mv-tl-scene.on {
+  border-color: var(--cream);
+  box-shadow: inset 0 0 0 2px var(--cream), 0 0 0 3px rgba(var(--accent-rgb), 0.35);
+}
+.mv-tl-scene-label {
+  position: absolute;
+  z-index: 1;
+  top: 5px;
+  left: 6px;
+  right: 22px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--cream);
+  text-transform: uppercase;
+}
+.mv-tl-scene-label b {
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 12px;
+  color: #120c0e;
+  background: var(--cream);
+}
+.mv-tl-scene-empty {
+  position: absolute;
+  z-index: 1;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--paper-dim);
+  text-align: left;
+}
+.mv-tl-editor .mv-tl-scene-n {
+  display: none;
+}
+.mv-tl-editor .mv-tl-dot {
+  z-index: 1;
+  top: 7px;
+  bottom: auto;
+}
+.mv-tl-editor .mv-tl-cut {
+  top: 0;
+  bottom: 0;
+}
+.mv-tl-editor .mv-tl-wave {
+  height: 34px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: rgba(178, 236, 205, 0.05);
+  overflow: hidden;
+}
+.mv-tl-editor .mv-tl-wave .wave {
+  top: 2px;
+  left: 0;
+}
+.mv-tl-wave-name {
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 1px 6px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cream);
+  background: rgba(11, 8, 9, 0.7);
+  pointer-events: none;
+}
+.mv-tl-editor .mv-tl-head-line {
+  top: 0;
+}
+.mv-tl-editor .mv-tl-head-line::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -5px;
+  border: 6px solid transparent;
+  border-top: 8px solid var(--red);
+}
+@media (max-width: 600px) {
+  .mv-tl-editor .mv-ed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mv-ed-heads {
+    display: none;
+  }
+  .mv-ed-heads + .mv-tl,
+  .mv-tl-editor .mv-tl {
+    grid-template-rows: 22px 16px 80px 28px;
+  }
+  .mv-tl-editor .mv-tl-scenes,
+  .mv-tl-editor .mv-tl-scene {
+    height: 80px;
+  }
+  .mv-tl-editor .mv-tl-wave {
+    height: 28px;
+  }
+}
+
+/* ---------- the crew (agentic co-creating, phase 1): the art department, the cut's music and the take reviewer on
+   the film board, and the reviewer's verdicts on panels and in Pick a take. Projects.jsx CrewCard ---------- */
+.crew-card {
+  display: grid;
+  gap: 2px;
+  margin: 4px 0 18px;
+  padding: 16px 18px 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: radial-gradient(120% 80% at 0% 0%, rgba(var(--accent-rgb), 0.08), transparent 55%), var(--ink-2);
+}
+.crew-head {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.crew-head h3 {
+  margin: 0;
+  font: 700 20px / 1 var(--display);
+  text-transform: uppercase;
+  color: var(--cream);
+}
+.crew-head p {
+  margin: 4px 0 0;
+}
+.crew-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  color: var(--red-hi);
+  background: rgba(var(--accent-rgb), 0.14);
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
+}
+.crew-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 210px) minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.crew-role {
+  display: grid;
+  gap: 2px;
+}
+.crew-role b {
+  color: var(--cream);
+  font-weight: 600;
+}
+.crew-book {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  min-width: 0;
+}
+.crew-thumb {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  width: 112px;
+}
+.crew-thumb img,
+.crew-thumb-empty {
+  display: block;
+  width: 112px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: repeating-linear-gradient(135deg, rgba(244, 236, 220, 0.05) 0 8px, transparent 8px 16px);
+}
+.crew-thumb.prop img,
+.crew-thumb.prop .crew-thumb-empty {
+  width: 64px;
+  object-fit: contain;
+  background: #d9d6d0;
+}
+.crew-thumb.prop {
+  width: 92px;
+}
+.crew-thumb figcaption {
+  overflow: hidden;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  color: var(--paper-dim);
+}
+.crew-outfits {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--paper-dim);
+  max-width: 420px;
+}
+.crew-outfits b {
+  color: var(--paper);
+  font-weight: 600;
+}
+.crew-act {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+}
+.crew-act .btn,
+.crew-select {
+  min-height: 36px;
+}
+.crew-select {
+  min-width: 220px;
+  padding: 6px 10px;
+  color: var(--paper);
+  background: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+}
+.crew-chip {
+  position: absolute;
+  left: 8px;
+  bottom: 34px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: #120c0e;
+  background: var(--cream);
+}
+.crew-chip.ok {
+  background: #6ee7a8;
+}
+.crew-chip.warn {
+  background: #f2c46d;
+}
+.crew-chip.bad {
+  color: #fff;
+  background: var(--red);
+}
+.crew-chip.busy {
+  color: var(--cream);
+  background: rgba(11, 8, 9, 0.8);
+  animation: mv-pulse 1.1s ease-in-out infinite;
+}
+.wiz-takes figure.crew-pick {
+  position: relative;
+  outline: 2px solid #6ee7a8;
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+.crew-pick-tag {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  left: 6px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  color: #0d1f16;
+  background: #6ee7a8;
+}
+.crew-verdict {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 8px;
+}
+.crew-verdict p {
+  margin: 0;
+  color: var(--paper-dim);
+  line-height: 1.35;
+}
+.crew-badge {
+  justify-self: start;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font: 600 11px / 1.4 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.crew-badge.ok {
+  color: #0d1f16;
+  background: #6ee7a8;
+}
+.crew-badge.warn {
+  color: #2a1d05;
+  background: #f2c46d;
+}
+.crew-badge.bad {
+  color: #fff;
+  background: var(--red);
+}
+.crew-notes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 4px 0 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(242, 196, 109, 0.35);
+  background: rgba(242, 196, 109, 0.06);
+}
+@media (max-width: 760px) {
+  .crew-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .crew-act {
+    justify-items: start;
+  }
+  .crew-select {
+    min-width: 0;
+    width: 100%;
+  }
+}
+:root.rm .crew-chip.busy {
+  animation: none;
+}
