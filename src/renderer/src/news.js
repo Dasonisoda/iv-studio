@@ -2,6 +2,21 @@
 // version's once, until it's dismissed; Settings → Updates lists the last few versions'.
 export const NEWS = [
   {
+    version: '1.2.0',
+    items: [
+      { text: 'New in Create: More models. Beside MiniMax H3, pick MAGI-2 (1080p with sound, 4 to 30 seconds), Seedance 2.5 or LTX 2.5. MAGI-2 and Seedance carry your characters: their pictures, their look in words, and what each picture is for. Every paid take shows its price and asks before it runs.' },
+      { text: 'New: Settings → Providers, where you choose who runs the paid models. Press + Add provider and pick one: your Comfy account, your Higgsfield plan, a Higgsfield API key, a fal.ai key or an OpenRouter key. Each is set up in its own pop-up and listed once it’s ready; Edit takes a new key, signs you in again, or removes it.' },
+      { text: 'fal.ai, on your own key: Seedance 2.5 at every quality, including cheap 480p Draft takes. Hunt with up to three Drafts, then finish the one you pick at 1080p. And five picture models in Create → Image: Nano Banana 2.1, Seedream 5.5, FLUX 3, GPT Image 2.6 and Ideogram 4.6, each priced per picture and confirmed first.' },
+      { text: 'OpenRouter as a prompt writer: one key for Gemini, Claude, GPT and hundreds more. Pick the model in Settings → Prompt writer, with Gemini first in the quick picks. Thanks for asking for Gemini in #54.' },
+      { text: 'The queue: line up many renders at once across this PC and your providers. Add to queue from Create, then Start all from the render tray, with one confirm that keeps each provider’s money apart.' },
+      { text: 'Projects asks What are you making?, one question at a time: a short film, a commercial (from your website, with a brand kit, your product photos, captions and an end card) or a music video. Every shot can have its own model, and paid shots go through the queue with one confirm.' },
+      { text: 'A crew that works with you on a film: an art department that keeps its look, one music track for the whole film, and a reviewer that watches each take. The editor cuts the takes on the beat, fits the music, matches colour, keeps captions in frame and watches its own export.' },
+      { text: 'Direct it: the director takes a film from its storyboard to a finished cut, step by step, and tells you what it did in the crew notes. Write a note to the crew, like “end on her smile”, and the right person picks it up.' },
+      { text: 'A new look. Projects, Shots and Edit open on rows of posters you can scroll with the wheel or arrows; covers are picked for you and you can set your own. The editor has one big monitor with Source and Program tabs, clearer tools and a tall picture track. + New is easy to find, and pages use the whole width of a wide screen.' },
+      { text: 'Chat: every reply has a Copy button that copies it whole, Markdown and all. Thanks for the idea in #66.' }
+    ]
+  },
+  {
     version: '1.1.29',
     items: [
       { text: 'Storyboard sketches drawn with Qwen Image 2.1 keep your film’s shape (16:9, 9:16 and the rest) instead of taking the shape of the first face picture.' },

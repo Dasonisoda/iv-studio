@@ -5,6 +5,14 @@ import QuickBar from './AudioQuick'
 import TileDelete from './TileDelete'
 import Loading from './Loading'
 import { dayGroup, groupBy, WHEN, inWhen, Chips, Near, useMore, Groups, FilterPanel } from './ShelfKit'
+import { CoverPicker, Poster, Rail } from './PosterRails'
+import { fileUrl } from './edit/model'
+import shotText from '../assets/pages/create.webp'
+import shotFrames from '../assets/pages/library.webp'
+import shotRefs from '../assets/pages/characters.webp'
+import shotContinue from '../assets/pages/sequences.webp'
+import shotKeyframes from '../assets/workflows/keyframes.webp'
+import shotSequence from '../assets/workflows/sequences.webp'
 
 // Shots: every shot, newest first, a group per day. Status, when, kind of shot, who's in it and its shape filter
 // it; search and sort sit beside them. Tiles load their video only once they're near the screen, and more tiles
@@ -67,6 +75,70 @@ function ShotTile({ p, onOpen, onDelete }) {
   )
 }
 
+// Shots' "New shot / pick up where you left off" (Matthew 2026-11-30, "how do we do the same with shots, edits
+// pages"): Start new opens Create already on each way of making a shot (or the Keyframes and Sequences workflows);
+// Continue puts shots waiting for you to pick a take first, then the ones rendering, then the newest. A shot's cover is
+// its newest take, playing silently under the pointer, unless the person picked one ("lets have it auto pick a cover
+// but they can edit it and set their own").
+const SHOT_POSTERS = [
+  { id: 'text', name: 'From words', sub: 'Describe it; nothing else needed.', icon: 'idea', art: shotText },
+  { id: 'frames', name: 'From a picture', sub: 'It opens on your picture, and can end on another.', icon: 'camera', art: shotFrames },
+  { id: 'reference', name: 'With references', sub: 'Your characters, places or product steer it.', icon: 'cast', art: shotRefs },
+  { id: 'continue', name: 'Continue a video', sub: 'Picks up where a video ends and keeps going.', icon: 'play', art: shotContinue },
+  { id: 'keyframes', page: 'keyframes', name: 'Keyframes', sub: 'Pictures at set times, filled in between.', icon: 'board', art: shotKeyframes },
+  { id: 'sequences', page: 'sequences', name: 'A sequence', sub: 'Shots in a row, one continuous scene.', icon: 'clapper', art: shotSequence }
+]
+const SHOT_MODE = { text: 'Text', reference: 'References', frames: 'First frame', continue: 'Continue' }
+// waiting for a pick first, then rendering, then the rest; newest first within each
+export const shotRank = (p) => (p.previews && !p.finals && !p.running ? 0 : p.running ? 1 : 2)
+function ShotRails({ projects, openShot, go, notify, reload }) {
+  const [covering, setCovering] = useState(null)
+  const recent = [...(projects || [])].sort((a, b) => shotRank(a) - shotRank(b) || String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 12)
+  const start = (k) => (k.page ? go(k.page) : window.dispatchEvent(new CustomEvent('iv:go', { detail: { page: 'create', create: 'video', mode: k.id } })))
+  const status = (p) => (shotRank(p) === 0 ? 'Pick a take' : p.running ? 'Rendering…' : p.finals ? 'Finished' : p.jobCount ? 'Takes ready' : 'No takes yet')
+  return (
+    <div className="proj-rails">
+      <Rail label="Start new">
+        {SHOT_POSTERS.map((k, n) => (
+          <Poster key={k.id} n={n} kind="new" art={k.art} icon={k.icon} plus="+ New shot" name={k.name} sub={k.sub} onClick={() => start(k)} />
+        ))}
+      </Rail>
+      {recent.length > 0 && (
+        <Rail label="Continue">
+          {recent.map((p, n) => (
+            <Poster
+              key={p.id}
+              n={n}
+              art={p.coverPicture ? fileUrl(p.coverPicture) : !p.cover ? shotText : null}
+              cover={!!p.coverPicture}
+              video={!p.coverPicture && p.cover ? media(p.cover) : null}
+              aspect={p.coverPicture ? null : p.aspect}
+              plus={[status(p), SHOT_MODE[p.mode]].filter(Boolean).join(' · ')}
+              name={p.name}
+              sub={`${p.jobCount} run${p.jobCount === 1 ? '' : 's'}${p.aspect ? ` · ${p.aspect}` : ''}`}
+              onClick={() => openShot(p.id)}
+              onCover={() => setCovering(p)}
+            />
+          ))}
+        </Rail>
+      )}
+      {covering && (
+        <CoverPicker
+          name={covering.name}
+          picked={covering.coverPicked}
+          current={covering.coverPicture}
+          load={() => window.ivstudio.projects.coverChoices(covering.id)}
+          save={(file) => window.ivstudio.projects.setCover(covering.id, file)}
+          empty="No takes yet: pick a picture from this PC, or film it first."
+          notify={notify}
+          onSaved={reload}
+          onClose={() => setCovering(null)}
+        />
+      )}
+    </div>
+  )
+}
+
 export default function Library({ openShot, go, notify, characters = [] }) {
   const [projects, setProjects] = useState(null)
   const [q, setQ] = useState('')
@@ -77,8 +149,9 @@ export default function Library({ openShot, go, notify, characters = [] }) {
   const [shape, setShape] = useState('all')
   const [sort, setSort] = useState('new')
 
+  const reload = () => window.ivstudio.projects.list().then(setProjects)
   useEffect(() => {
-    window.ivstudio.projects.list().then(setProjects)
+    reload()
   }, [])
 
   const all = projects || []
@@ -118,6 +191,7 @@ export default function Library({ openShot, go, notify, characters = [] }) {
       <Stage effect="projector" art="shots" title="Shots" kicker="Infinite Variance">
         <QuickBar search label="Search shots" placeholder="Search your shots, even the words of a prompt" value={q} onChange={setQ} results=".shelf-tools" found={shown.length} noun="shot" alt={{ label: '+ New shot', onClick: () => go('create') }} />
       </Stage>
+      <ShotRails projects={projects} openShot={openShot} go={go} notify={notify} reload={reload} />
       <p className="lede">
         Every shot you've made.
         <span className="lede-small dim">Open one to watch its takes, pick the best, finish it at full size, or try again from the same settings.</span>

@@ -50,10 +50,21 @@ contextBridge.exposeInMainWorld('ivstudio', {
     sketch: call('productions:sketch'),
     breakDown: call('productions:breakDown'),
     writePrompt: call('productions:writePrompt'),
+    lookBook: call('productions:lookBook'),
+    review: call('productions:review'),
+    editCut: call('productions:editCut'),
+    coverChoices: call('productions:coverChoices'),
+    setCover: call('productions:setCover'),
+    direct: call('productions:direct'),
+    stopDirecting: call('productions:stopDirecting'),
+    ask: call('productions:ask'),
     editShot: call('productions:editShot'),
+    setVideos: call('productions:setVideos'),
+    fromWebsite: call('productions:fromWebsite'),
     speak: call('productions:speak'),
     render: call('productions:render'),
     renderScene: call('productions:renderScene'),
+    queuePaid: call('productions:queuePaid'),
     finish: call('productions:finish'),
     roughCut: call('productions:roughCut'),
     animatic: call('productions:animatic'),
@@ -63,7 +74,7 @@ contextBridge.exposeInMainWorld('ivstudio', {
     drawAngles: call('productions:drawAngles'),
     onChanged: on('productions:changed')
   },
-  settings: { get: call('settings:get'), set: call('settings:set'), setComfyKey: call('settings:setComfyKey'), setCivitaiKey: call('settings:setCivitaiKey'), setOpenaiSecrets: call('settings:setOpenaiSecrets') },
+  settings: { get: call('settings:get'), set: call('settings:set'), setComfyKey: call('settings:setComfyKey'), setCivitaiKey: call('settings:setCivitaiKey'), setHiggsfieldKey: call('settings:setHiggsfieldKey'), openHiggsfieldKeys: call('higgsfield:openKeys'), higgsfieldPlan: call('higgsfield:plan'), higgsfieldPlanLogin: call('higgsfield:planLogin'), openHiggsfieldCli: call('higgsfield:openCli'), setOpenaiSecrets: call('settings:setOpenaiSecrets'), setOpenrouterKey: call('settings:setOpenrouterKey'), openrouterAccount: call('openrouter:account'), openOpenrouterKeys: call('openrouter:openKeys'), setFalKey: call('settings:setFalKey'), openFalKeys: call('fal:openKeys') },
   // where finished videos go: { path, custom, incognito, free }
   folders: { videos: call('folders:videos'), chooseVideos: call('folders:chooseVideos'), resetVideos: call('folders:resetVideos') },
   // The Comfy.org account: credits for paid partner nodes, the key, and what a graph would cost.
@@ -204,7 +215,7 @@ contextBridge.exposeInMainWorld('ivstudio', {
     make: call('reels:make')
   },
   // Music video (src/service/musicvideo.js)
-  musicVideos: { list: call('mv:list'), get: call('mv:get'), create: call('mv:create'), save: call('mv:save'), edit: call('mv:edit'), map: call('mv:map'), remove: call('mv:delete'), hunt: call('mv:hunt'), huntAll: call('mv:huntAll'), finish: call('mv:finish'), write: call('mv:write'), assemble: call('mv:assemble'), addRef: call('mv:addRef'), updateRef: call('mv:updateRef'), removeRef: call('mv:removeRef') },
+  musicVideos: { list: call('mv:list'), get: call('mv:get'), create: call('mv:create'), save: call('mv:save'), edit: call('mv:edit'), map: call('mv:map'), remove: call('mv:delete'), hunt: call('mv:hunt'), huntAll: call('mv:huntAll'), queuePaid: call('mv:queuePaid'), finish: call('mv:finish'), write: call('mv:write'), assemble: call('mv:assemble'), addRef: call('mv:addRef'), updateRef: call('mv:updateRef'), removeRef: call('mv:removeRef') },
   // Keyframes (src/service/keyframes.js)
   // Animal Cam (src/service/animalcam.js)
   animalcam: { list: call('ac:list'), get: call('ac:get'), create: call('ac:create'), save: call('ac:save'), setPhoto: call('ac:setPhoto'), setSheet: call('ac:setSheet'), makeSheet: call('ac:makeSheet'), draftBeats: call('ac:draftBeats'), ideas: call('ac:ideas'), check: call('ac:check'), hunt: call('ac:hunt'), finish: call('ac:finish'), phone: call('ac:phone'), assemble: call('ac:assemble'), saveCharacter: call('ac:saveCharacter'), remove: call('ac:delete') },
@@ -220,6 +231,9 @@ contextBridge.exposeInMainWorld('ivstudio', {
     list: call('edits:list'),
     get: call('edits:get'),
     create: call('edits:create'),
+    setCover: call('edits:setCover'),
+    coverChoices: call('edits:coverChoices'),
+    fromShots: call('edits:fromShots'),
     save: call('edits:save'),
     delete: call('edits:delete'),
     pickFiles: call('edits:pickFiles'),
@@ -272,7 +286,7 @@ contextBridge.exposeInMainWorld('ivstudio', {
     onPrep: on('cloud:prep'),
     hfToken: call('cloud:hfToken')
   },
-  prompts: { status: call('prompts:status'), write: call('prompts:write'), image: call('prompts:image'), story: call('prompts:story'), pull: call('prompts:pull'), openai: call('prompts:openai'), onPull: on('prompts:pull') },
+  prompts: { status: call('prompts:status'), write: call('prompts:write'), image: call('prompts:image'), story: call('prompts:story'), pull: call('prompts:pull'), openai: call('prompts:openai'), openrouterModels: call('openrouter:models'), onPull: on('prompts:pull') },
   setup: {
     check: call('setup:check'),
     installNodes: call('setup:installNodes'),
@@ -361,7 +375,7 @@ contextBridge.exposeInMainWorld('ivstudio', {
   turnaround: { status: call('turnaround:status'), list: call('turnaround:list'), make: call('turnaround:make'), delete: call('turnaround:delete') },
   refmods: { list: call('refmods:list'), ready: call('refmods:ready'), make: call('refmods:make'), onStatus: on('refmods:status') },
   characters: { list: call('characters:list'), save: call('characters:save'), catalog: call('characters:catalog'), install: call('characters:install'), loras: call('characters:loras'), onProgress: on('characters:progress'), saveOne: call('characters:saveOne'), addPictures: call('characters:addPictures'), removePicture: call('characters:removePicture') },
-  projects: { list: call('projects:list'), get: call('projects:get'), rename: call('projects:rename'), delete: call('projects:delete') },
+  projects: { list: call('projects:list'), get: call('projects:get'), rename: call('projects:rename'), delete: call('projects:delete'), setCover: call('projects:setCover'), coverChoices: call('projects:coverChoices') },
   sequences: {
     list: call('sequences:list'),
     get: call('sequences:get'),
@@ -384,6 +398,8 @@ contextBridge.exposeInMainWorld('ivstudio', {
   createMemory: { get: call('createmem:get'), saveLast: call('createmem:saveLast'), clearLast: call('createmem:clearLast'), saveTemplate: call('createmem:saveTemplate'), deleteTemplate: call('createmem:deleteTemplate') },
   cast: { list: call('cast:list'), places: call('cast:places'), savePlace: call('cast:savePlace'), deletePlace: call('cast:deletePlace') },
   render: { plan: call('render:plan'), planFinish: call('render:planFinish'), price: call('render:price'), priceFinish: call('render:priceFinish'), previews: call('render:previews'), finish: call('render:finish'), enhance: call('render:enhance'), seedanceTiers: call('render:seedanceTiers') },
+  // the queue (queue.js): runs lined up across providers; approve takes each run's own OK from the window's confirm
+  runQueue: { list: call('runqueue:list'), add: call('runqueue:add'), approve: call('runqueue:approve'), remove: call('runqueue:remove'), move: call('runqueue:move'), resume: call('runqueue:resume'), clear: call('runqueue:clear'), onUpdate: on('runqueue:update'), onStarted: on('runqueue:started') },
   jobs: { watch: call('jobs:watch'), cancel: call('jobs:cancel'), gone: call('jobs:gone'), onUpdate: on('jobs:update'), onLive: on('jobs:live') },
   files: { pick: call('files:pick'), reveal: call('files:reveal'), open: call('files:open') },
   links: { open: call('links:open') },

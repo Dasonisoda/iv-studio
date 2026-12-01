@@ -573,6 +573,14 @@ async function checked(data, { assembleOpts, character, ctx, again, retry, idea,
   }
 }
 
+// One music track per cut (agentic phase 1, Matthew 2026-11-30): a builder's shot has no music of its own, or the
+// music changes at every cut. The film's or the song's music is laid over the cut in the edit instead.
+export function noMusic(prompt) {
+  const s = String(prompt || '')
+  if (!/non_diegetic_music:/.test(s)) return s
+  return s.replace(/non_diegetic_music:[\s\S]*?(?=\n\s*\n\s*[a-z_]+:|$)/, 'non_diegetic_music: N/A')
+}
+
 // A line quoted in the idea is said in the shot, even when the writer leaves it out (the local one sometimes does).
 // Only a single quoted line: with more, who says which is the writer's call.
 export function keepIdeaLine(prompt, idea, character) {
@@ -581,14 +589,15 @@ export function keepIdeaLine(prompt, idea, character) {
 }
 
 // The medium the idea asks for wins over a writer that wrote "Live-action" anyway (the local one reads a 3D animated
-// frame as a photograph).
+// frame as a photograph). Only words that name a medium count: a "clay-dusted apron", a "painted wall", "drawn
+// curtains" or "an animated conversation" are things in a live-action shot (real run 2026-11-30).
 const MEDIA = [
-  [/\bclay|claymation|stop[- ]motion/i, 'Stop-motion clay animation'],
+  [/\bclaymation\b|\bclay[- ]?animat|\bstop[- ]motion\b|\bplasticine\b/i, 'Stop-motion clay animation'],
   [/\banime\b/i, 'Anime'],
-  [/\bhand[- ]drawn|\bdrawn\b|illustrat|\bcartoon/i, 'Hand-drawn animation'],
-  [/\bpainted|painterly|watercolou?r/i, 'Painted animation'],
-  [/\b3d\b|\bcgi\b|\bpixar/i, '3D animated film'],
-  [/\banimat/i, 'Animated film']
+  [/\bhand[- ]drawn\b|\bcartoon\b|\billustrated (?:film|short|animation|style)\b|\b2d animat/i, 'Hand-drawn animation'],
+  [/\bpainterly\b|\bpainted (?:animation|film|short|style)\b|\bwatercolou?r (?:animation|film|short|style)\b/i, 'Painted animation'],
+  [/\b3d[- ]animat|\bcgi\b|\bpixar\b/i, '3D animated film'],
+  [/\banimated (?:film|short|movie|series|feature|music video|scene|style)\b|\banimation\b/i, 'Animated film']
 ]
 export function keepIdeaMedium(prompt, idea) {
   const medium = MEDIA.find(([re]) => re.test(String(idea || '')))?.[1]

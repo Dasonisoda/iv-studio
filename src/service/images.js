@@ -15,6 +15,7 @@ import { probe } from './media.js'
 import { DEPTH_OUTPUTS, PICTURE_TOOLS, RELIGHT, depthGraph, inpaintGraph, relightGraph, relightText, removeBgGraph, upscaleGraph } from './picturetools.js'
 import { CODEX_MODEL, codexHome, codexImage, codexImageStatus } from './codeximages.js'
 import { codexConfigured } from './harness.js'
+import { FAL_FAMILIES, falDownload as fetchTo, falFamilyOf, falImagesOf, falPicturePrice, falPictureRequests } from './fal.js'
 
 // the bundled ffprobe, outside the asar in a packaged app (an upscale reads the picture's size)
 const FFPROBE = ffmpegStatic.ffprobePath?.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`)
@@ -41,6 +42,38 @@ const alive = (pid) => {
     return e.code === 'EPERM'
   }
 }
+// fal.ai's picture models (fal.js FAL_FAMILIES): like ChatGPT Images, no ComfyUI, LoRAs, steps or size; each picture is
+// paid on the person's fal.ai key at fal's price, agreed in the window first (spend.approvedUsd). Ready when a key is
+// saved (the MCP server has none, so an agent can't spend it).
+export function falFamiliesStatus(hasKey) {
+  return FAL_FAMILIES.map((f) => ({
+    id: f.id,
+    label: f.label,
+    engine: 'fal',
+    maker: f.maker,
+    models: [f.id],
+    ready: !!hasKey,
+    missing: hasKey ? [] : ['a fal.ai key (Settings → Providers → + Add provider)'],
+    edit: !!f.edit && !!hasKey,
+    canEdit: !!f.edit,
+    editNote: f.edit ? null : `${f.label} makes new pictures only.`,
+    maxRefs: f.maxRefs,
+    note: f.note,
+    tips: f.tips,
+    licence: `fal.ai’s terms; billed to your fal.ai key`,
+    price: f.price,
+    editPerRef: f.editPerRef || 0,
+    about: !!f.about,
+    loraPattern: null,
+    steps: null,
+    cfg: null,
+    sizes: null,
+    noNegative: true,
+    setup: []
+  }))
+}
+const FAL_AT_ONCE = 2
+
 // The family as the window and agents see it: ready when Codex is installed and signed in.
 export function codexFamilyStatus(st = codexImageStatus()) {
   return { ...CODEX_FAMILY, models: st.ready ? [CODEX_MODEL] : [], ready: st.ready, missing: st.missing, edit: st.ready, canEdit: true, editNote: null, loraPattern: null, steps: null, cfg: null, sizes: null, noNegative: true, setup: [] }
@@ -428,11 +461,12 @@ export class Images {
     // model per family, cloud.json); Comfy Cloud has its own, read like this PC's
     // ChatGPT Images needs Codex, not ComfyUI, so it's listed (and ready) whether or not ComfyUI answers
     const codex = codexFamilyStatus()
+    const fal = falFamiliesStatus(!!this.studio.falKey?.())
     let info
     try {
       info = await this.studio.comfy.objectInfo()
     } catch (err) {
-      return { error: codex.ready ? null : err.message, comfyError: err.message, families: [...IMAGE_FAMILIES.map((f) => ({ ...strip(f), ready: false, models: [], missing: ['ComfyUI (it isn’t answering)'], setup: [] })), codex], aspects: Object.keys(IMAGE_ASPECTS), defaults: IMAGE_DEFAULTS, remote: !!this.studio.comfy?.remote }
+      return { error: codex.ready || fal.some((f) => f.ready) ? null : err.message, comfyError: err.message, families: [...IMAGE_FAMILIES.map((f) => ({ ...strip(f), ready: false, models: [], missing: ['ComfyUI (it isn’t answering)'], setup: [] })), codex, ...fal], aspects: Object.keys(IMAGE_ASPECTS), defaults: IMAGE_DEFAULTS, remote: !!this.studio.comfy?.remote }
     }
     const unets = comboOptions(info, 'UNETLoader', 'unet_name') || []
     const clips = comboOptions(info, 'CLIPLoader', 'clip_name') || []
@@ -480,17 +514,18 @@ export class Images {
         .filter((m) => m.pictureFamilies?.includes(f.id))
         .map((m) => ({ id: m.id, label: m.label, size: m.size || 0, present: !!resolveModel(m, modelOptions(info, m) || [])?.file, gated: m.gated || null }))
     }
-    return { families: [...families, codex], aspects: Object.keys(IMAGE_ASPECTS), defaults: IMAGE_DEFAULTS, remote: !!this.studio.comfy?.remote }
+    return { families: [...families, codex, ...fal], aspects: Object.keys(IMAGE_ASPECTS), defaults: IMAGE_DEFAULTS, remote: !!this.studio.comfy?.remote }
   }
 
   // Queues a set of pictures. request: { mode: generate|edit, model (a checkpoint), prompt, negative, loras
   // [{name, strength}], aspect, megapixels, count 1-4, seed, steps, cfg, refs [local picture paths] (Edit), name,
   // tag (keeps the set out of the gallery), keepAspect (an edit comes out at aspect, not its picture's shape;
   // Flux.2, Flux 3, H3 Image and Qwen Image 2.1) }.
-  async create({ mode = 'generate', model, prompt = '', negative = '', loras = [], aspect = IMAGE_DEFAULTS.aspect, megapixels = IMAGE_DEFAULTS.megapixels, count = IMAGE_DEFAULTS.count, seed = null, steps = null, cfg = null, refs = [], name, tag = null, keepAspect = false } = {}) {
+  async create({ mode = 'generate', model, prompt = '', negative = '', loras = [], aspect = IMAGE_DEFAULTS.aspect, megapixels = IMAGE_DEFAULTS.megapixels, count = IMAGE_DEFAULTS.count, seed = null, steps = null, cfg = null, refs = [], name, tag = null, keepAspect = false, spend = null } = {}) {
     const text = String(prompt || '').trim()
     if (!text) throw new Error(mode === 'edit' ? 'Say what to change in the picture.' : 'Describe the picture first.')
     if (model === CODEX_MODEL || model === CODEX_FAMILY.id) return this.codexCreate({ mode, prompt: text, aspect, count, refs, name, tag })
+    if (falFamilyOf(model)) return this.falCreate({ family: model, mode, prompt: text, aspect, count, refs, name, tag, seed, spend })
     const st = await this.status()
     if (st.error) throw new Error(st.error)
     const fam = st.families.find((f) => f.models.includes(model)) || st.families.find((f) => f.id === familyOfModel(String(model || ''))?.id)
@@ -527,6 +562,96 @@ export class Images {
     const record = { id, name: title, mode, family: fam.id, familyLabel: fam.label, model, prompt: text, negative, loras: loras.filter((l) => l?.name), aspect, megapixels: Number(megapixels) || 1, width: mode === 'edit' ? null : width, height: mode === 'edit' ? null : height, count: Math.max(1, Math.min(4, Math.round(count))), seed: s, steps: usedSteps, cfg: usedCfg, refs, ...(tag ? { tag } : {}), projectId: project.id, jobId: job.id, status: job.status, files: [], createdAt: now() }
     this.saveAll([record, ...this.all()])
     return record
+  }
+
+  // ---------- Pictures on fal.ai (fal.js) ----------
+  // A set made on the person's fal.ai key: priced first (fal's published price, agreed in the window), then each
+  // request runs here, its pictures copied into images/ (cropped to the shape asked for) as they land. Like ChatGPT
+  // Images, the set belongs to this process (owner).
+  async falCreate({ family, mode = 'generate', prompt, aspect = IMAGE_DEFAULTS.aspect, count = 1, refs = [], name, tag = null, seed = null, spend = null }) {
+    const fam = falFamilyOf(family)
+    if (!this.studio.falKey?.()) throw Object.assign(new Error(`${fam.label} runs on your fal.ai key: add it in Settings → Providers.`), { code: 'no_key' })
+    if (!['generate', 'edit'].includes(mode)) throw new Error('Mode is generate or edit.')
+    if (mode === 'edit' && !fam.edit) throw new Error(`${fam.label} makes new pictures only.`)
+    if (mode === 'edit' && !refs.length) throw new Error('Add the picture to edit.')
+    if (refs.length > fam.maxRefs) throw new Error(`${fam.label} takes up to ${fam.maxRefs} pictures.`)
+    for (const r of refs) if (!fs.existsSync(r)) throw new Error(`No picture at ${r}.`)
+    if (!IMAGE_ASPECTS[aspect]) aspect = IMAGE_DEFAULTS.aspect
+    const n = Math.max(1, Math.min(4, Math.round(Number(count) || 1)))
+    const price = falPicturePrice(fam, { count: n, refs: refs.length, mode })
+    if (!(Number(spend?.approvedUsd) + 1e-9 >= price.usd)) throw Object.assign(new Error(`${n} ${fam.label} picture${n > 1 ? 's' : ''} cost${n > 1 ? '' : 's'} ${price.about ? 'about ' : ''}$${price.usd.toFixed(2)} on your fal.ai key, and that hasn’t been agreed. Make ${n > 1 ? 'them' : 'it'} from Create, which asks first.`), { code: 'spend_not_approved', price })
+    const id = randomUUID().slice(0, 8)
+    const title = String(name || '').trim() || prompt.split(/[.,\n]/)[0].slice(0, 48)
+    const record = { id, name: title, mode, family: fam.id, familyLabel: fam.label, engine: 'fal', model: fam.id, prompt, negative: '', loras: [], aspect, megapixels: null, width: null, height: null, count: n, seed: Number.isInteger(seed) ? seed : null, refs, ...(tag ? { tag } : {}), cost: { usd: price.usd, provider: 'fal', about: price.about }, owner: process.pid, status: 'running', progress: { value: 0, max: n }, files: [], requests: [], createdAt: now() }
+    this.saveAll([record, ...this.all()])
+    this.falRun(record).catch(() => {})
+    return record
+  }
+  async falRun(rec) {
+    const fal = this.studio.fal()
+    const fam = falFamilyOf(rec.family)
+    const stopped = () => this.all().find((x) => x.id === rec.id)?.status === 'cancelled'
+    const errors = []
+    let done = 0
+    let pictureNo = 0
+    try {
+      const refUrls = []
+      for (const r of rec.refs) refUrls.push(await fal.upload(r))
+      const reqs = falPictureRequests(fam, { mode: rec.mode, prompt: rec.prompt, aspect: rec.aspect, count: rec.count, refUrls, seed: rec.seed })
+      let next = 0
+      const worker = async () => {
+        while (next < reqs.length && !stopped()) {
+          const q = reqs[next++]
+          try {
+            const sent = await fal.submit(q.endpoint, q.input)
+            const cur = this.all().find((x) => x.id === rec.id)
+            this.saveRec(rec.id, { requests: [...(cur?.requests || []), { ...sent, endpoint: q.endpoint }] })
+            let s = { status: 'queued' }
+            const t0 = Date.now()
+            while (!['completed', 'failed'].includes(s.status)) {
+              if (stopped()) return void (await fal.cancel(sent))
+              if (Date.now() - t0 > 15 * 60000) throw new Error('fal.ai took more than 15 minutes.')
+              await new Promise((r) => setTimeout(r, 2500))
+              s = await fal.status(sent)
+            }
+            if (s.status === 'failed') throw new Error(s.error || 'fal.ai couldn’t make it.')
+            const urls = falImagesOf(s.result)
+            if (!urls.length) throw new Error('fal.ai finished but sent no picture.')
+            fs.mkdirSync(this.dir, { recursive: true })
+            for (const u of urls) {
+              const k = ++pictureNo
+              const tmp = path.join(this.dir, `.${rec.id}_${k}.part.${(/\.(png|jpe?g|webp)(\?|$)/i.exec(u)?.[1] || 'png').toLowerCase()}`)
+              await fetchTo(u, tmp)
+              const file = path.join(this.dir, `${slug(rec.name)}_${rec.id}_${k}.png`)
+              await fitAspect(tmp, file, rec.mode === 'edit' ? null : rec.aspect)
+              fs.rmSync(tmp, { force: true })
+              const cur2 = this.all().find((x) => x.id === rec.id)
+              this.saveRec(rec.id, { files: [...(cur2?.files || []), file].sort(), progress: { value: Math.min(rec.count, ++done), max: rec.count } })
+            }
+          } catch (err) {
+            if (!stopped()) errors.push(err.message)
+            done += q.pictures
+            this.saveRec(rec.id, { progress: { value: Math.min(rec.count, done), max: rec.count } })
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(FAL_AT_ONCE, reqs.length) }, worker))
+    } catch (err) {
+      errors.push(err.message)
+    }
+    if (stopped()) return
+    const cur = this.all().find((x) => x.id === rec.id)
+    const files = cur?.files || []
+    const first = files[0] && (await probe(FFPROBE, files[0]).catch(() => null))
+    const finish = { status: files.length ? 'success' : 'error', finishedAt: now(), width: first?.width || null, height: first?.height || null }
+    if (!files.length) finish.error = errors[0] || 'fal.ai made no picture.'
+    else if (errors.length) finish.note = `${errors.length} request${errors.length > 1 ? 's' : ''} didn’t come back: ${errors[0]}`
+    this.saveRec(rec.id, { ...finish, progress: undefined })
+  }
+  falCancel(rec) {
+    if (!DONE.includes(rec.status)) this.saveRec(rec.id, { status: 'cancelled', finishedAt: now(), progress: undefined })
+    for (const q of rec.requests || []) this.studio.fal?.().cancel(q).catch(() => {})
+    return { ...this.all().find((x) => x.id === rec.id), result: 'stopped' }
   }
 
   // ---------- ChatGPT Images (codeximages.js) ----------
@@ -603,6 +728,11 @@ export class Images {
 
   // A set brought up to date: a finished job's pictures are copied into images/ once.
   async refresh(rec) {
+    if (rec.engine === 'fal') {
+      if (DONE.includes(rec.status)) return rec
+      if (rec.owner === process.pid || (rec.owner && alive(rec.owner))) return rec
+      return this.saveRec(rec.id, rec.files?.length ? { status: 'success', finishedAt: now(), note: 'IV Studio closed before every picture was made.', progress: undefined } : { status: 'error', error: 'IV Studio closed while fal.ai was making these.', finishedAt: now(), progress: undefined })
+    }
     if (rec.engine === 'codex') {
       if (DONE.includes(rec.status)) return rec
       // still being made here, or by another IV Studio process that's still open
@@ -793,6 +923,7 @@ export class Images {
     const r = this.all().find((x) => x.id === id)
     if (!r) throw new Error(`No picture set ${id}.`)
     if (r.engine === 'codex') return this.codexCancel(r)
+    if (r.engine === 'fal') return this.falCancel(r)
     const c = await this.studio.cancelJob(r.jobId)
     return { ...(await this.refresh(r)), result: c.result }
   }
@@ -802,6 +933,7 @@ export class Images {
     const r = this.all().find((x) => x.id === id)
     if (!r) throw new Error(`No picture set ${id}.`)
     if (r.engine === 'codex') this.codexCancel(r)
+    if (r.engine === 'fal') this.falCancel(r)
     else if (!DONE.includes(r.status)) await this.studio.cancelJob(r.jobId).catch(() => {})
     for (const f of r.files || []) fs.rmSync(f, { force: true })
     try {

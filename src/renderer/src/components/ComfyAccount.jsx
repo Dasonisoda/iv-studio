@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ask } from './Confirm'
-import { SetCard, SetField, Pill } from './SettingsKit'
+import { SetField, Pill } from './SettingsKit'
 
 // The person's Comfy.org account: credits that ComfyUI's paid partner nodes (Seedance, Kling, Veo…) spend.
 // The key lives encrypted in the main process; the window only sees whether one is saved and the balance.
@@ -37,8 +37,8 @@ export function BalanceChip() {
   )
 }
 
-// Settings → Comfy account.
-export function AccountCard({ n, notify }) {
+// Settings → Providers → Comfy account: the key and the balance (Providers.jsx puts them in its card).
+export function ComfyAccountFields({ notify }) {
   const a = useAccount()
   const [key, setKey] = useState('')
   const [saving, setSaving] = useState(false)
@@ -47,6 +47,7 @@ export function AccountCard({ n, notify }) {
     try {
       await window.ivstudio.account.setKey(key)
       setKey('')
+      window.dispatchEvent(new Event('iv:providers'))
     } catch (err) {
       notify(err.message)
     } finally {
@@ -56,11 +57,11 @@ export function AccountCard({ n, notify }) {
   async function remove() {
     if (!(await ask({ title: 'Remove the Comfy.org key?', message: 'Paid partner nodes and the Context IR writer stop working until you add a key again. Your credits stay on your Comfy.org account.', confirm: 'Remove', danger: true }))) return
     await window.ivstudio.account.clearKey()
+    window.dispatchEvent(new Event('iv:providers'))
   }
   const b = a?.balance
-  const aside = !a ? null : !a.hasKey ? <Pill>No key</Pill> : b ? <Pill tone="ok">{credits(b.credits)}</Pill> : a.error ? <Pill tone="warn">Not checked</Pill> : <Pill>Checking</Pill>
   return (
-    <SetCard id="account" n={n} title="Comfy account" sub="ComfyUI's paid partner nodes (Seedance, Kling, Veo and more) run on your own Comfy.org credits. IV Studio always shows the price and asks before anything paid runs." aside={aside}>
+    <>
       <SetField label="API key">
         {a?.hasKey ? (
           <div className="set-inline">
@@ -110,14 +111,45 @@ export function AccountCard({ n, notify }) {
           </div>
         </SetField>
       )}
-    </SetCard>
+    </>
   )
+}
+
+// The status pill for the Comfy account's row in Providers.
+export function comfyPill(a) {
+  const b = a?.balance
+  return !a ? null : !a.hasKey ? <Pill>No key</Pill> : b ? <Pill tone="ok">{credits(b.credits)}</Pill> : a.error ? <Pill tone="warn">Not checked</Pill> : <Pill>Checking</Pill>
 }
 
 // Asks before a paid run. price: from account.price(graph). Resolves with the spend OK to pass along
 // ({ approvedUsd, unknownOk }), or null when the person says no. Free graphs pass straight through.
 export async function confirmSpend(price, { what = 'this run' } = {}) {
   if (!price?.paid) return { approvedUsd: 0 }
+  // MAGI-2 or Seedance 2.5 on the person's Higgsfield plan (magi.js magiQuote, studio.js priceRender): plan credits,
+  // through Higgsfield's CLI
+  if (price.provider === 'higgsfield-plan') {
+    const plan = await window.ivstudio.settings.higgsfieldPlan().catch(() => null)
+    const words = (n) => `${n % 1 ? n.toFixed(1) : n} credits`
+    const short = Number.isFinite(plan?.credits) && plan.credits < price.credits
+    const message = [`This runs ${price.model || 'MAGI-2'} on your Higgsfield plan (${what}), through Higgsfield’s own CLI. ${price.model ? 'The price is Higgsfield’s own, asked just now.' : 'It uses 2.5 credits a second of video, sound included.'}`, 'IV Studio asks Higgsfield for the price again just before it starts, and stops if it went up. A take can’t be stopped once it has started.'].join('\n')
+    const details = [...price.nodes.map((nd) => [nd.title, words(nd.credits)]), ['Total', price.label], ['Your plan', Number.isFinite(plan?.credits) ? `${Math.floor(plan.credits).toLocaleString()} credits${short ? ', not enough' : ''}` : 'not known']]
+    const yes = await ask({ kicker: 'Plan credits', title: `Spend ${words(price.credits)} on Higgsfield?`, message, details, confirm: `Run it · ${words(price.credits)}` })
+    return yes ? { approvedCredits: price.credits, provider: 'higgsfield-plan' } : null
+  }
+  // MAGI-2 on the person's Higgsfield API key (magi.js magiQuote): Higgsfield's own fixed price, billed by Higgsfield
+  if (price.provider === 'higgsfield') {
+    const message = [`This runs MAGI-2 on your Higgsfield API key (${what}). Higgsfield bills it: $0.08 a second of video, sound included.`, 'A take that fails or that Higgsfield’s moderation stops isn’t charged. A take already rendering can’t be stopped.'].join('\n')
+    const details = [...price.nodes.map((nd) => [nd.title, dollars(nd.max)]), ['Total', price.label], ['Your balance', 'see open.higgsfield.ai']]
+    const yes = await ask({ kicker: 'Paid run', title: `Spend ${dollars(price.max)} on Higgsfield?`, message, details, confirm: `Run it · ${dollars(price.max)}` })
+    return yes ? { approvedUsd: price.max, provider: 'higgsfield' } : null
+  }
+  // Seedance 2.5 on the person's fal.ai key (fal.js): fal's published price, billed by fal
+  if (price.provider === 'fal') {
+    const message = [`This runs ${price.model || 'Seedance 2.5'} on your fal.ai key (${what}). fal bills it at its own published price${price.about ? '; with reference clips the clips’ own seconds are billed too, so it’s about this' : ''}.`, 'fal can take a take off its queue while it waits; one already rendering may finish and be billed.'].join('\n')
+    const details = [...price.nodes.map((nd) => [nd.title, dollars(nd.max)]), ['Total', price.label], ['Your balance', 'see fal.ai → Billing']]
+    const yes = await ask({ kicker: 'Paid run', title: `Spend ${price.about ? 'about ' : ''}${dollars(price.max)} on fal.ai?`, message, details, confirm: `Run it · ${dollars(price.max)}` })
+    return yes ? { approvedUsd: price.max, provider: 'fal' } : null
+  }
   const a = await window.ivstudio.account.state()
   const cost = (nd) => (nd.unknown ? (nd.text ? `${nd.text}, total not known` : 'no price shown') : nd.min === nd.max ? `about ${dollars(nd.max)}` : `${dollars(nd.min)} to ${dollars(nd.max)}`)
   const range = price.max - price.min > 0.005

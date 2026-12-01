@@ -9,7 +9,7 @@ import { ask } from './Confirm'
 import { setUnblurred } from './Loras'
 import { SetCard, SetField, SetSwitch, Pill, SetPath, SetCode } from './SettingsKit'
 import { startTour } from '../tours'
-import { AccountCard } from './ComfyAccount'
+import { ProvidersCard } from './Providers'
 import { onTopBar, TOP_BAR } from '../topbar'
 import { READY_FX } from '../renders'
 import Credits from './Credits'
@@ -37,7 +37,7 @@ const SECTIONS = [
   ['data', 'Data folder'],
   ['models', 'Models'],
   ['writer', 'Prompt writer'],
-  ['account', 'Comfy account'],
+  ['providers', 'Providers'],
   ['civitai', 'Civitai'],
   ['agents', 'Agents'],
   ['privacy', 'Privacy'],
@@ -666,13 +666,14 @@ function WriterCard({ n, settings, setSettings, notify }) {
   const hasModel = models.some((m) => m.name === settings.ollamaModel)
   const pct = pull?.total ? Math.floor((pull.completed / pull.total) * 100) : null
   const addrChanged = addr.trim() !== (settings.ollamaUrl || '')
-  const missing = (id) => (id === 'local' ? status && !status.installed : id === 'contextir' ? !settings.hasComfyKey : id === 'openai' ? !settings.openaiUrl || !settings.openaiModel : status && !status.harnesses?.[id]?.installed)
+  const missing = (id) => (id === 'local' ? status && !status.installed : id === 'contextir' ? !settings.hasComfyKey : id === 'openai' ? !settings.openaiUrl || !settings.openaiModel : id === 'openrouter' ? !settings.hasOpenrouterKey || !settings.openrouterModel : status && !status.harnesses?.[id]?.installed)
   const ENGINES = [
     ['local', 'Local', 'Free · your own Ollama', 'Not installed'],
     ['claude', 'Claude', 'Your Claude plan', 'Not installed'],
     ['codex', 'ChatGPT', 'Your ChatGPT plan', 'Not installed'],
     ['hermes', 'Hermes', 'Your own Hermes and its model', 'Not installed'],
     ['openai', 'OpenAI-compatible', 'Your own server or API', 'Needs setting up'],
+    ['openrouter', 'OpenRouter', 'Gemini, Claude, GPT and more · your key', 'Needs a key'],
     ['contextir', 'Context IR', 'MiniMax · paid per prompt', 'Needs a key']
   ]
   const h = HARNESS[engine]
@@ -796,6 +797,7 @@ function WriterCard({ n, settings, setSettings, notify }) {
       )}
 
       {engine === 'openai' && <OpenAiWriter settings={settings} setSettings={setSettings} save={save} notify={notify} />}
+      {engine === 'openrouter' && <OpenRouterWriter settings={settings} save={save} />}
 
       {engine === 'contextir' && (
         <SetField
@@ -834,6 +836,83 @@ function WriterCard({ n, settings, setSettings, notify }) {
         </SetSwitch>
       </SetField>
     </SetCard>
+  )
+}
+
+// Prompt writer → OpenRouter (openrouter.js; GitHub #54 asked for Gemini): the key lives in Settings → Providers, the
+// model is picked here from OpenRouter's own list (public), with whether it sees pictures and its price per token.
+function OpenRouterWriter({ settings, save }) {
+  const [models, setModels] = useState(null) // [{ id, name, vision, inPrice, outPrice }] | { error }
+  const [find, setFind] = useState('')
+  const [eyes, setEyes] = useState(false)
+  useEffect(() => {
+    window.ivstudio.prompts.openrouterModels().then(setModels, (err) => setModels({ error: err.message }))
+  }, [])
+  const list = Array.isArray(models) ? models : []
+  const chosen = list.find((m) => m.id === settings.openrouterModel)
+  const q = find.trim().toLowerCase()
+  const shown = list.filter((m) => (!eyes || m.vision) && (!q || `${m.id} ${m.name}`.toLowerCase().includes(q))).slice(0, 60)
+  // Gemini first among the quick picks (GitHub #54), then the other makers people ask for
+  const quick = ['google/gemini', 'anthropic/claude', 'openai/gpt', 'qwen/qwen']
+    .map((p) => list.filter((m) => m.id.startsWith(p) && m.vision && !/preview|exp|free|image/i.test(m.id)).sort((a, b) => b.id.localeCompare(a.id))[0])
+    .filter(Boolean)
+  const price = (m) => (m.inPrice == null ? '' : m.inPrice === 0 && m.outPrice === 0 ? 'free' : `$${m.inPrice} in · $${m.outPrice} out per 1M tokens`)
+  const pick = (m) => save({ openrouterModel: m.id, openrouterVision: !!m.vision })
+  if (!settings.hasOpenrouterKey)
+    return (
+      <SetField label="Key" hint="OpenRouter writes on your own OpenRouter key and credits. Add it once in Providers.">
+        <button className="btn btn-small btn-primary" onClick={() => window.dispatchEvent(new CustomEvent('iv:add-provider', { detail: 'openrouter' }))}>
+          Add OpenRouter in Providers
+        </button>
+      </SetField>
+    )
+  return (
+    <>
+      <SetField
+        label="Model"
+        warn={settings.openrouterModel && list.length && !chosen ? `OpenRouter doesn’t list ${settings.openrouterModel} any more. Pick another.` : null}
+        hint={chosen ? `${chosen.name} · ${chosen.vision ? 'sees pictures' : 'words only'}${price(chosen) ? ` · ${price(chosen)}` : ''}. Billed by OpenRouter to your credits.` : 'Pick the model that writes your prompts. One that sees pictures can look at your references and review takes.'}
+      >
+        {models?.error ? (
+          <p className="set-hint">{models.error}</p>
+        ) : !models ? (
+          <p className="dim small">Reading OpenRouter’s models…</p>
+        ) : (
+          <>
+            {quick.length > 0 && (
+              <div className="set-inline or-quick">
+                {quick.map((m) => (
+                  <button key={m.id} className={`btn btn-small ${m.id === settings.openrouterModel ? 'btn-primary' : ''}`} onClick={() => pick(m)} title={price(m)}>
+                    {m.name.replace(/^[^:]+:\s*/, '')}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="set-inline grow">
+              <input value={find} placeholder={`Search ${list.length} models: gemini, claude, qwen…`} onChange={(e) => setFind(e.target.value)} aria-label="Search OpenRouter's models" />
+              <SetSwitch checked={eyes} onChange={setEyes}>
+                Sees pictures
+              </SetSwitch>
+            </div>
+            {q || eyes ? (
+              <div className="or-models" role="listbox" aria-label="OpenRouter models">
+                {shown.map((m) => (
+                  <button key={m.id} role="option" aria-selected={m.id === settings.openrouterModel} className={`or-model ${m.id === settings.openrouterModel ? 'on' : ''}`} onClick={() => pick(m)}>
+                    <span className="or-model-name">{m.name}</span>
+                    <span className="mono small dim">
+                      {m.id}
+                      {m.vision ? ' · sees pictures' : ''}
+                      {price(m) ? ` · ${price(m)}` : ''}
+                    </span>
+                  </button>
+                ))}
+                {!shown.length && <p className="dim small">No model matches.</p>}
+              </div>
+            ) : null}
+          </>
+        )}
+      </SetField>
+    </>
   )
 }
 
@@ -1449,7 +1528,7 @@ export default function Settings({ info, recheck, notify, go, setup }) {
           <DataCard n={n('data')} notify={notify} />
           <ModelCard n={n('models')} {...common} />
           <WriterCard n={n('writer')} {...common} />
-          <AccountCard n={n('account')} notify={notify} />
+          <ProvidersCard n={n('providers')} {...common} />
           <CivitaiCard n={n('civitai')} {...common} />
           <AgentCard n={n('agents')} mcp={info?.mcp} {...common} />
           <PrivacyCard n={n('privacy')} notify={notify} />

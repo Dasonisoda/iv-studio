@@ -107,6 +107,19 @@ ok('the medium the idea asks for replaces a written Live-action', () => {
   assert.match(keepIdeaMedium(CLEAN, 'a 3D animated scene in a kitchen'), /3D animated film, cinematic/)
   assert.match(keepIdeaMedium(CLEAN, 'claymation: a fox steals a pie'), /Stop-motion clay animation/)
   assert.equal(keepIdeaMedium(CLEAN, 'Tess waits at a bus stop in the rain'), CLEAN)
+  assert.match(keepIdeaMedium(CLEAN, 'a stop-motion short about a lost glove'), /Stop-motion clay animation/)
+  assert.match(keepIdeaMedium(CLEAN, 'a hand-drawn cartoon of a cat'), /Hand-drawn animation/)
+})
+ok('things in a live-action shot are not a medium (real run 2026-11-30: a clay-dusted apron made clay animation)', () => {
+  for (const idea of [
+    'Pottery Yard, dawn. Tess Marlow wears a clay-dusted rust canvas work apron over a cream wool sweater, exactly the same as in every other shot.',
+    'Tess wraps her hands around a clay mug by a painted wall.',
+    'She pulls the drawn curtains open and the light floods in.',
+    'Two friends in an animated conversation at a cafe table.',
+    'A 3D printer hums in the corner while she sketches an illustration on a pad.',
+    'A watercolour hangs above the fireplace.'
+  ])
+    assert.equal(keepIdeaMedium(CLEAN, idea), CLEAN, idea)
 })
 ok('references: keeping a person-picture’s setting is caught; a new scene is not', () => {
   // a real failing prompt ("it's just doing first frame"): the queen photographed at Giza

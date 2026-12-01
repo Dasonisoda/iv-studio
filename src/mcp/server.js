@@ -26,6 +26,7 @@ import { Reviewer } from '../service/review'
 import { Previs } from '../service/previs'
 import { setOllamaSource, unloadOllama } from '../service/prompter'
 import { parseHeaders, setLlmSource } from '../service/llm'
+import { openrouterLlm } from '../service/openrouter'
 import { LOOK_FIELDS, PROMPT_TOOLS, askWriter, loadSlate, lookbook, promptVariants, rewritePrompt, setupSnippets, withSetups } from '../service/filmcraft'
 import { CAMERA_MOVES, lineCheck } from '../service/staging'
 import { DIRECTING, DIRECTING_SOURCE } from '../service/directing'
@@ -103,6 +104,8 @@ setOllamaSource(() => readSettings(BASE).ollamaUrl)
 // can unseal the ones saved in Settings. A server that needs no key works without them.
 setLlmSource(() => {
   const s = readSettings(BASE)
+  // OpenRouter's key comes from this server's environment too (IV_STUDIO_OPENROUTER_KEY or OPENROUTER_API_KEY)
+  if (s.promptEngine === 'openrouter') return openrouterLlm(s, process.env.IV_STUDIO_OPENROUTER_KEY || process.env.OPENROUTER_API_KEY || '')
   let headers = {}
   try {
     headers = parseHeaders(process.env.IV_STUDIO_LLM_HEADERS || '')
@@ -669,7 +672,7 @@ tool('add_media', `Add files to an edit's media bin: local video, picture or aud
 const trackId = z.string().regex(TRACK_ID, 'Tracks are T1, V1, V2, ... or A1, A2, ...')
 const op = {
   add_clip: z.object({ op: z.literal('add_clip'), media: z.string().describe('Media id'), track: trackId.optional().describe('Default V1, or A1 for sound'), start: z.number().min(0).optional().describe('Timeline seconds; default = the end of that track'), in: z.number().min(0).optional().describe('Where in the media to start (default 0)'), out: z.number().optional().describe('Where in the media to stop (default its end; pictures 4 s)'), duration: z.number().optional().describe('Instead of out: how long the clip plays'), fadeIn: z.number().min(0).optional(), fadeOut: z.number().min(0).optional(), volume: z.number().min(0).max(4).optional(), muted: z.boolean().optional() }),
-  add_title: z.object({ op: z.literal('add_title'), content: z.string(), start: z.number().min(0).default(0), duration: z.number().min(0.1).default(3), size: z.number().min(2).max(30).optional().describe('Text height as % of the frame (default 8)'), position: z.enum(['top', 'center', 'bottom']).optional(), color: z.string().optional().describe('#rrggbb'), box: z.boolean().optional().describe('Dark box behind the text'), fadeIn: z.number().min(0).optional(), fadeOut: z.number().min(0).optional() }),
+  add_title: z.object({ op: z.literal('add_title'), content: z.string(), start: z.number().min(0).default(0), duration: z.number().min(0.1).default(3), size: z.number().min(2).max(30).optional().describe('Text height as % of the frame (default 8)'), position: z.enum(['top', 'center', 'lower', 'bottom']).optional(), color: z.string().optional().describe('#rrggbb'), box: z.boolean().optional().describe('Dark box behind the text'), fadeIn: z.number().min(0).optional(), fadeOut: z.number().min(0).optional() }),
   insert_clip: z.object({ op: z.literal('insert_clip'), media: z.string().describe('Media id'), track: trackId.optional().describe('Default V1, or A1 for sound'), at: z.number().min(0).describe('Timeline seconds. Everything on that track from here on moves right to make room; a clip it lands in is cut in two'), in: z.number().min(0).optional().describe('Media in point (default 0)'), out: z.number().optional().describe('Media out point (default its end; pictures 4 s)'), duration: z.number().optional(), volume: z.number().min(0).max(4).optional() }),
   overwrite_clip: z.object({ op: z.literal('overwrite_clip'), media: z.string().describe('Media id'), track: trackId.optional().describe('Default V1, or A1 for sound'), at: z.number().min(0).describe('Timeline seconds. Replaces whatever is on that track for the clip\'s length; nothing moves'), in: z.number().min(0).optional(), out: z.number().optional(), duration: z.number().optional(), volume: z.number().min(0).max(4).optional() }),
   add_track: z.object({ op: z.literal('add_track'), kind: z.enum(['video', 'audio']), label: z.string().optional().describe('Default its id, e.g. V3') }),
@@ -678,7 +681,7 @@ const op = {
   add_marker: z.object({ op: z.literal('add_marker'), at: z.number().min(0).describe('Timeline seconds'), label: z.string().optional(), color: z.string().optional().describe('#rrggbb') }),
   update_marker: z.object({ op: z.literal('update_marker'), marker: z.string(), at: z.number().min(0).optional(), label: z.string().optional(), color: z.string().optional() }),
   remove_marker: z.object({ op: z.literal('remove_marker'), marker: z.string() }),
-  update_clip: z.object({ op: z.literal('update_clip'), clip: z.string(), track: trackId.optional(), start: z.number().min(0).optional().describe('Move it on the timeline'), in: z.number().min(0).optional().describe('Trim the head (media seconds)'), out: z.number().optional().describe('Trim the tail (media seconds)'), duration: z.number().optional(), fadeIn: z.number().min(0).optional(), fadeOut: z.number().min(0).optional(), volume: z.number().min(0).max(4).optional(), muted: z.boolean().optional(), content: z.string().optional().describe('Titles only, as are size, position, color, box'), size: z.number().optional(), position: z.enum(['top', 'center', 'bottom']).optional(), color: z.string().optional(), box: z.boolean().optional() }),
+  update_clip: z.object({ op: z.literal('update_clip'), clip: z.string(), track: trackId.optional(), start: z.number().min(0).optional().describe('Move it on the timeline'), in: z.number().min(0).optional().describe('Trim the head (media seconds)'), out: z.number().optional().describe('Trim the tail (media seconds)'), duration: z.number().optional(), fadeIn: z.number().min(0).optional(), fadeOut: z.number().min(0).optional(), volume: z.number().min(0).max(4).optional(), muted: z.boolean().optional(), content: z.string().optional().describe('Titles only, as are size, position, color, box'), size: z.number().optional(), position: z.enum(['top', 'center', 'lower', 'bottom']).optional(), color: z.string().optional(), box: z.boolean().optional() }),
   split_clip: z.object({ op: z.literal('split_clip'), clip: z.string(), at: z.number().describe('Timeline seconds, inside the clip') }),
   remove_clip: z.object({ op: z.literal('remove_clip'), clip: z.string(), ripple: z.boolean().default(false).describe('Close the gap: later clips on the same track move left') }),
   remove_media: z.object({ op: z.literal('remove_media'), media: z.string().describe('Takes it out of the bin with all its clips (the file stays)') }),
@@ -695,7 +698,7 @@ tool('edit_timeline', `Change an edit's timeline with a list of operations, appl
 tool('caption_edit', `Put captions on an edit: Whisper (the voice engine) hears each clip with sound on the video tracks (or tracks), and the words go on as short title lines at the bottom (style: size, position, color, box), timed across each clip. Done again, it replaces its own captions and leaves the edit's other titles alone. Needs the voice engine (voice_status); about 2-5 s a clip. ${LIVE}`, {
   editId: z.string(),
   tracks: z.array(trackId).optional().describe('Which tracks to hear (default every video track); add an A track for a voiceover'),
-  style: z.object({ size: z.number().min(2).max(30).optional(), position: z.enum(['top', 'center', 'bottom']).optional(), color: z.string().optional(), box: z.boolean().optional() }).optional(),
+  style: z.object({ size: z.number().min(2).max(30).optional(), position: z.enum(['top', 'center', 'lower', 'bottom']).optional(), color: z.string().optional(), box: z.boolean().optional() }).optional(),
   maxWords: z.number().int().min(2).max(14).default(7).describe('Most words on one line')
 }, async ({ editId, tracks, style, maxWords }) => {
   if (!(await voices.status()).installed) throw new Error('Captions need the voice engine (its Whisper hears the words). Ask the person to press Set up voices on Audio > Voices, or run setup_voices with their OK.')
@@ -1776,7 +1779,7 @@ async function agreed(pricePromise, confirm) {
 }
 // The Comfy.org account: this server reads COMFY_ORG_API_KEY from its environment (the app keeps its own key encrypted).
 tool('comfy_balance', "The person's Comfy.org credit balance: what ComfyUI's paid partner nodes (Seedance, Kling, Veo and others) spend. Returns credits and dollars (211 credits = $1). Needs COMFY_ORG_API_KEY in this server's environment; the IV Studio window shows the same balance in its title bar.", {}, async () => {
-  if (!process.env.COMFY_ORG_API_KEY) throw new Error('This server has no COMFY_ORG_API_KEY in its environment. The person can see their balance in the IV Studio window (title bar, or Settings → Comfy account), or add the key to this server’s environment.')
+  if (!process.env.COMFY_ORG_API_KEY) throw new Error('This server has no COMFY_ORG_API_KEY in its environment. The person can see their balance in the IV Studio window (title bar, or Settings → Providers), or add the key to this server’s environment.')
   const b = await getBalance(process.env.COMFY_ORG_API_KEY)
   return { credits: b.credits, usd: Math.round(b.usd * 100) / 100, newCustomer: b.newCustomer, checkedAt: b.at }
 })

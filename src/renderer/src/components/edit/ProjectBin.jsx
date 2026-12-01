@@ -11,6 +11,8 @@ const BINS = [
   ['audio', 'Sound']
 ]
 const words = (q) => q.toLowerCase().split(/\s+/).filter(Boolean)
+// what a clip is called: its shot's name (Projects, the editor and From your shots name them), else its file's
+export const nameOf = (m) => m?.source?.label || m?.label || m?.name || 'Clip'
 
 function Thumb({ m }) {
   const wave = usePeaks(m.kind === 'audio' ? m : null)
@@ -28,7 +30,7 @@ export default function ProjectBin({ media, sourceId, onSource, onAdd, onTitle, 
   const [lib, setLib] = useState(null)
   const [busy, setBusy] = useState(null)
   const all = Object.values(media)
-  const list = all.filter((m) => (bin === 'all' || m.kind === bin) && words(q).every((w) => m.name.toLowerCase().includes(w)))
+  const list = all.filter((m) => (bin === 'all' || m.kind === bin) && words(q).every((w) => `${nameOf(m)} ${m.name}`.toLowerCase().includes(w)))
   const libList = useMemo(() => (lib || []).filter((i) => words(q).every((w) => `${i.label} ${i.group} ${i.setName || ''}`.toLowerCase().includes(w))), [lib, q])
 
   async function pick() {
@@ -102,13 +104,13 @@ export default function ProjectBin({ media, sourceId, onSource, onAdd, onTitle, 
                 draggable
                 onDragStart={(e) => e.dataTransfer.setData('application/x-iv-media', m.id)}
                 onClick={() => onSource(m.id)}
-                title={`${m.path}\nClick: open in the source monitor. Drag: onto a track.`}
+                title={`${nameOf(m)}\n${m.path}\nClick: open in the source monitor. Drag: onto a track.`}
               >
                 <span className="bin-thumb">
                   <Thumb m={m} />
                   <span className="bin-dur mono">{m.kind === 'image' ? 'still' : timecode(m.duration || 0)}</span>
+                  <span className="bin-name small">{nameOf(m)}</span>
                 </span>
-                <span className="bin-name small">{m.name}</span>
               </button>
             ))}
           </div>
@@ -123,8 +125,8 @@ export default function ProjectBin({ media, sourceId, onSource, onAdd, onTitle, 
               <span className="bin-thumb">
                 {item.type === 'video' ? <video src={`${libSrc(item.file)}#t=0.4`} muted preload="metadata" /> : <div className="bin-wave mono">{item.type === 'music' ? '♪' : '“ ”'}</div>}
                 <span className="bin-dur mono">{busy === item.key ? 'Adding…' : item.duration ? timecode(item.duration) : item.group}</span>
+                <span className="bin-name small">{item.setName || item.label}</span>
               </span>
-              <span className="bin-name small">{item.setName || item.label}</span>
               {item.variant && <span className="bin-sub mono dim">{item.variant}</span>}
             </button>
           ))}

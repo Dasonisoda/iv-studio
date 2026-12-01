@@ -9,6 +9,7 @@ import PictureTools from './PictureTools'
 import HfLogin from './HfLogin'
 import TemplateBar from './Templates'
 import { ImageWriter } from './PromptWriter'
+import { openProviders } from './Providers'
 
 const I = () => window.ivstudio.images
 // the families whose sampler uses a negative prompt: Write it for me writes one for them (service/imagewriter.js)
@@ -203,8 +204,12 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
   // a stale saved form from before Tools, or Tools picked: the model steps below stay on generate/edit
   const usable = families.filter((f) => f.ready && (form.mode !== 'edit' || f.edit))
   const fam = families.find((f) => f.id === form.family && f.ready) || null
-  // ChatGPT Images (through Codex): no checkpoint, LoRAs, steps, CFG, size or seed
-  const codex = fam?.engine === 'codex'
+  // fal.ai's picture models (fal.js): paid per picture on the person's fal key, agreed before each set
+  const fal = fam?.engine === 'fal'
+  // ChatGPT Images (through Codex) and fal's models: no checkpoint, LoRAs, steps, CFG, size or seed
+  const codex = fam?.engine === 'codex' || fal
+  const falUsd = fal ? Math.round((fam.price + (form.mode === 'edit' ? (fam.editPerRef || 0) * form.refs.length : 0)) * Math.max(1, form.count) * 100) / 100 : 0
+  const falWords = fal ? `${fam.about ? 'about ' : ''}$${falUsd.toFixed(2)}` : ''
   // a LoRA sent from the LoRAs page: switch to its model and put it in the tray
   useEffect(() => {
     if (!incomingLora || !status) return
@@ -281,9 +286,25 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
   }, [])
 
   async function make() {
+    let spend = null
+    if (fal) {
+      const yes = await ask({
+        kicker: 'Paid pictures',
+        title: `Spend ${falWords} on fal.ai?`,
+        message: `${form.count} ${fam.label} picture${form.count > 1 ? 's' : ''}, on your fal.ai key at fal’s published price${fam.about ? ' (fal bills this one by tokens, so it’s about this)' : ''}. A picture that fails isn’t made again by itself.`,
+        details: [
+          [fam.label, `$${fam.price.toFixed(3)} a picture${form.mode === 'edit' && fam.editPerRef ? ` + $${fam.editPerRef.toFixed(3)} a reference` : ''}`],
+          ['Total', falWords],
+          ['Your balance', 'see fal.ai → Billing']
+        ],
+        confirm: `Make ${form.count > 1 ? 'them' : 'it'} · ${falWords}`
+      })
+      if (!yes) return
+      spend = { approvedUsd: falUsd, provider: 'fal' }
+    }
     setBusy(true)
     try {
-      const rec = await I().create({ ...form, seed: form.seed === '' ? null : Number(form.seed), steps: form.steps === '' ? null : Number(form.steps), cfg: form.cfg === '' ? null : Number(form.cfg) })
+      const rec = await I().create({ ...form, ...(spend ? { spend } : {}), seed: form.seed === '' ? null : Number(form.seed), steps: form.steps === '' ? null : Number(form.steps), cfg: form.cfg === '' ? null : Number(form.cfg) })
       setSets((all) => [rec, ...all])
       // the render pop-up and the ready drop (RenderHub.jsx); and the new set, in view and lit, where it's being made
       startRender({ kind: 'image', set: rec, name: rec.name })
@@ -317,7 +338,7 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
   const editMode = form.mode === 'edit'
   const blocked = !fam || !form.model || (editMode && !form.refs.length)
   const n = editMode ? { model: 2, refs: 3, prompt: 4, shape: 5 } : { model: 2, prompt: 3, shape: 4 }
-  const makeLabel = busy ? 'Starting…' : editMode ? `Edit${form.count > 1 ? ` · ${form.count} versions` : ''}` : `Make ${form.count} picture${form.count > 1 ? 's' : ''}`
+  const makeLabel = (busy ? 'Starting…' : editMode ? `Edit${form.count > 1 ? ` · ${form.count} versions` : ''}` : `Make ${form.count} picture${form.count > 1 ? 's' : ''}`) + (fal && !busy ? ` · ${falWords}` : '')
   const canMake = !(busy || blocked || !form.prompt.trim())
   const toolsMode = form.mode === 'tools'
   const modeStep = (
@@ -362,7 +383,7 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
           {modeStep}
 
           <section className="create-step">
-            <StepHead n={n.model} title="The model" sub={editMode ? 'Only models that can edit are on.' : 'Your image models in ComfyUI, and ChatGPT on your own ChatGPT plan. Each has its own look.'} />
+            <StepHead n={n.model} title="The model" sub={editMode ? 'Only models that can edit are on.' : 'Your image models in ComfyUI, ChatGPT on your own ChatGPT plan, and fal.ai’s models on your fal.ai key. Each has its own look.'} />
             <div className="family-cards" role="radiogroup" aria-label="Model family">
               {families.map((f) => {
                 // a family that isn't set up stays clickable and opens what it needs; edit mode still rules out the ones
@@ -387,7 +408,14 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
             </div>
             {setupFam &&
               families.some((f) => f.id === setupFam && !f.ready) &&
-              (families.find((f) => f.id === setupFam).engine === 'codex' ? (
+              (families.find((f) => f.id === setupFam).engine === 'fal' ? (
+                <div className="family-setup small">
+                  <p>{families.find((f) => f.id === setupFam).label} runs on your own fal.ai key, paid per picture at fal’s price. Add the key once in Settings → Providers.</p>
+                  <button className="btn btn-small btn-primary" onClick={() => openProviders(go, 'fal')}>
+                    Add fal.ai
+                  </button>
+                </div>
+              ) : families.find((f) => f.id === setupFam).engine === 'codex' ? (
                 <CodexSetup f={families.find((f) => f.id === setupFam)} onReady={loadStatus} />
               ) : (
                 <FamilySetup key={setupFam} f={families.find((f) => f.id === setupFam)} remote={status?.remote} notify={notify} go={go} onReady={loadStatus} />
@@ -528,7 +556,7 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
           </section>
 
           <section className="create-step">
-            <StepHead n={n.shape} title={codex ? 'Shape and how many' : 'Shape and size'} sub={editMode ? 'An edit keeps the picture’s own shape.' : codex ? 'The shape and how many to make. ChatGPT picks the size (about 1.6 MP).' : 'The shape, how big, and how many to make at once.'} />
+            <StepHead n={n.shape} title={codex ? 'Shape and how many' : 'Shape and size'} sub={editMode ? 'An edit keeps the picture’s own shape.' : fal ? `The shape and how many to make. ${fam.label} picks the size.` : codex ? 'The shape and how many to make. ChatGPT picks the size (about 1.6 MP).' : 'The shape, how big, and how many to make at once.'} />
             {!editMode && <AspectTiles aspects={ASPECTS} value={form.aspect} onChange={(aspect) => set({ aspect })} />}
             <div className="create-grid">
               {!codex && (
@@ -568,7 +596,7 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
           <dl className="shot-facts">
             <div>
               <dt>Model</dt>
-              <dd>{fam ? (codex ? `${fam.label} · your ChatGPT plan` : `${fam.label} · ${shortName(form.model)}`) : status ? 'None ready' : 'Checking…'}</dd>
+              <dd>{fam ? (fal ? `${fam.label} · your fal.ai key` : codex ? `${fam.label} · your ChatGPT plan` : `${fam.label} · ${shortName(form.model)}`) : status ? 'None ready' : 'Checking…'}</dd>
             </div>
             {form.loras.length > 0 && (
               <div>
@@ -584,12 +612,12 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
             )}
             <div>
               <dt>Size</dt>
-              <dd>{codex ? (editMode ? 'ChatGPT picks it' : `${form.aspect}, about 1.6 MP`) : editMode ? `about ${form.megapixels} MP, its own shape` : `${w} × ${h}`}</dd>
+              <dd>{fal ? (editMode ? 'its own shape' : form.aspect) : codex ? (editMode ? 'ChatGPT picks it' : `${form.aspect}, about 1.6 MP`) : editMode ? `about ${form.megapixels} MP, its own shape` : `${w} × ${h}`}</dd>
             </div>
             <div>
               <dt>Makes</dt>
               <dd>
-                {codex ? `${form.count} · about half a minute each` : `${form.count} · seed ${form.seed === '' ? 'random' : form.seed}`}
+                {fal ? `${form.count} · ${falWords}` : codex ? `${form.count} · about half a minute each` : `${form.count} · seed ${form.seed === '' ? 'random' : form.seed}`}
               </dd>
             </div>
           </dl>
@@ -615,7 +643,7 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
                     {s.name}
                   </span>
                   <span className="mono small dim">
-                    {s.mode === 'frame' ? 'Last frame of a video' : s.mode === 'tool' ? `${s.familyLabel} · tool` : `${s.familyLabel} · ${s.mode === 'edit' ? 'edit' : 'generate'}${s.engine === 'codex' ? '' : ` · seed ${s.seed}`}`}
+                    {s.mode === 'frame' ? 'Last frame of a video' : s.mode === 'tool' ? `${s.familyLabel} · tool` : `${s.familyLabel} · ${s.mode === 'edit' ? 'edit' : 'generate'}${s.engine === 'codex' ? '' : s.engine === 'fal' ? (s.cost?.usd != null ? ` · ${s.cost.about ? 'about ' : ''}$${s.cost.usd.toFixed(2)}` : '') : ` · seed ${s.seed}`}`}
                   </span>
                   <button className="link-btn small" onClick={() => remove(s)}>
                     Delete
@@ -635,7 +663,7 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
                   </>
                 ) : (
                   <div className="char-pending mono small dim">
-                    {s.status === 'error' ? s.error : s.status === 'running' && s.engine === 'codex' ? `ChatGPT is making ${s.count > 1 ? `them · ${s.progress?.value || 0} of ${s.count} done` : 'it'}… (about half a minute each)` : s.status === 'running' ? `Making it${s.progress?.max ? ` · ${Math.round((100 * s.progress.value) / s.progress.max)}%` : '…'}` : s.status === 'cancelled' ? 'Stopped' : `Queued${s.queuePosition ? ` · ${s.queuePosition}` : ''}`}
+                    {s.status === 'error' ? s.error : s.status === 'running' && s.engine === 'fal' ? `fal.ai is making ${s.count > 1 ? `them · ${s.progress?.value || 0} of ${s.count} done` : 'it'}…` : s.status === 'running' && s.engine === 'codex' ? `ChatGPT is making ${s.count > 1 ? `them · ${s.progress?.value || 0} of ${s.count} done` : 'it'}… (about half a minute each)` : s.status === 'running' ? `Making it${s.progress?.max ? ` · ${Math.round((100 * s.progress.value) / s.progress.max)}%` : '…'}` : s.status === 'cancelled' ? 'Stopped' : `Queued${s.queuePosition ? ` · ${s.queuePosition}` : ''}`}
                   </div>
                 )}
               </div>
@@ -649,7 +677,7 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
       <section className="go-dock create-dock">
         <div className="go-info">
           <span className="mono">{fam ? `${form.count} picture${form.count > 1 ? 's' : ''} · ${codex ? (editMode ? "the picture's shape" : form.aspect) : editMode ? `about ${form.megapixels} MP, the picture's shape` : `${w} × ${h}`} · ${fam.label}` : status ? 'No image model is ready' : 'Checking your image models…'}</span>
-          {fam && <span className="mono dim">{codex ? 'on your ChatGPT plan' : shortName(form.model)}{form.loras.length ? ` · ${form.loras.length} LoRA${form.loras.length > 1 ? 's' : ''}` : ''}</span>}
+          {fam && <span className="mono dim">{fal ? `on your fal.ai key · ${falWords}` : codex ? 'on your ChatGPT plan' : shortName(form.model)}{form.loras.length ? ` · ${form.loras.length} LoRA${form.loras.length > 1 ? 's' : ''}` : ''}</span>}
         </div>
         <button className="btn btn-primary" disabled={!canMake} onClick={make}>
           {makeLabel}
@@ -727,7 +755,7 @@ function ImageViewer({ set, index, onIndex, onClose, onEdit, onFix, onShot, onEd
           {/* the model's file name has no spaces: it breaks anywhere, the rest only between parts (GitHub #51) */}
           <p className="mono small dim image-viewer-meta">
             <span>{set.familyLabel}</span>
-            {!(set.mode === 'tool' || set.mode === 'frame' || set.engine === 'codex') && (
+            {!(set.mode === 'tool' || set.mode === 'frame' || set.engine === 'codex' || set.engine === 'fal') && (
               <>
                 {' · '}
                 <span className="image-viewer-model">{shortName(set.model)}</span>

@@ -14,6 +14,10 @@ import { findBeats } from './reel.js'
 import { applyOps } from './timeline.js'
 import { resolveFrames } from './plan.js'
 import { handleOf } from './cast.js'
+import { NAMES, PAID, sceneCanUse, sceneVideo } from './filmmodels.js'
+import { noMusic } from './prompter.js'
+// Text cut to at most max characters at the end of a sentence (an outfit ended mid-word at a hard cut).
+const sentences = (t, max) => (t.length <= max ? t : (t.slice(0, max).match(/^[\s\S]*[.!?](?=\s|$)/)?.[0] || t.slice(0, max)).trim())
 
 export const MV_MAX = 15 // H3's longest shot, s
 export const MV_MIN = 2 // a shorter scene is merged into its neighbour
@@ -139,7 +143,9 @@ function mergeShort(scenes, max) {
 }
 
 // refs: ids of the music video's references (people, products, places, things) that appear in the scene
-export const blankScene = (s) => ({ id: s.id || newId(), start: s.start, end: s.end, part: s.part || '', prompt: s.prompt || '', cast: s.cast || null, sings: s.sings ?? true, media: s.media || [], refs: (s.refs || []).slice(0, MV_SCENE_REFS) })
+// video: the scene's own model ({ engine, payer, by }, filmmodels.js; none: MiniMax H3); promptFor: the model its prompt
+// was written for
+export const blankScene = (s) => ({ id: s.id || newId(), start: s.start, end: s.end, part: s.part || '', prompt: s.prompt || '', cast: s.cast || null, sings: s.sings ?? true, media: s.media || [], refs: (s.refs || []).slice(0, MV_SCENE_REFS), ...(s.video?.engine ? { video: s.video } : {}), ...(s.promptFor ? { promptFor: s.promptFor } : {}) })
 
 // Problems with a scene list, or [] when it's sound: covers 0..duration, no gaps, each MV_MIN..max seconds.
 export function scenesProblems(scenes, duration, max = MV_MAX) {
@@ -276,9 +282,12 @@ export function sceneBrief(mv, scene, index, characters = []) {
   const refs = sceneRefs(mv, scene)
   const what = { person: 'the person', product: 'the product', place: 'the place', thing: 'the' }
   if (refs.length) lines.push(`Also in it, each kept exactly as in its picture: ${refs.map((r) => `${what[r.kind] || 'the'} ${r.name}${r.description ? ` (${r.description})` : ''}`).join('; ')}. Show ${refs.length > 1 ? 'each of them' : 'it'} clearly${refs.some((r) => r.kind === 'product') ? ', a product with its label to the camera at least once' : ''}.`)
+  // what each person wears, the same in every scene (the real run's two scenes dressed Tess differently)
+  for (const c of who.inIt) if (String(c.outfit || '').trim()) lines.push(`${name(c)} wears ${String(c.outfit).trim().replace(/[.\s]+$/, '')}, exactly the same as in every other scene.`)
   if (who.singer) lines.push(`${name(who.singer)} sings the song's words in time with the music, mouth moving with the singing.${who.others.length ? ' Everyone else keeps their mouth closed and plays or moves to the music.' : ''}`)
   else lines.push('No one sings in this scene: every mouth stays closed. People play, dance or move to the music.')
   lines.push('No spoken lines and no subtitles or text on screen. Movement and cuts follow the music.')
+  lines.push('No background music of its own: the song is laid over the scene in the edit.')
   return lines.join('\n')
 }
 
@@ -287,8 +296,12 @@ export class MusicVideos {
   // studio: Studio (projects, jobs, generatePreviews, finishCandidate, characters); edits: Edits (ffmpeg, media,
   // create, write)
   // (studio may be a function returning the current Studio: the app makes a new one when it switches to the cloud)
-  constructor({ dataDir, studio, edits }) {
+  // queue: () => the queue (queue.js), for paid scenes (queuePaid lines them up; only the window OKs them)
+  // ask: (request) => the person's writer's JSON answer (filmcraft.js askWriter), for the outfits; null: not written
+  constructor({ dataDir, studio, edits, queue = () => null, ask = null }) {
+    this.ask = ask
     this.dir = path.join(dataDir, 'musicvideos')
+    this.queue = queue
     this.studioOf = typeof studio === 'function' ? studio : () => studio
     this.edits = edits
   }
@@ -307,15 +320,15 @@ export class MusicVideos {
       .map((f) => readJson(path.join(this.dir, f), null))
       .filter(Boolean)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .map((m) => ({ id: m.id, name: m.name, song: m.song?.name || null, seconds: m.song?.duration || 0, scenes: m.scenes.length, updatedAt: m.updatedAt }))
+      .map((m) => ({ id: m.id, kind: 'mv', name: m.name, idea: m.idea || '', aspect: m.aspect, song: m.song?.name || null, seconds: m.song?.duration || 0, scenes: m.scenes.length, cover: m.cover && fs.existsSync(m.cover) ? m.cover : null, coverPicked: !!(m.cover && fs.existsSync(m.cover)), updatedAt: m.updatedAt }))
   }
   get(id) {
     const m = readJson(this.file(id), null)
     if (!m) throw new Error(`No music video ${id}`)
     return m
   }
-  write(m) {
-    m.updatedAt = now()
+  write(m, { keep = false } = {}) {
+    if (!keep || !m.updatedAt) m.updatedAt = now()
     writeJson(this.file(m.id), m)
     return m
   }
@@ -352,13 +365,19 @@ export class MusicVideos {
     if ('idea' in patch) m.idea = String(patch.idea || '')
     if ('aspect' in patch && MV_ASPECTS.includes(patch.aspect)) m.aspect = patch.aspect
     if ('cast' in patch) m.cast = cleanCast(patch.cast)
+    // the cover the person picked (Projects' Continue posters), or null for none
+    if ('cover' in patch) {
+      if (patch.cover != null && (!/\.(png|jpe?g|webp)$/i.test(String(patch.cover)) || !fs.existsSync(patch.cover))) throw new Error('Pick a picture (PNG, JPG or WebP) on this PC.')
+      m.cover = patch.cover || null
+    }
     if ('scenes' in patch) {
       const scenes = (patch.scenes || []).map((s) => blankScene({ ...s, start: round3(Number(s.start)), end: round3(Number(s.end)) }))
       const problems = scenesProblems(scenes, m.song.duration)
       if (problems.length) throw new Error(problems.join(' '))
       m.scenes = scenes
     }
-    return this.write(m)
+    // a new cover alone doesn't move the video up the Continue row
+    return this.write(m, { keep: Object.keys(patch).length > 0 && Object.keys(patch).every((k) => k === 'cover') })
   }
 
   // A scene edit by name: split (at a time, or the bar nearest the middle), merge, move (the cut after scene i by
@@ -373,7 +392,18 @@ export class MusicVideos {
     else if (op === 'set') {
       if (!m.scenes[i]) throw new Error(`No scene ${i + 1}.`)
       if ('refs' in fields) fields.refs = [...new Set(fields.refs || [])].filter((r) => (m.refs || []).some((x) => x.id === r))
-      const allowed = ['prompt', 'cast', 'sings', 'media', 'refs']
+      // "Filmed with": a model the scene can use (filmmodels.js), or null for MiniMax H3; a pick it can't use says why
+      if ('video' in fields) {
+        const want = fields.video
+        if (!want?.engine || want.engine === 'h3' && !want.by) fields.video = want?.engine === 'h3' ? { engine: 'h3', payer: null, by: 'person' } : null
+        else {
+          const ok = sceneCanUse(m.scenes[i], want.engine, want.payer || null)
+          if (!ok.ok) throw new Error(ok.why)
+          fields.video = { engine: want.engine, payer: PAID.includes(want.engine) ? want.payer || null : null, by: want.by === 'suggestion' ? 'suggestion' : 'person' }
+        }
+        if (!fields.video) delete m.scenes[i].video
+      }
+      const allowed = ['prompt', 'cast', 'sings', 'media', 'refs', 'video']
       m.scenes[i] = blankScene({ ...m.scenes[i], ...Object.fromEntries(allowed.filter((k) => k in fields).map((k) => [k, fields[k]])) })
     } else throw new Error('op must be split, merge, move, cut or set.')
     return this.write(m)
@@ -459,6 +489,7 @@ export class MusicVideos {
     const scene = m.scenes[i]
     if (!scene) throw new Error(`No scene ${i + 1}.`)
     if (!scene.prompt.trim()) throw new Error(`Scene ${i + 1} has no prompt yet. Write one, or press Write.`)
+    if (PAID.includes(scene.video?.engine)) throw new Error(`Scene ${i + 1} is picked for ${NAMES[scene.video.engine]}, a paid model: film it from the IV Studio window, which shows its price and asks for an OK first.`)
     if (!m.projectId) m.projectId = this.studio.createProject(`${m.name} (music video)`, null, null, 'musicvideo').id
     const who = sceneWho(m, scene)
     const voiceLine = await this.sceneAudio(m, scene)
@@ -467,7 +498,7 @@ export class MusicVideos {
     const refs = sceneRefs(m, scene).filter((r) => r.picture && fs.existsSync(r.picture))
     const request = {
       projectId: m.projectId,
-      prompt: withRefMentions(scene.prompt, refs),
+      prompt: noMusic(withRefMentions(scene.prompt, refs)),
       ...(refs.length ? { members: refs.map((r) => ({ handle: r.handle, kind: r.kind, id: `mv:${r.id}`, name: r.name, picture: r.picture, description: r.description || '' })) } : {}),
       character: who.lead?.character || 'none',
       ...(who.others.length ? { with: who.others.map((c) => c.character) } : {}),
@@ -497,9 +528,126 @@ export class MusicVideos {
       if (!s.prompt.trim()) skipped.push({ index: i, why: 'no prompt' })
       else if (s.state.fresh) skipped.push({ index: i, why: 'already finished' })
       else if (s.state.busy) skipped.push({ index: i, why: 'rendering' })
+      else if (PAID.includes(s.video?.engine)) skipped.push({ index: i, why: 'a paid model: it films through the queue, with an OK on its price' })
       else started.push({ index: i, jobId: (await this.hunt(id, i, opts)).id })
     }
     return { started, skipped }
+  }
+
+  // ---------- paid scenes through the queue (builders plan B3) ----------
+  // What a paid scene sends: Create's request for MAGI-2 or Seedance 2.5 on its payer, with its prompt written for
+  // that model, its first picture as the first frame (else words), its lead character, and one take (final as it is).
+  // The song isn't sent: the edit lays it over the take (whether a paid model can lip-sync to it is untested).
+  paidRequest(m, scene, i) {
+    const v = sceneVideo(scene)
+    const ok = sceneCanUse(scene, v.engine, v.payer)
+    if (!ok.ok) throw new Error(ok.why)
+    if (!v.payer) throw new Error(`Pick how ${NAMES[v.engine]} is paid for first (Comfy credits or your Higgsfield plan).`)
+    if (!scene.prompt.trim()) throw new Error(`Scene ${i + 1} has no prompt yet. Write one, or press Write.`)
+    if ((scene.promptFor || 'h3') !== v.engine) throw new Error(`Its prompt was written for ${NAMES[scene.promptFor || 'h3']}: write it again for ${NAMES[v.engine]} first.`)
+    const who = sceneWho(m, scene)
+    const picture = (scene.media || []).find((x) => x.kind === 'picture' && x.file && fs.existsSync(x.file))
+    return {
+      ...(m.projectId ? { projectId: m.projectId } : { projectName: `${m.name} (music video)` }),
+      engine: v.engine,
+      payer: v.payer,
+      mode: picture ? 'frames' : 'text',
+      prompt: scene.prompt,
+      media: picture ? [{ kind: 'picture', file: picture.file }] : [],
+      character: who.lead?.character || 'none',
+      seconds: Math.min(30, Math.max(4, Math.ceil(round3(scene.end - scene.start)))),
+      aspect: m.aspect,
+      previews: 1,
+      // Seedance at 720p: a final as it is (its 480p Draft needs a paid finish, and the plan makes 720p or 1080p)
+      ...(v.engine === 'seedance' ? { tier: '720p' } : {})
+    }
+  }
+  // Paid scenes, each priced and put in the queue, waiting for the window's OK. Nothing is sent or spent here.
+  // only: those scene indexes; else every paid scene with a prompt that isn't finished, filming or queued.
+  // Returns { items, held: [{ index, label, why }] }.
+  async queuePaid(id, { only = null } = {}) {
+    const queue = this.queue()
+    if (!queue) throw new Error('The queue isn’t running, so paid scenes can’t be lined up.')
+    const v = await this.refresh(id)
+    const out = { items: [], held: [] }
+    for (const [i, s] of v.scenes.entries()) {
+      if (only ? !only.includes(i) : !PAID.includes(sceneVideo(s).engine) || !s.prompt.trim() || s.state.fresh) continue
+      const label = `${v.name} · Scene ${i + 1}`
+      if (s.state.queued) {
+        out.held.push({ index: i, label, why: 'It is in the queue already.' })
+        continue
+      }
+      if (s.state.busy) {
+        out.held.push({ index: i, label, why: 'It is being filmed.' })
+        continue
+      }
+      try {
+        if (!PAID.includes(sceneVideo(s).engine)) throw new Error('It is picked for MiniMax H3: Hunt films it on this PC.')
+        const m = this.get(id)
+        const scene = m.scenes[i]
+        const input = this.paidRequest(m, scene, i)
+        const price = await this.studio.priceRender(input)
+        const item = queue.add(input, { price, label })
+        const fresh = this.get(id)
+        fresh.sceneJobs[scene.id] = { previews: null, finish: null, queued: item.id, key: sceneKey(fresh, scene) }
+        this.write(fresh)
+        out.items.push(item)
+      } catch (err) {
+        out.held.push({ index: i, label, why: err.message })
+      }
+    }
+    return out
+  }
+  queuedItem(rec) {
+    if (!rec?.queued) return null
+    try {
+      return this.queue()?.get(rec.queued) || null
+    } catch {
+      return null
+    }
+  }
+  // Where each queued scene's run went: a started run becomes the scene's previews (and the music video's project its
+  // project); one taken off the queue frees the scene. Then a paid scene's one take is recorded as its final (a MAGI-2
+  // or Seedance take is final as it is), free.
+  async settleQueued(id) {
+    const m = this.get(id)
+    if (!this.queue()) return
+    let changed = false
+    for (const [sid, rec] of Object.entries(m.sceneJobs || {})) {
+      if (!rec?.queued) continue
+      const it = this.queuedItem(rec)
+      if (!it) delete m.sceneJobs[sid], (changed = true)
+      else if (['sent', 'done'].includes(it.status) && it.jobId) {
+        rec.previews = it.jobId
+        delete rec.queued
+        if (!m.jobs.includes(it.jobId)) m.jobs.push(it.jobId)
+        if (!m.projectId && it.projectId) m.projectId = it.projectId
+        changed = true
+      }
+    }
+    if (changed) this.write(m)
+  }
+  async paidFinals(id) {
+    const m = this.get(id)
+    let changed = false
+    for (const scene of m.scenes) {
+      const rec = m.sceneJobs[scene.id]
+      if (!rec?.previews || rec.finish) continue
+      let j
+      try {
+        j = this.studio.getJob(rec.previews, { refresh: false })
+      } catch {
+        continue
+      }
+      const takes = (j.outputs || []).filter((o) => o.kind === 'preview')
+      if (j.status !== 'success' || !PAID.includes(j.plan?.engine) || takes.length !== 1) continue
+      const f = await this.studio.finishCandidate({ jobId: j.id, candidate: Number(takes[0].candidate) || 1, way: 'take' }).catch(() => null)
+      if (!f) continue
+      rec.finish = f.id
+      m.jobs.push(f.id)
+      changed = true
+    }
+    if (changed) this.write(m)
   }
 
   // Finish scene i's picked take (candidate), keeping its stretch of the song as the sound.
@@ -508,7 +656,12 @@ export class MusicVideos {
     const scene = m.scenes[i]
     const rec = scene && m.sceneJobs[scene.id]
     if (!rec?.previews) throw new Error(`Hunt scene ${i + 1} first.`)
-    const j = await this.studio.finishCandidate({ jobId: rec.previews, candidate: Number(candidate), audio: 'voice', ...(speed ? { speed } : {}) })
+    let paid = false
+    try {
+      paid = PAID.includes(this.studio.getJob(rec.previews, { refresh: false }).plan?.engine)
+    } catch {}
+    // a MAGI-2 or Seedance take is final as it is: picking it records it, free and at once
+    const j = paid ? await this.studio.finishCandidate({ jobId: rec.previews, candidate: Number(candidate), way: 'take' }) : await this.studio.finishCandidate({ jobId: rec.previews, candidate: Number(candidate), audio: 'voice', ...(speed ? { speed } : {}) })
     rec.finish = j.id
     rec.key = sceneKey(m, scene)
     m.jobs.push(j.id)
@@ -516,20 +669,53 @@ export class MusicVideos {
     return j
   }
 
+  // What everyone in the video wears, written once by the person's writer for each cast member who has no outfit
+  // yet (redo: all of them), so every scene dresses them the same. Returns the number written.
+  async writeOutfits(id, { redo = false } = {}) {
+    if (!this.ask) return 0
+    const m = this.get(id)
+    const chars = this.studio.characters()
+    const cast = (m.cast || []).map((c, i) => ({ ...c, i })).filter((c) => c.character && c.character !== 'none')
+    const want = cast.filter((c) => redo || !String(c.outfit || '').trim())
+    if (!want.length) return 0
+    const name = (c) => chars.find((x) => x.id === c.character)?.name || c.character
+    const out = await this.ask({
+      system: 'You are the costume designer of a music video. Dress each person once, for the whole video: one outfit each, in plain words (the garments, their colours and materials, shoes), that suits the idea and the song. Answer with JSON only.',
+      user: `The idea: ${m.idea || m.name}\nThe song: ${m.song?.name || ''}${m.song?.bpm ? `, ${Math.round(m.song.bpm)} BPM` : ''}\nThe people:\n${want.map((c) => `- ${name(c)}${c.part ? ` (${c.part})` : ''}`).join('\n')}`,
+      schema: { type: 'object', properties: { outfits: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, outfit: { type: 'string' } }, required: ['name', 'outfit'] } } }, required: ['outfits'] },
+      temperature: 0.5
+    })
+    const fresh = this.get(id)
+    let n = 0
+    for (const c of want) {
+      const first = (s) => String(s || '').trim().split(/\s+/)[0].toLowerCase()
+      const o = (out?.outfits || []).find((x) => first(x.name) === first(name(c)))?.outfit
+      if (o?.trim() && fresh.cast[c.i]) (fresh.cast[c.i].outfit = sentences(o.trim(), 400)), n++
+    }
+    if (n) this.write(fresh)
+    return n
+  }
+
   // Writes the prompt of scene i (or every scene without one: `only` indexes) with write(request) -> prompt text,
   // the writer chosen in Settings. The brief: sceneBrief; what's already in the scene's prompt is kept as the idea.
   async writePrompts(id, { only = null, overwrite = false } = {}, write) {
+    // the crew dresses everyone once first, so every scene's prompt says the same clothes
+    await this.writeOutfits(id).catch(() => null)
     const m = this.get(id)
     const chars = this.studio.characters()
     const written = []
     for (const [i, scene] of m.scenes.entries()) {
       if (only ? !only.includes(i) : scene.prompt.trim() && !overwrite) continue
       const who = sceneWho(m, scene)
-      const prompt = await write({ idea: sceneBrief(m, scene, i, chars), mode: 'text', seconds: Math.min(MV_MAX, round3(scene.end - scene.start)), aspect: m.aspect, character: who.lead?.character || 'none', ...(who.others.length ? { with: who.others.map((c) => c.character) } : {}) })
+      // each scene's prompt is written for its own model (Matthew: each model gets its own prompts); MiniMax H3 by default
+      const target = scene.video?.engine || 'h3'
+      const seconds = Math.min(MV_MAX, round3(scene.end - scene.start))
+      const prompt = await write({ idea: sceneBrief(m, scene, i, chars), mode: 'text', seconds: PAID.includes(target) ? Math.max(4, seconds) : seconds, aspect: m.aspect, character: who.lead?.character || 'none', ...(who.others.length ? { with: who.others.map((c) => c.character) } : {}), ...(target !== 'h3' ? { engine: target, ...(scene.video?.payer ? { payer: scene.video.payer } : {}) } : {}) })
       const fresh = this.get(id)
       const at = fresh.scenes.findIndex((s) => s.id === scene.id)
       if (at < 0) continue
-      fresh.scenes[at].prompt = String(prompt || '').trim()
+      fresh.scenes[at].prompt = target === 'h3' ? noMusic(String(prompt || '').trim()) : String(prompt || '').trim()
+      fresh.scenes[at].promptFor = target
       this.write(fresh)
       written.push(i)
     }
@@ -556,19 +742,25 @@ export class MusicVideos {
       const keyNow = sceneKey(m, s)
       const fresh = !!(clip && rec.key === keyNow)
       const busy = (previews && !done(previews)) || (finish && !done(finish))
-      return { ...s, seconds: round3(s.end - s.start), state: { previews, finish, clip, fresh, changed: !!rec.key && rec.key !== keyNow, busy: !!busy } }
+      // a paid scene waiting in the queue (for its OK, or its turn), or one that didn't run from there
+      const it = !previews ? this.queuedItem(rec) : null
+      const queued = it && !['failed', 'unsure', 'sent', 'done'].includes(it.status) ? { status: it.status, why: it.status === 'needs_ok' ? (it.error ? `Needs your OK again: ${it.error}` : 'Waiting for your OK') : it.status === 'sending' ? 'Starting…' : 'Waiting its turn' } : null
+      const queueError = it && ['failed', 'unsure'].includes(it.status) ? it.error || 'It didn’t run.' : null
+      return { ...s, seconds: round3(s.end - s.start), state: { previews, finish, clip, fresh, changed: !!rec.key && rec.key !== keyNow, busy: !!busy || !!queued, queued, queueError } }
     })
     return { ...m, scenes, finished: scenes.filter((s) => s.state.fresh).length }
   }
 
   // view after asking ComfyUI about any of the music video's jobs that haven't finished.
   async refresh(id) {
+    await this.settleQueued(id)
     for (const jid of this.get(id).jobs) {
       try {
         const j = this.studio.getJob(jid, { refresh: false })
         if (!['success', 'error', 'cancelled'].includes(j.status)) await this.studio.refreshJob(jid)
       } catch {}
     }
+    await this.paidFinals(id)
     return this.view(id)
   }
 
@@ -609,7 +801,7 @@ export function cleanCast(cast) {
   let sung = false
   return (Array.isArray(cast) ? cast : [])
     .slice(0, MV_CAST)
-    .map((c) => ({ character: String(c?.character || 'none'), part: String(c?.part || '').slice(0, 60), singer: !!c?.singer }))
+    .map((c) => ({ character: String(c?.character || 'none'), part: String(c?.part || '').slice(0, 60), singer: !!c?.singer, ...(String(c?.outfit || '').trim() ? { outfit: sentences(String(c.outfit).trim(), 400) } : {}) }))
     .map((c) => {
       const singer = c.singer && !sung && c.character !== 'none'
       if (singer) sung = true

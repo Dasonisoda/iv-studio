@@ -4,6 +4,8 @@ import { CreateMemory } from '../service/createmem'
 import { receiveStudio } from '../service/iv-workspace-import.js'
 import { isHarness } from '../service/harness.js'
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, safeStorage, screen, shell } from 'electron'
+import { Higgsfield, KEYS_PAGE as HIGGSFIELD_KEYS_PAGE, normalizeKey as normalizeHiggsfieldKey } from '../service/higgsfield.js'
+import { CLI_PAGE as HIGGSFIELD_CLI_PAGE, findHiggsfieldCli, HiggsfieldPlan } from '../service/higgsfieldcli.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -41,6 +43,7 @@ import { ComfyInstaller, checkFolder, latestAsset, pickBuild, suggestFolder } fr
 import { createHash, randomBytes } from 'node:crypto'
 import { Edits, FORMATS, LOUDNESS } from '../service/edits'
 import { EditGen } from '../service/editgen'
+import { frameOf } from '../service/covers.js'
 import { Productions } from '../service/productions'
 import { Reels } from '../service/reel'
 import { MusicVideos } from '../service/musicvideo'
@@ -51,6 +54,7 @@ import { Reframes } from '../service/reframe'
 import { offeredFx, CLIP_FX, FreefieldApps } from '../service/freefield'
 import { DEFAULT_TRACKS } from '../service/timeline'
 import { SCENE_KINDS, SIZZLE_FORMATS, Sizzles } from '../service/sizzle'
+import { captureSite } from '../service/sitecapture'
 import { initUpdater, updateState, MANUAL as UPDATE_MANUAL } from './updater'
 import { AppUpdate } from '../service/appupdate'
 import { MediaTools } from '../service/media'
@@ -58,6 +62,8 @@ import ffmpegStatic from 'ffmpeg-ffprobe-static'
 import { ModelInstaller, hfLoginFrom, setSavedHfToken } from '../service/models'
 import { CONTEXT_IR_PRICE, localChat, localWriterModel, normalizeOllamaUrl, ollamaExe, ollamaIsLocal, ollamaStatus, pullModel, setOllamaSource, unloadOllama } from '../service/prompter'
 import { normalizeApiBase, openaiStatus, parseHeaders, setLlmSource } from '../service/llm'
+import { checkOpenrouterKey, openrouterLlm, openrouterModels, OPENROUTER_KEYS_PAGE } from '../service/openrouter'
+import { Fal, FAL_KEYS_PAGE, normalizeFalKey } from '../service/fal'
 import { askWriter, loadSlate, lookbook, promptVariants, rewritePrompt, writerName } from '../service/filmcraft'
 import { Studio } from '../service/studio'
 import { cleanStretchFile, Ranker } from '../service/ranking'
@@ -89,6 +95,7 @@ import { afterPrompt, getBalance } from '../service/comfyaccount'
 import { budgetOf, readLedger, spentToday, startSpendDesk, todayLabel } from '../service/spending'
 import { listRecipes, removeRecipe } from '../service/recipes'
 import { Batches, batchReport, batchState } from '../service/batches'
+import { planLimit, Queue } from '../service/queue'
 import { makeDailies } from '../service/dailies'
 import { infoFor, priceGraph } from '../service/pricing'
 import { checkKey as checkComfyCloudKey, COMFY_CLOUD, summarise as summariseComfyCloud } from '../service/comfycloud'
@@ -139,6 +146,12 @@ function serveFile(req) {
 const BG = '#100c0e'
 // A copy started with its own user data (testing beside the installed app) says so everywhere.
 const TEST_COPY = !!process.env.IV_STUDIO_USER_DATA
+// A test copy never spends on the real Higgsfield API: it goes to a dead address unless IV_STUDIO_HIGGSFIELD_API
+// names one (a stand-in, or the real API for a run Matthew has agreed to pay for).
+if (TEST_COPY && !process.env.IV_STUDIO_HIGGSFIELD_API) process.env.IV_STUDIO_HIGGSFIELD_API = 'http://127.0.0.1:9'
+// Nor on the person's Higgsfield plan: their CLI's sign-in is real, so a test copy has no plan route unless
+// IV_STUDIO_HIGGSFIELD_CLI names one (a stand-in, or the real CLI for a run Matthew has agreed to).
+const higgsfieldCliExe = () => (TEST_COPY && !process.env.IV_STUDIO_HIGGSFIELD_CLI ? null : findHiggsfieldCli())
 // Where Claude Code and Codex are looked for, and where Install puts them: this account's home, or in a test copy a
 // throwaway one (IV_STUDIO_TEST_HOME). extra is what the installer and the agents get to point them there.
 function agentHome() {
@@ -295,6 +308,8 @@ const unseal = (enc) => {
 }
 // the OpenAI-compatible prompt writer (llm.js): its address and model, with the key and headers unsealed here
 const llmOf = (s) => {
+  // OpenRouter (Settings → Providers holds its key) writes through the same OpenAI-compatible code
+  if (s.promptEngine === 'openrouter') return openrouterLlm(s, unseal(s.openrouterKey))
   let headers = {}
   try {
     headers = parseHeaders(unseal(s.openaiHeaders) || '')
@@ -348,6 +363,15 @@ function makeStudio() {
   studio.beforeRender = () => (describer?.pause(), voices?.release())
   // Seedance and other partner nodes: the person's Comfy.org key, read when a render needs it (never sent to the window)
   studio.partnerKey = () => unseal(readSettings(BASE).comfyApiKey)
+  // MAGI-2 (magi.js): the person's Higgsfield API key, read only here when a render needs it (never sent to the window,
+  // and the MCP server has none, so a chat can't spend it)
+  studio.higgsfieldKey = () => unseal(readSettings(BASE).higgsfieldKey)
+  studio.falKey = () => unseal(readSettings(BASE).falKey)
+  // MAGI-2 on the person's Higgsfield plan: Higgsfield's own CLI, signed in with their account (higgsfieldcli.js)
+  studio.higgsfieldCli = () => {
+    const exe = higgsfieldCliExe()
+    return exe ? new HiggsfieldPlan(exe) : null
+  }
   // soft mouth on video references (softmouth.js), with Shinobi's Python and the face models
   studio.softMouth = (file) => (softMouth ? softMouth.make(file) : Promise.reject(new Error('Soft mouth isn’t ready yet.')))
   if (!installer?.running) installer = new ModelInstaller({ comfy: studio.comfy, manifest: studio.manifest, onUpdate: (u) => send('models:update', u) })
@@ -600,8 +624,8 @@ app.whenReady().then(() => {
   handle('app:info', () => ({ examplesDir, version: app.getVersion(), platform: process.platform, dataDir: DATA, dataSource: LOCATION.missing ? 'default' : LOCATION.source, portable: PORTABLE, mcp: mcpCommand(), testCopy: TEST_COPY, incognito: INCOGNITO, links }))
   // The window never sees the Comfy.org or Civitai key, only whether one is saved.
   const publicSettings = (s) => {
-    const { comfyApiKey, cloudToken, civitaiKey, runpodKey, runpodToken, comfyCloudKey: _ck, hfToken, openaiKey, openaiHeaders, ...rest } = s
-    return { ...rest, hasComfyKey: !!comfyApiKey, hasCloudToken: !!cloudToken, hasCivitaiKey: !!civitaiKey, hasRunpodKey: !!runpodKey, hasHfToken: !!hfToken, hasOpenaiKey: !!openaiKey, hasOpenaiHeaders: !!openaiHeaders }
+    const { comfyApiKey, cloudToken, civitaiKey, runpodKey, runpodToken, comfyCloudKey: _ck, hfToken, openaiKey, openaiHeaders, higgsfieldKey, openrouterKey, falKey, ...rest } = s
+    return { ...rest, hasOpenrouterKey: !!openrouterKey, hasFalKey: !!falKey, hasHiggsfieldKey: !!higgsfieldKey, hasComfyKey: !!comfyApiKey, hasCloudToken: !!cloudToken, hasCivitaiKey: !!civitaiKey, hasRunpodKey: !!runpodKey, hasHfToken: !!hfToken, hasOpenaiKey: !!openaiKey, hasOpenaiHeaders: !!openaiHeaders }
   }
   const comfyKey = () => unseal(readSettings(BASE).comfyApiKey)
   // Anonymous usage counting and the cloud beta signup (usage.js): both off until the person says yes. A test copy
@@ -689,6 +713,87 @@ app.whenReady().then(() => {
     }
     return publicSettings(writeSettings(patch, BASE))
   })
+  // Settings → Providers → Higgsfield API key: the key MAGI-2 runs on (open.higgsfield.ai → API keys). It's checked against Higgsfield
+  // first without spending anything: a refused key isn't saved; with no answer it's kept. '' removes it.
+  handle('settings:setHiggsfieldKey', async (key) => {
+    if (!String(key || '').trim()) return publicSettings(writeSettings({ higgsfieldKey: null }, BASE))
+    const k = normalizeHiggsfieldKey(key)
+    if (!keysSafe()) throw new Error(KEY_STORE_MISSING)
+    let checked = true
+    try {
+      await new Higgsfield(k).check()
+    } catch (e) {
+      if (e.code === 'bad_key') throw e
+      checked = false
+    }
+    return { ...publicSettings(writeSettings({ higgsfieldKey: seal(k) }, BASE)), higgsfieldChecked: checked }
+  })
+  handle('higgsfield:openKeys', () => shell.openExternal(HIGGSFIELD_KEYS_PAGE))
+  // Settings → Providers → OpenRouter: the key the OpenRouter prompt writer uses. Checked first without spending
+  // (GET /key): a refused key isn't saved; with no answer it's kept. '' removes it (and moves the writer off it).
+  handle('settings:setOpenrouterKey', async (key) => {
+    if (!String(key || '').trim()) {
+      const s = readSettings(BASE)
+      return publicSettings(writeSettings({ openrouterKey: null, ...(s.promptEngine === 'openrouter' ? { promptEngine: 'local' } : {}) }, BASE))
+    }
+    const k = String(key).trim()
+    if (!keysSafe()) throw new Error(KEY_STORE_MISSING)
+    let info = null
+    try {
+      info = await checkOpenrouterKey(k)
+    } catch (e) {
+      if (e.code === 'bad_key') throw e
+    }
+    return { ...publicSettings(writeSettings({ openrouterKey: seal(k) }, BASE)), openrouterChecked: !!info, openrouterInfo: info }
+  })
+  // the saved key's limit and usage, for its row in Providers (no spend)
+  handle('openrouter:account', async () => {
+    const k = unseal(readSettings(BASE).openrouterKey)
+    if (!k) return null
+    try {
+      return { ok: true, ...(await checkOpenrouterKey(k)) }
+    } catch (e) {
+      return { ok: false, problem: e.code, message: e.message }
+    }
+  })
+  handle('openrouter:models', () => openrouterModels())
+  handle('openrouter:openKeys', () => shell.openExternal(OPENROUTER_KEYS_PAGE))
+  // Settings → Providers → fal.ai: the key Seedance 2.5 and Create's fal pictures run on. Checked first without
+  // spending (fal's price list needs a key): a refused key isn't saved; with no answer it's kept. '' removes it.
+  handle('settings:setFalKey', async (key) => {
+    if (!String(key || '').trim()) return publicSettings(writeSettings({ falKey: null }, BASE))
+    const k = normalizeFalKey(key)
+    if (!keysSafe()) throw new Error(KEY_STORE_MISSING)
+    let checked = true
+    try {
+      await new Fal(k).check()
+    } catch (e) {
+      if (e.code === 'bad_key') throw e
+      checked = false
+    }
+    return { ...publicSettings(writeSettings({ falKey: seal(k) }, BASE)), falChecked: checked }
+  })
+  handle('fal:openKeys', () => shell.openExternal(FAL_KEYS_PAGE))
+  // The plan route: is Higgsfield's CLI here, signed in, and with how many credits (no email, no token to the window)
+  handle('higgsfield:plan', async () => {
+    const exe = higgsfieldCliExe()
+    if (!exe) return { installed: false, signedIn: false, testCopy: TEST_COPY }
+    try {
+      return { installed: true, ...(await new HiggsfieldPlan(exe).account()) }
+    } catch (e) {
+      return { installed: true, signedIn: false, problem: e.code || 'cli', message: e.message }
+    }
+  })
+  // Opens Higgsfield's browser sign-in, waits for it, then picks the person's own workspace
+  handle('higgsfield:planLogin', async () => {
+    const exe = higgsfieldCliExe()
+    if (!exe) throw Object.assign(new Error('Higgsfield’s CLI isn’t installed yet.'), { code: 'no_cli' })
+    const cli = new HiggsfieldPlan(exe)
+    await cli.login()
+    await cli.pickWorkspace().catch(() => null)
+    return cli.account()
+  })
+  handle('higgsfield:openCli', () => shell.openExternal(HIGGSFIELD_CLI_PAGE))
   handle('settings:setCivitaiKey', (key) => {
     const k = String(key || '').trim()
     if (k && !keysSafe()) throw new Error(KEY_STORE_MISSING)
@@ -1149,6 +1254,20 @@ app.whenReady().then(() => {
   handle('edits:list', () => edits.list())
   handle('edits:get', (id) => edits.get(id))
   handle('edits:create', (name) => edits.create(name))
+  // Edit's Continue row: a picked cover and the frames to pick from; Start new's "From your shots": each shot's
+  // newest finished take (else its newest take) end to end
+  handle('edits:setCover', (id, file) => edits.setCover(id, file))
+  handle('edits:coverChoices', (id) => edits.coverChoices(id))
+  handle('edits:fromShots', async (ids, name) => {
+    const items = []
+    for (const id of ids || []) {
+      const p = studio.getProject(id)
+      const outs = studio.listJobs(id).filter((j) => j.status === 'success').flatMap((j) => j.outputs || [])
+      const o = outs.filter((x) => x.kind === 'final').at(-1) || outs.filter((x) => x.kind === 'preview').at(-1)
+      if (o) items.push({ file: await localCopy(o), label: p.name })
+    }
+    return edits.fromFiles(name || 'Untitled edit', items)
+  })
   // An agent (the MCP server) can change edits and Settings -> Models too: an open edit reloads in the
   // window, and renders pick up the models. Saves from the window itself are not echoed back.
   const ownWrites = new Map() // edit id -> updatedAt of the window's last save
@@ -1229,11 +1348,18 @@ app.whenReady().then(() => {
   })
   handle('editgen:cancel', (id, genId) => editgen.cancel(id, genId))
   // ---------- Projects (a short film from script to rough cut) ----------
-  const productions = new Productions({ dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, previs: () => previs, catalog: () => catalog, edits, localCopy, onChange: (id) => send('productions:changed', { id }), model: () => readSettings(BASE).ollamaModel || undefined, writer: () => writerOf(toolSettings(readSettings(BASE), 'films')) })
+  // the queue (runQueue, made further down) for paid shots and scenes; null until it exists
+  const queueRef = { q: null }
+  const productions = new Productions({ queue: () => queueRef.q, reviewer: () => reviewer, dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, previs: () => previs, catalog: () => catalog, edits, localCopy, onChange: (id) => send('productions:changed', { id }), model: () => readSettings(BASE).ollamaModel || undefined, writer: () => writerOf(toolSettings(readSettings(BASE), 'films')), capture: (url, outDir) => captureSite({ url, browser: shinobi.browser(), outDir }), jobStarted: (j) => j?.id && pending.add(j.id) })
+  // a film whose director was on when the app closed carries on (agentic phase 3)
+  setTimeout(() => productions.resumeDirectors(), 15000)
   ivWorkspace = workspaceHost({appId:'studio',dataDir:DATA,disabled:INCOGNITO,receive:(h,w)=>receiveStudio(h,w,productions)})
   ivWorkspace.capture(pendingWorkspaceArgs);ivWorkspace.ready()
   handle('workspace:call',(method,args)=>{if(!Object.hasOwn(ivWorkspace.api,method))throw Error('Unknown workspace action.');return ivWorkspace.api[method](args||{})})
   handle('productions:list', () => productions.list())
+  // the cover the person picks for a film (Projects' Continue posters)
+  handle('productions:coverChoices', (id) => productions.coverChoices(id))
+  handle('productions:setCover', (id, file) => productions.setCover(id, file))
   handle('productions:get', (id) => productions.view(id))
   handle('productions:create', (opts) => productions.create(opts))
   handle('productions:update', (id, patch) => productions.update(id, patch))
@@ -1247,12 +1373,16 @@ app.whenReady().then(() => {
   handle('productions:breakDown', (id, opts) => productions.breakDown(id, opts))
   handle('productions:writePrompt', (id, sceneId, shotId) => productions.writeShotPrompt(id, sceneId, shotId))
   handle('productions:editShot', (id, sceneId, shotId, patch) => productions.editShot(id, sceneId, shotId, patch))
+  handle('productions:fromWebsite', (id, url) => productions.fromWebsite(id, url))
+  handle('productions:setVideos', (id, picks) => productions.setVideos(id, picks))
   handle('productions:speak', (id, shotId, opts) => productions.speak(id, shotId, opts))
   handle('productions:render', async (id, shotId, opts) => {
     const j = await productions.render(id, shotId, opts)
     pending.add(j.id)
     return j
   })
+  // Film it's paid shots, priced and lined up in the queue for the window's one confirm (nothing sent or spent here)
+  handle('productions:queuePaid', (id, opts) => productions.queuePaid(id, opts))
   handle('productions:renderScene', async (id, sceneId, opts) => {
     const jobs = await productions.renderScene(id, sceneId, opts)
     for (const j of jobs) pending.add(j.id)
@@ -1293,6 +1423,25 @@ app.whenReady().then(() => {
   handle('productions:continuity', (id, sceneId) => productions.checkContinuity(id, sceneId))
   // outfits (GitHub #37): the writer as costume designer, and shots written before an outfit changed written again
   handle('productions:writeOutfits', (id, opts) => productions.writeOutfits(id, opts))
+  // the crew (agentic phase 1): the look book (places, props, outfits) and the take reviewer on one shot
+  handle('productions:lookBook', async (id, opts) => {
+    await voices.release()
+    return productions.lookBook(id, opts)
+  })
+  handle('productions:review', (id, shotId) => productions.reviewShot(id, shotId, { force: true }))
+  // the editor (agentic phase 2): cuts, exports, watches its own cut and fixes it (the writer may be a local model
+  // on the GPU, so the voice engine lets go first)
+  // the director (agentic phase 3): runs the crew in order; paid shots only go to the queue for the person's OK
+  handle('productions:direct', (id) => productions.direct(id))
+  handle('productions:stopDirecting', (id) => productions.stopDirecting(id))
+  handle('productions:ask', async (id, msg) => {
+    await voices.release()
+    return productions.ask(id, msg)
+  })
+  handle('productions:editCut', async (id) => {
+    await voices.release()
+    return productions.editCut(id)
+  })
   // GitHub #35: a film shot's Film it request, for Create to open (its line said first, so the voice engine runs)
   handle('productions:createRequest', (id, shotId, opts) => productions.createRequest(id, shotId, opts))
   handle('productions:rewriteOutfitShots', (id) => productions.rewriteOutfitShots(id))
@@ -1952,7 +2101,7 @@ app.whenReady().then(() => {
   })
   handle('prompts:status', async () => ({
     ...(await ollamaStatus()),
-    openai: readSettings(BASE).promptEngine === 'openai' ? { ...(await openaiStatus({ ...llmOf(readSettings(BASE)), provider: 'openai' })), model: readSettings(BASE).openaiModel || '', vision: !!readSettings(BASE).openaiVision } : null,
+    openai: ['openai', 'openrouter'].includes(readSettings(BASE).promptEngine) ? { ...(await openaiStatus({ ...llmOf(readSettings(BASE)), provider: 'openai' })), model: llmOf(readSettings(BASE)).model || '', vision: !!llmOf(readSettings(BASE)).vision } : null,
     engine: readSettings(BASE).promptEngine, model: readSettings(BASE).ollamaModel, hasComfyKey: !!readSettings(BASE).comfyApiKey, contextIrPrice: CONTEXT_IR_PRICE, harnesses: agentsStatus() }))
   handle('prompts:write', (request) => {
     const s = readSettings(BASE)
@@ -2962,7 +3111,9 @@ app.whenReady().then(() => {
       const previews = jobs.flatMap((j) => j.outputs.filter((o) => o.kind === 'preview'))
       // the latest run's request, for Shots' filters (kind of shot, who's in it, its shape)
       const req = [...jobs].reverse().find((j) => j.plan?.request)?.plan.request || {}
-      return { ...p, jobCount: jobs.length, cover: (finals.at(-1) || previews.at(-1))?.url || null, finals: finals.length, running: jobs.some((j) => !['success', 'error', 'cancelled'].includes(j.status)), mode: req.mode || null, character: req.character || 'none', aspect: req.aspect || null }
+      // coverPicture: the cover the person picked (Shots' Continue row); cover is the newest take, the automatic one
+      const picked = p.cover && fs.existsSync(p.cover) ? p.cover : null
+      return { ...p, jobCount: jobs.length, cover: (finals.at(-1) || previews.at(-1))?.url || null, coverPicture: picked, coverPicked: !!picked, finals: finals.length, previews: previews.length, running: jobs.some((j) => !['success', 'error', 'cancelled'].includes(j.status)), mode: req.mode || null, character: req.character || 'none', aspect: req.aspect || null }
     })
   )
   handle('sequences:list', () => studio.listSequences())
@@ -2984,7 +3135,7 @@ app.whenReady().then(() => {
   handle('sequences:linkRun', (id, opts) => studio.linkShotRun(id, opts))
   // Music video: a song cut into scenes on its bars, each an H3 shot on its own stretch of the song, laid over the
   // song as an edit (Workflows → Music video; src/service/musicvideo.js)
-  const musicVideos = new MusicVideos({ dataDir: DATA, studio: () => studio, edits })
+  const musicVideos = new MusicVideos({ dataDir: DATA, studio: () => studio, edits, queue: () => queueRef.q, ask: async (req) => askWriter(writerNow(), { ...req, cpu: await busyGpu() }) })
   const mvWriter = (request) => {
     // Music video's own writer (its menu), else Settings → Prompt writer's
     const w = writerFor(toolSettings(readSettings(BASE), 'musicvideo'), request)
@@ -3004,6 +3155,7 @@ app.whenReady().then(() => {
     return r
   })
   handle('mv:finish', (id, index, opts) => track(musicVideos.finish(id, index, opts)))
+  handle('mv:queuePaid', (id, opts) => musicVideos.queuePaid(id, opts))
   handle('mv:write', (id, opts) => musicVideos.writePrompts(id, opts, mvWriter))
   handle('mv:assemble', (id, opts) => musicVideos.assemble(id, opts))
   handle('mv:addRef', (id, ref) => (musicVideos.addRef(id, ref), musicVideos.view(id)))
@@ -3052,6 +3204,26 @@ app.whenReady().then(() => {
   handle('ac:delete', (id) => animalCams.delete(id))
   handle('projects:get', (id) => ({ project: studio.getProject(id), jobs: studio.listJobs(id) }))
   handle('projects:rename', (id, name) => studio.renameProject(id, name))
+  // a shot's cover (Shots' Continue row): a frame from the middle of each of its takes and finals, newest first
+  handle('projects:setCover', (id, file) => studio.setProjectCover(id, file))
+  handle('projects:coverChoices', async (id) => {
+    const out = []
+    const jobs = studio.listJobs(id).filter((j) => j.status === 'success').reverse()
+    for (const [k, j] of jobs.entries()) {
+      for (const o of (j.outputs || []).filter((x) => ['preview', 'final'].includes(x.kind))) {
+        if (out.length >= 16) break
+        try {
+          const file = await localCopy(o)
+          const len = (await edits.probe(file).catch(() => null))?.duration || 4
+          const frame = await frameOf((args) => edits.run(args), file, len / 2, path.join(DATA, 'covers', 'shots', id))
+          out.push({ file: frame, label: `${o.kind === 'final' ? 'Finished' : `Take ${o.candidate}`}${jobs.length > 1 ? ` · run ${jobs.length - k}` : ''}`, kind: 'frame' })
+        } catch {
+          // a take that can't be read gives no frame
+        }
+      }
+    }
+    return out
+  })
   handle('projects:delete', (id) => studio.deleteProject(id))
   handle('render:plan', (request, finish) => studio.planRender(request, finish))
   handle('render:planFinish', (jobId, finish) => studio.planFinishJob(jobId, finish))
@@ -3126,13 +3298,88 @@ app.whenReady().then(() => {
   handle('render:seedanceTiers', () => studio.seedanceTiers())
   handle('render:priceFinish', (opts) => studio.priceFinish(opts))
   handle('render:previews', async (request) => {
-    if (request?.engine !== 'seedance') await freeVoices()
+    if (!['seedance', 'magi2'].includes(request?.engine)) await freeVoices()
     const job = await studio.generatePreviews(request)
     pending.add(job.id)
     return job
   })
+  // The queue (queue.js): runs lined up across this PC and the person's providers, each started as its lane has room,
+  // each with its own agreed price (multi-queue phase 2). Kept in DATA/queue, so a restart loses nothing. Only the
+  // window can OK a paid run (runqueue:approve); the MCP server has no way in.
+  let hfPlanType = null // the Higgsfield plan (ultra...), for how many takes it runs at once
+  let hfPlanAsked = 0
+  let comfyReady = null // null, or why ComfyUI can't take a queued run now
+  let queueAwake = null
+  let queueTicking = false
+  const runQueue = new Queue({
+    dir: path.join(DATA, 'queue'),
+    start: async (input) => {
+      if (!['seedance', 'magi2'].includes(input?.engine)) await freeVoices()
+      const job = await studio.generatePreviews(input)
+      pending.add(job.id)
+      // the window follows it like any render (RenderHub.jsx), without a pop-up for each
+      send('runqueue:started', job)
+      return job
+    },
+    // the pump keeps every started run fresh; the queue only reads where each one stands
+    refresh: async (id) => studio.getJob(id),
+    limits: () => ({ 'hf-plan': planLimit(hfPlanType) }),
+    ready: (lane) => (lane === 'comfyui' ? comfyReady : null),
+    onChange: (items) => send('runqueue:update', { items, lanes: runQueue.lanes() })
+  })
+  queueRef.q = runQueue
+  // after a restart, the runs already started are followed again
+  for (const it of runQueue.list()) if (it.status === 'sent' && it.jobId) pending.add(it.jobId)
+  async function tickQueue() {
+    if (queueTicking) return
+    queueTicking = true
+    try {
+      // the PC stays up while anything waits or runs (the screen may still turn off)
+      const busy = runQueue.busy()
+      if (busy && queueAwake === null) queueAwake = powerSaveBlocker.start('prevent-app-suspension')
+      if (!busy && queueAwake !== null) (powerSaveBlocker.stop(queueAwake), (queueAwake = null))
+      if (!busy) return
+      await runQueue.refreshAll()
+      const waiting = (lane) => runQueue.list().some((i) => i.lane === lane && i.status === 'waiting')
+      if (waiting('comfyui')) comfyReady = await studio.comfy.queue().then(
+        () => null,
+        () => 'ComfyUI isn’t answering yet. Queued runs here start once it is.'
+      )
+      if (waiting('hf-plan') && !hfPlanType && Date.now() - hfPlanAsked > 10 * 60 * 1000) {
+        hfPlanAsked = Date.now()
+        hfPlanType = (await studio.higgsfieldCli?.()?.account().catch(() => null))?.plan || null
+      }
+      await runQueue.tick()
+    } finally {
+      queueTicking = false
+    }
+  }
+  setInterval(() => tickQueue().catch(() => {}), 4000)
+  const queueState = () => ({ items: runQueue.list(), lanes: runQueue.lanes() })
+  handle('runqueue:list', () => queueState())
+  // input: Create's request for one run; opts: { price (its quote), label }. No OK here: Start all gives it.
+  handle('runqueue:add', (input, opts = {}) => {
+    const item = runQueue.add(input, { price: opts.price || null, label: opts.label || null })
+    tickQueue().catch(() => {})
+    return item
+  })
+  // [{ id, spend }] from the window's combined confirm, each run's own OK
+  handle('runqueue:approve', (list) => {
+    for (const { id, spend } of list || []) runQueue.approve(id, spend)
+    tickQueue().catch(() => {})
+    return queueState()
+  })
+  handle('runqueue:remove', (id) => (runQueue.remove(id), queueState()))
+  handle('runqueue:move', (id, by) => (runQueue.move(id, by), queueState()))
+  // a provider set up again (signed in, key added): its held lane may start again
+  handle('runqueue:resume', (lane) => (runQueue.resume(lane), tickQueue().catch(() => {}), queueState()))
+  // finished, failed and not-sure runs off the list (their shots stay)
+  handle('runqueue:clear', () => {
+    for (const it of runQueue.list()) if (['done', 'failed', 'unsure'].includes(it.status)) runQueue.remove(it.id)
+    return queueState()
+  })
   handle('render:finish', async (opts) => {
-    if (studio.getJob(opts.jobId)?.plan?.engine !== 'seedance' || opts.way === 'local') await freeVoices()
+    if (!['seedance', 'magi2'].includes(studio.getJob(opts.jobId)?.plan?.engine) || opts.way === 'local') await freeVoices()
     const job = await studio.finishCandidate(opts)
     pending.add(job.id)
     return job

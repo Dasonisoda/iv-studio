@@ -85,6 +85,40 @@ export function clipFor(media, track, start) {
   return { id: newId(), track, media: media.id, start: Math.max(0, start), in: 0, out: len, fadeIn: 0, fadeOut: 0, volume: 1, muted: false }
 }
 
+// A clip's colour grade ({ brightness -0.3..0.3, saturation 0..3, contrast 0.5..2 }), set by the editor so shots
+// from different models sit together (editor.js colorGrades). The export draws it with ffmpeg's eq; the preview
+// with the canvas's own filter, close enough to judge by.
+export function gradeFilter(g) {
+  if (!g) return ''
+  const parts = [g.brightness && `brightness=${g.brightness}`, g.contrast != null && g.contrast !== 1 && `contrast=${g.contrast}`, g.saturation != null && g.saturation !== 1 && `saturation=${g.saturation}`].filter(Boolean)
+  return parts.length ? `eq=${parts.join(':')}` : ''
+}
+export function gradeCss(g) {
+  if (!g) return 'none'
+  const parts = [g.brightness && `brightness(${(1 + 2 * g.brightness).toFixed(3)})`, g.contrast != null && g.contrast !== 1 && `contrast(${g.contrast})`, g.saturation != null && g.saturation !== 1 && `saturate(${g.saturation})`].filter(Boolean)
+  return parts.join(' ') || 'none'
+}
+
+// A title's lines as drawn: its own line breaks, and any line too wide for the frame wrapped at a word. size is the
+// title's size (percent of the picture's height), W and H the picture. Barlow Condensed runs about half an em a
+// letter; 90% of the width is used. (A vertical commercial's caption ran off both sides, 2026-11-30.)
+export function titleLines(content, size, W, H) {
+  const px = ((size || 8) * H) / 100
+  const per = Math.max(6, Math.floor((0.9 * W) / (0.5 * px)))
+  const out = []
+  for (const raw of String(content || '').split('\n')) {
+    let line = ''
+    for (const word of raw.split(/\s+/).filter(Boolean)) {
+      if (line && (line + ' ' + word).length > per) {
+        out.push(line)
+        line = word
+      } else line = line ? `${line} ${word}` : word
+    }
+    out.push(line)
+  }
+  return out
+}
+
 export function titleClip(start, content = 'Title') {
   return { id: newId(), track: 'T1', media: null, start: Math.max(0, start), in: 0, out: 3, fadeIn: 0.3, fadeOut: 0.3, text: { content, size: 8, position: 'bottom', color: '#f4ecdc', box: false } }
 }
@@ -127,8 +161,16 @@ function check(c, media, tracks) {
   if (m && m.kind !== 'image' && m.duration && c.out > m.duration + 0.05) throw new Error(`${m.name} is only ${m.duration.toFixed(2)} s long; out can't be ${c.out}.`)
   if (c.fadeIn < 0 || c.fadeOut < 0 || c.fadeIn + c.fadeOut > clipLength(c) + 1e-6) throw new Error('Fades must fit inside the clip.')
   if (c.volume !== undefined && (c.volume < 0 || c.volume > 4)) throw new Error('Volume runs from 0 to 4 (1 = as recorded).')
+  if (c.grade) {
+    const g = c.grade
+    if (typeof g !== 'object') throw new Error('grade is { brightness, saturation, contrast }.')
+    if (g.brightness != null && !(g.brightness >= -0.3 && g.brightness <= 0.3)) throw new Error('grade.brightness runs from -0.3 to 0.3.')
+    if (g.saturation != null && !(g.saturation >= 0 && g.saturation <= 3)) throw new Error('grade.saturation runs from 0 to 3 (1 = as shot).')
+    if (g.contrast != null && !(g.contrast >= 0.5 && g.contrast <= 2)) throw new Error('grade.contrast runs from 0.5 to 2 (1 = as shot).')
+  }
   if (c.track === 'T1' && !String(c.text?.content || '').trim()) throw new Error('A title needs some text.')
-  if (c.text && !['top', 'center', 'bottom'].includes(c.text.position)) throw new Error('Title position is top, center or bottom.')
+  // lower: above the bottom quarter, where TikTok, Reels and Shorts put their buttons and captions (Projects' commercials)
+  if (c.text && !['top', 'center', 'lower', 'bottom'].includes(c.text.position)) throw new Error('Title position is top, center, lower or bottom.')
   return { ...c, start: round(c.start), in: round(c.in), out: round(c.out) }
 }
 
@@ -164,7 +206,7 @@ export function applyOps(edit, ops) {
           if (!m) throw new Error(`No media ${op.media}. add_media returns media ids.`)
           const track = op.track || (m.kind === 'audio' ? 'A1' : 'V1')
           const base = clipFor(m, track, op.start ?? trackEnd(clips, track))
-          const c = check({ ...base, in: op.in ?? base.in, out: op.out ?? (op.duration != null ? (op.in ?? 0) + op.duration : base.out), fadeIn: op.fadeIn ?? 0, fadeOut: op.fadeOut ?? 0, volume: op.volume ?? 1, muted: op.muted ?? false }, media, tracks)
+          const c = check({ ...base, in: op.in ?? base.in, out: op.out ?? (op.duration != null ? (op.in ?? 0) + op.duration : base.out), fadeIn: op.fadeIn ?? 0, fadeOut: op.fadeOut ?? 0, volume: op.volume ?? 1, muted: op.muted ?? false, ...(op.grade && { grade: op.grade }) }, media, tracks)
           clips.push(c)
           results.push({ op: op.op, clip: c.id, track: c.track, start: c.start, end: round(clipEnd(c)) })
           break
@@ -178,7 +220,8 @@ export function applyOps(edit, ops) {
         }
         case 'update_clip': {
           const c = find(op.clip)
-          const next = { ...c, ...pick(op, ['track', 'start', 'in', 'out', 'fadeIn', 'fadeOut', 'volume', 'muted']) }
+          const next = { ...c, ...pick(op, ['track', 'start', 'in', 'out', 'fadeIn', 'fadeOut', 'volume', 'muted', 'grade']) }
+          if (next.grade === null) delete next.grade
           if (op.duration != null) next.out = next.in + op.duration
           if (c.text) next.text = { ...c.text, ...pick(op, TEXT_FIELDS) }
           unlocked(c.track)

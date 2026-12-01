@@ -2,7 +2,7 @@
 // `start` on the timeline.
 import { clipEnd, clipKind, tracksOf } from '../../../../service/timeline'
 
-export { FRAME, clipLength, clipEnd, newId, fits, clipKind, clipFor, titleClip, split, remove, insert, overwrite, tracksOf, videoLayers, shown, audible, nextTrackId } from '../../../../service/timeline'
+export { FRAME, clipLength, clipEnd, newId, fits, clipKind, clipFor, titleClip, split, remove, insert, overwrite, tracksOf, videoLayers, shown, audible, nextTrackId, titleLines, gradeCss } from '../../../../service/timeline'
 export const editLength = (clips) => clips.reduce((m, c) => Math.max(m, clipEnd(c)), 0)
 export const fileUrl = (p) => `ivfile://local/?p=${encodeURIComponent(p)}`
 

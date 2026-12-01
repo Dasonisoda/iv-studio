@@ -5,6 +5,7 @@ import { cleanFolder, outputsUnder } from './paths.js'
 import { checkSpend, infoFor, priceGraph } from './pricing.js'
 import { posixModelNames } from './remote.js'
 import { checkH3Terms } from './terms.js'
+import { savesOf } from './volumerescue.js'
 
 export class Comfy {
   // token: a cloud ComfyUI sits behind IV Studio's gate (resources/cloud/gate.py), which wants it as a
@@ -151,7 +152,14 @@ export class Comfy {
       price = await priceGraph(prompt, await infoFor(this, prompt))
       checkSpend(price, spend)
     }
-    const r = await this.req('/prompt', { method: 'POST', json: { prompt, client_id: this.clientId, extra_data: extra, ...(front ? { front: true } : {}) } })
+    // ComfyUI refusing the graph (a 4xx) started nothing; no answer or a server error may have queued it
+    // (err.sendState = 'maybe', so nobody sends it again: queue.js)
+    const r = await this.req('/prompt', { method: 'POST', json: { prompt, client_id: this.clientId, extra_data: extra, ...(front ? { front: true } : {}) } }).catch((err) => {
+      if (!(err.status >= 400 && err.status < 500)) err.sendState = 'maybe'
+      throw err
+    })
+    // the files it will save, so a render whose history is gone can still be found (volumerescue.js)
+    this.lastSaves = { promptId: r.prompt_id, saves: savesOf(prompt) }
     if (price?.paid) Comfy.onPaid?.({ comfy: this, promptId: r.prompt_id, price })
     // what that cost (the job records it; the Library shows it)
     this.lastPrice = price?.paid ? { usd: price.max, label: price.label, rate: !!price.rate } : null
@@ -202,6 +210,20 @@ export class Comfy {
       throw Object.assign(new Error(`${name} is too big for ComfyUI's upload limit (100 MB unless ComfyUI was started with a bigger --max-upload-size). Use a shorter or smaller file.`), { status: 413 })
     })
     return r.subfolder ? `${r.subfolder}/${r.name}` : r.name
+  }
+
+  // Whether ComfyUI has a saved file, without downloading it and without waking a cloud GPU that has gone to sleep
+  // (no waker here): { mtime } or null. For volumerescue.js.
+  async lookFile(file) {
+    try {
+      const res = await fetch(this.viewUrl(file), { headers: this.headers({ Range: 'bytes=0-0' }), signal: AbortSignal.timeout(15000) })
+      res.body?.cancel().catch(() => {})
+      if (res.status !== 200 && res.status !== 206) return null
+      const lm = res.headers.get('last-modified')
+      return { mtime: lm ? new Date(lm) : null }
+    } catch {
+      return null
+    }
   }
 
   viewUrl(file) {

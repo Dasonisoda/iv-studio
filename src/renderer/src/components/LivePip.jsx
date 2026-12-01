@@ -324,6 +324,16 @@ export default function LivePip({ items, now, kindLabel, open, onOff }) {
     }
   }
 
+  // on an ultrawide window the pages use the whole width; while Live preview shows a render in a right-hand corner they
+  // leave it its own room instead of running under it (Matthew 2026-11-30: "I like this for the live preview to sit
+  // there"). The small pill shown while nothing renders takes no room.
+  const busy = !!item
+  useEffect(() => {
+    document.body.classList.toggle('pip-right', busy && corner.endsWith('r'))
+    document.body.style.setProperty('--pip-room', `${Math.round(width) + 48}px`)
+    return () => document.body.classList.remove('pip-right')
+  }, [corner, width, busy])
+
   const pct = item?.progress?.max ? Math.round((item.progress.value / item.progress.max) * 100) : null
   const cls = `live-pip c-${place}${gesture ? ` gesture ${gesture === 'size' ? 'sizing' : 'moving'}` : ''}`
 

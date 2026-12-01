@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { fileUrl } from './edit/model'
 import { againRequest, imageState, isQuiet, isRunning, jobsState, jobTitle, nextSteps, noSet, publishRenders, readyFx, readyWords, renderPopupOn as popupOn, revealMedia, setRenderPrefs, startRender, track, videoState } from '../renders'
 import { reducedMotion } from '../a11y'
+import { ask } from './Confirm'
+import { confirmPlan, LANES, modelWords, priceWords, stageTone, statusTone, statusWords, whereWords } from '../../../service/queuemath'
 
 // The game only loads when someone presses Play
 const FrameHunt = lazy(() => import('./FrameHunt'))
@@ -19,6 +21,20 @@ export default function RenderHub({ openShot, openImage, openTarget, notify }) {
   const jobs = useRef({})
   const live = useRef([])
   live.current = renders
+  // the queue (service/queue.js): what's lined up across this PC and the person's providers, shown in the tray
+  const [queue, setQueue] = useState({ items: [], lanes: {} })
+  useEffect(() => {
+    const q = window.ivstudio.runQueue
+    if (!q) return
+    q.list().then(setQueue, () => {})
+    const offUpdate = q.onUpdate((next) => setQueue(next))
+    // a queued run that starts is followed like any render, without a pop-up for each
+    const offStarted = q.onStarted((job) => startRender({ kind: 'video', job, projectId: job.projectId, quiet: true }))
+    // a provider set up again (Settings → Providers): its held runs may start
+    const resume = () => ['hf-plan', 'hf-key', 'fal'].forEach((lane) => q.resume(lane).catch(() => {}))
+    window.addEventListener('iv:providers', resume)
+    return () => (offUpdate(), offStarted(), window.removeEventListener('iv:providers', resume))
+  }, [])
 
   // a render starts: follow it, and show the pop-up
   useEffect(() => {
@@ -30,7 +46,7 @@ export default function RenderHub({ openShot, openImage, openTarget, notify }) {
       if (d.kind === 'image' ? !d.set?.id : d.kind === 'jobs' ? !ids.length : d.kind === 'task' ? !d.promise : d.kind === 'poll' ? !d.poll : !d.job?.id) return
       const watch = d.job?.id ? [d.job.id] : ids
       if (watch.length) window.ivstudio.jobs.watch(watch).catch(() => {})
-      const r = { key, kind: d.kind, what: d.what || null, open: d.open || null, ids, poll: d.poll || null, name: d.name || d.set?.name || jobTitle((d.jobs || []).find((j) => j && typeof j === 'object')?.name || d.job?.name) || 'Your render', unnamed: !d.name && !d.set?.name, projectId: d.projectId || d.job?.projectId || null, job: d.job || null, set: d.set || null, at: Date.now() }
+      const r = { key, kind: d.kind, what: d.what || null, open: d.open || null, ids, poll: d.poll || null, name: d.name || d.set?.name || jobTitle((d.jobs || []).find((j) => j && typeof j === 'object')?.name || d.job?.name) || 'Your render', unnamed: !d.name && !d.set?.name, projectId: d.projectId || d.job?.projectId || null, job: d.job || null, set: d.set || null, quiet: !!d.quiet, at: Date.now() }
       r.state = stateOf(r)
       // a call that returns when it's done (Effects): done, or failed, when it does
       if (d.kind === 'task')
@@ -39,7 +55,7 @@ export default function RenderHub({ openShot, openImage, openTarget, notify }) {
           (err) => setRenders((all) => all.map((x) => (x.key === key ? { ...x, state: { stage: 'failed', error: err?.message || 'It stopped.' } } : x)))
         )
       setRenders((all) => [r, ...all.filter((x) => x.key !== key)].slice(0, 16))
-      if (popupOn() && !quietNow()) setPopup(key)
+      if (popupOn() && !quietNow() && !d.quiet) setPopup(key)
       // a shot without a name of its own takes its project's (made from the prompt)
       if (!d.name && r.projectId)
         window.ivstudio.projects
@@ -143,8 +159,9 @@ export default function RenderHub({ openShot, openImage, openTarget, notify }) {
   const seen = useRef(new Set())
   const held = useRef([])
   const announce = (r) => {
-    // Just a notice (Settings → Accessibility): a short message, no drop
-    if (readyFx() === 'off') notify?.(`${readyWords(r)}: ${r.name}.`, 'ok')
+    // Just a notice (Settings → Accessibility): a short message, no drop. A run the queue started says so the same way:
+    // many can finish together, and the tray lists them all as ready
+    if (readyFx() === 'off' || r.quiet) notify?.(`${readyWords(r)}: ${r.name}.`, 'ok')
     else setDrops((d) => [r.key, ...d.filter((k) => k !== r.key)].slice(0, 4))
   }
   useEffect(() => {
@@ -267,6 +284,9 @@ export default function RenderHub({ openShot, openImage, openTarget, notify }) {
       )}
       {opening && byKey(opening) && <LootReveal r={byKey(opening)} onClose={() => (setOpening(null), setDrops((d) => d.filter((k) => k !== opening)))} onGo={() => go(byKey(opening))} onAgain={() => again(byKey(opening))} onFinish={(m) => finishIt(byKey(opening), m)} />}
       <RenderTray
+        queue={queue}
+        setQueue={setQueue}
+        notify={notify}
         renders={renders.filter((r) => !hidden.has(r.key))}
         onOpen={(r) => (r.state.stage === 'done' ? (setPopup(null), setOpening(r.key)) : setPopup(r.key))}
         onCancel={cancel}
@@ -330,8 +350,14 @@ function RenderPopup({ r, onClose, onOpen }) {
         ) : (
           s.stage !== 'done' &&
           s.stage !== 'failed' && (
-            <button className="btn btn-small render-popup-play" onClick={() => setPlay(true)}>
-              ▶ Play Frame Hunt while you wait
+            <button className="arcade-btn render-popup-play" onClick={() => setPlay(true)}>
+              <span className="arcade-btn-well" aria-hidden="true">
+                <span className="arcade-btn-cap">▶</span>
+              </span>
+              <span className="arcade-btn-label">
+                <b>Play Frame Hunt</b>
+                <small>while you wait · 1 player</small>
+              </span>
             </button>
           )
         )}
@@ -422,7 +448,7 @@ function LootReveal({ r, onClose, onGo, onAgain, onFinish }) {
 
 // The tray: everything rendering and ready, across every tool, in one place. A pill in the corner; open, a list with
 // each render's progress, Open, Stop and a way to take finished ones off the list.
-function RenderTray({ renders, onOpen, onCancel, onDismiss }) {
+function RenderTray({ queue, setQueue, notify, renders, onOpen, onCancel, onDismiss }) {
   const [open, setOpen] = useState(false)
   const box = useRef(null)
   // open, it closes with ×, Escape, a click anywhere else, or by opening a render from it
@@ -436,7 +462,8 @@ function RenderTray({ renders, onOpen, onCancel, onDismiss }) {
   }, [open])
   const running = renders.filter(isRunning)
   const ready = renders.filter((r) => r.state.stage === 'done')
-  if (!renders.length) return null
+  const lined = queue.items.filter((i) => ['needs_ok', 'waiting'].includes(i.status)).length
+  if (!renders.length && !queue.items.length) return null
   const canStop = (r) => isRunning(r) && (r.kind === 'image' || r.kind === 'video' || r.kind === 'jobs')
   const words = (s) => (s.stage === 'done' ? 'Ready' : s.stage === 'failed' ? 'Stopped' : s.stage === 'finishing' ? `Finishing${s.pct ? ` · ${s.pct}%` : ''}` : s.stage === 'running' ? `${s.count > 1 ? `${s.done} of ${s.count} · ` : ''}${s.pct ? `${s.pct}%` : 'Rendering'}` : `Waiting${s.position ? ` · ${s.position} in line` : ''}`)
   return (
@@ -444,7 +471,7 @@ function RenderTray({ renders, onOpen, onCancel, onDismiss }) {
       {open && (
         <div className="render-tray-list" role="list" aria-label="Your renders">
           <div className="render-tray-head mono small">
-            <span>Renders</span>
+            <span>{queue.items.length ? 'Queue and renders' : 'Renders'}</span>
             <span className="spacer" />
             {ready.length > 0 && (
               <button className="link-btn mono small" onClick={() => ready.forEach(onDismiss)}>
@@ -455,13 +482,15 @@ function RenderTray({ renders, onOpen, onCancel, onDismiss }) {
               ×
             </button>
           </div>
+          {queue.items.length > 0 && <QueueList queue={queue} setQueue={setQueue} notify={notify} />}
+          {renders.length > 0 && queue.items.length > 0 && <div className="render-tray-head mono small">Renders</div>}
           {renders.map((r) => (
             <div key={r.key} className={`render-tray-row ${r.state.stage}`} role="listitem">
               <div className="render-tray-text">
                 <span className="render-tray-name" title={r.name}>
                   {r.name}
                 </span>
-                <span className="mono small dim">{words(r.state)}</span>
+                <span className={`tray-tag ${stageTone(r.state.stage)}`}>{words(r.state)}</span>
                 {isRunning(r) && (
                   <span className="render-tray-bar">
                     <span style={{ width: `${Math.max(4, r.state.pct || 0)}%` }} />
@@ -494,8 +523,124 @@ function RenderTray({ renders, onOpen, onCancel, onDismiss }) {
         {running.length ? `${running.length} rendering` : ''}
         {running.length && ready.length ? ' · ' : ''}
         {ready.length ? `${ready.length} ready` : ''}
-        {!running.length && !ready.length ? `${renders.length} stopped` : ''}
+        {!running.length && !ready.length && renders.length ? `${renders.length} stopped` : ''}
+        {lined ? `${renders.length ? ' · ' : ''}${lined} queued` : ''}
+        {!renders.length && !lined ? `${queue.items.length} in the queue` : ''}
       </button>
+    </div>
+  )
+}
+
+// The queue in the tray: each lane with what runs and waits there, every run with its model, where it runs, its own
+// price and where it stands, and Start all for the paid ones (one confirm, each money apart: queuemath.js confirmPlan)
+function QueueList({ queue, setQueue, notify }) {
+  const q = window.ivstudio.runQueue
+  // MiniMax H3's terms box (H3Terms.jsx) holds the first H3 run until it's answered; its row says so
+  const [termsAsking, setTermsAsking] = useState(false)
+  useEffect(() => {
+    const t = window.ivstudio.terms
+    if (!t) return
+    t.state?.().then((s) => setTermsAsking(!!s?.asking), () => {})
+    const offAsk = t.onAsk?.(() => setTermsAsking(true))
+    const offChanged = t.onChanged?.((s) => setTermsAsking(!!s?.asking))
+    return () => (offAsk?.(), offChanged?.())
+  }, [])
+  const ctx = { termsAsking }
+  const act = (p) => p.then(setQueue, (err) => notify?.(err.message))
+  const needOk = queue.items.filter((i) => i.status === 'needs_ok')
+  const finished = queue.items.filter((i) => ['done', 'failed', 'unsure'].includes(i.status))
+  async function startAll() {
+    const balances = {}
+    if (needOk.some((i) => i.lane === 'comfyui')) {
+      const a = await window.ivstudio.account.state().catch(() => null)
+      if (Number.isFinite(a?.balance?.usd)) balances.comfyUsd = a.balance.usd
+    }
+    if (needOk.some((i) => i.lane === 'hf-plan')) {
+      const p = await window.ivstudio.settings.higgsfieldPlan().catch(() => null)
+      if (Number.isFinite(p?.credits)) balances.hfCredits = p.credits
+    }
+    const plan = confirmPlan(queue.items, balances)
+    if (!plan.details.length) return
+    const yes = await ask({ kicker: 'Paid runs', title: plan.title, message: plan.message, details: plan.details, confirm: plan.confirm, cancel: plan.approve.length ? 'Cancel' : 'Close' })
+    if (yes && plan.approve.length) act(q.approve(plan.approve))
+  }
+  return (
+    <div className="render-tray-queue">
+      <div className="render-tray-head mono small">
+        <span>Queue</span>
+        <span className="spacer" />
+        {finished.length > 0 && (
+          <button className="link-btn mono small" onClick={() => act(q.clear())}>
+            Clear finished
+          </button>
+        )}
+      </div>
+      {needOk.length > 0 && (
+        <div className="render-tray-queue-ok">
+          <span className="small">
+            {needOk.length} paid run{needOk.length === 1 ? '' : 's'} waiting for your OK
+          </span>
+          <button className="btn btn-small btn-primary" onClick={startAll}>
+            Start all
+          </button>
+        </div>
+      )}
+      {Object.keys(LANES).map((lane) => {
+        const items = queue.items.filter((i) => i.lane === lane)
+        if (!items.length) return null
+        const info = queue.lanes?.[lane] || {}
+        const going = items.filter((i) => ['sending', 'sent'].includes(i.status)).length
+        const waiting = items.filter((i) => ['needs_ok', 'waiting'].includes(i.status)).length
+        return (
+          <div key={lane} className="render-tray-lane" role="list" aria-label={LANES[lane].name}>
+            <div className="render-tray-lane-head mono small">
+              <span>{LANES[lane].name}</span>
+              <span className="dim">{[going && `${going} started`, waiting && `${waiting} waiting`].filter(Boolean).join(' · ')}</span>
+            </div>
+            {info.held && (
+              <div className="render-tray-held small">
+                <span>{info.held}</span>
+                <button className="link-btn mono small" onClick={() => act(q.resume(lane))}>
+                  Try again
+                </button>
+              </div>
+            )}
+            {items.map((it) => {
+              const lined = ['needs_ok', 'waiting'].includes(it.status)
+              return (
+                <div key={it.id} className={`render-tray-row queue-${it.status}`} role="listitem">
+                  <div className="render-tray-text">
+                    <span className="render-tray-name" title={it.label}>
+                      {it.label}
+                    </span>
+                    <span className="mono small dim">
+                      {modelWords(it)} · {whereWords(it)} · {priceWords(it)}
+                    </span>
+                    <span className={`tray-tag render-tray-status ${statusTone(it, ctx)}`}>{statusWords(it, ctx)}</span>
+                  </div>
+                  <div className="render-tray-actions">
+                    {lined && (
+                      <>
+                        <button className="lora-chip-x" aria-label={`Move ${it.label} up`} title="Earlier" onClick={() => act(q.move(it.id, -1))}>
+                          ↑
+                        </button>
+                        <button className="lora-chip-x" aria-label={`Move ${it.label} down`} title="Later" onClick={() => act(q.move(it.id, 1))}>
+                          ↓
+                        </button>
+                      </>
+                    )}
+                    {!['sending', 'sent'].includes(it.status) && (
+                      <button className="lora-chip-x" aria-label={`Take ${it.label} off the queue`} title="Off the queue (nothing is spent)" onClick={() => act(q.remove(it.id))}>
+                        ×
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )
+      })}
     </div>
   )
 }

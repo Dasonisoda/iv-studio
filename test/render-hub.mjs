@@ -184,7 +184,8 @@ await ok('Accessibility settings: the pop-up and how a ready render is announced
   assert.match(main, /if \('readyFx' in safe && !\['full', 'simple', 'off'\]\.includes\(safe\.readyFx\)\) delete safe\.readyFx/)
   assert.match(main, /if \(\['full', 'simple', 'off'\]\.includes\(readyFx\)\) patch\.readyFx = readyFx/)
   const hub = src('../src/renderer/src/components/RenderHub.jsx')
-  assert.match(hub, /readyFx\(\) === 'off'\) notify/)
+  // (a run the queue started is announced the same way: multi-queue phase 2)
+  assert.match(hub, /readyFx\(\) === 'off'( \|\| r\.quiet)?\) notify/)
   assert.match(hub, /const calm = reduced\(\) \|\| readyFx\(\) === 'simple'/)
   assert.ok(src('../src/renderer/src/studio.css').includes('.loot.calm'))
 })
@@ -195,7 +196,7 @@ await ok('every tool hands its renders to the hub, and Open it goes back to it',
     'Keyframes.jsx': [/track\(api\(\)\.huntAll\(/, /track\(api\(\)\.hunt\(id, m\.index/, /track\(api\(\)\.finish\(id, 0/, /iv:open-item/],
     'MusicVideo.jsx': [/track\(api\(\)\.huntAll\(/, /track\(api\(\)\.hunt\(id, i/, /track\(api\(\)\.finish\(id, i/, /iv:open-item/],
     'AnimalCam.jsx': [/track\(api\(\)\.hunt\(id, \{\}\)/, /track\(api\(\)\.finish\(/, /iv:open-item/],
-    'Projects.jsx': [/track\(P\(\)\.renderScene\(v\.id, null/, /track\(P\(\)\.renderScene\(v\.id, sc\.id/, /track\(P\(\)\.render\(/, /track\(P\(\)\.finish\(/],
+    'Projects.jsx': [/track\(P\(\)\.renderScene\(v\.id, sceneId/, /filmIt\(sc\.id\)/, /track\(P\(\)\.render\(/, /track\(P\(\)\.finish\(/],
     'Shot.jsx': [/track\(window\.ivstudio\.render\.enhance\(/],
     'Replace.jsx': [/track\(R\.run\(/],
     'RemakeFlow.jsx': [/track\(X\.render\(/],
@@ -210,7 +211,7 @@ await ok('every tool hands its renders to the hub, and Open it goes back to it',
     const text = src(`../src/renderer/src/components/${file}`)
     for (const re of res) assert.match(text, re, `${file}: ${re}`)
   }
-  assert.equal((src('../src/renderer/src/components/Shot.jsx').match(/track\(window\.ivstudio\.render\.finish\(/g) || []).length, 3, 'the three Finish panels')
+  assert.equal((src('../src/renderer/src/components/Shot.jsx').match(/track\(window\.ivstudio\.render\.finish\(/g) || []).length, 4, 'the four Finish panels (H3, LTX, Seedance, MAGI-2)')
   const app = src('../src/renderer/src/App.jsx')
   assert.match(app, /const openTarget = \(t = \{\}\) =>/)
   for (const page of ['shot', 'image', 'sequence', 'project', 'sizzle', 'rebuild', 'edit']) assert.ok(app.includes(`t.page === '${page}'`), page)
@@ -226,7 +227,9 @@ await ok('the renders tray closes with its close button, Escape, a click elsewhe
   assert.match(tray, /!box\.current\.contains\(e\.target\) && setOpen\(false\)/)
   assert.match(tray, /className="lora-chip-x render-tray-close" aria-label="Close the list"/)
   assert.match(tray, /onClick=\{\(\) => \(setOpen\(false\), onOpen\(r\)\)\}/)
-  assert.ok(tray.indexOf('useEffect(') < tray.indexOf('if (!renders.length) return null'), 'its hooks run before it can return nothing')
+  // (with the queue, it shows while either has something: multi-queue phase 2)
+  const empty = tray.search(/if \(!renders\.length( && !queue\.items\.length)?\) return null/)
+  assert.ok(empty > 0 && tray.indexOf('useEffect(') < empty, 'its hooks run before it can return nothing')
 })
 
 console.log(`\n${n - failed} of ${n} passed`)

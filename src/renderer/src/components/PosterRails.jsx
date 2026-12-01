@@ -1,0 +1,220 @@
+import { useEffect, useRef, useState } from 'react'
+import WizIcon from './WizIcons'
+import Loading from './Loading'
+import { fileUrl } from './edit/model'
+
+// "New game / load game" rows of posters (Matthew 2026-11-30: "a catalog up here ... netflix style that you can mouse
+// wheel or arrow through"), shared by Projects, Shots and Edit: Start new (what you can make) and Continue (what you
+// made last). Each row scrolls sideways with its arrows, the mouse wheel (only while it has further to go, so at its
+// ends the page scrolls as usual) and the arrow keys (from poster to poster).
+export function Rail({ label, children }) {
+  const row = useRef(null)
+  const [edge, setEdge] = useState({ left: false, right: false })
+  const look = () => {
+    const el = row.current
+    if (el) setEdge({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 })
+  }
+  useEffect(() => {
+    const el = row.current
+    if (!el) return
+    look()
+    const wheel = (e) => {
+      const d = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : 0
+      if (!d) return
+      if ((d > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 2) || (d < 0 && el.scrollLeft > 2)) {
+        e.preventDefault()
+        el.scrollLeft += d
+      }
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    const ro = new ResizeObserver(look)
+    ro.observe(el)
+    return () => (el.removeEventListener('wheel', wheel), ro.disconnect())
+  }, [])
+  const by = (dir) => row.current?.scrollBy({ left: dir * row.current.clientWidth * 0.85, behavior: 'smooth' })
+  const key = (e) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
+    const all = [...row.current.querySelectorAll('.proj-poster')]
+    const i = all.indexOf(document.activeElement)
+    if (i < 0) return
+    const next = all[Math.max(0, Math.min(all.length - 1, i + (e.key === 'ArrowRight' ? 1 : -1)))]
+    e.preventDefault()
+    next.focus()
+    next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+  }
+  return (
+    <section className="proj-rail" aria-label={label}>
+      <h2 className="proj-rail-label mono">{label}</h2>
+      <div className="proj-rail-wrap">
+        <button className={`proj-rail-arrow left ${edge.left ? '' : 'off'}`} aria-label={`${label}: back`} tabIndex={-1} onClick={() => by(-1)}>
+          ‹
+        </button>
+        <div className="proj-rail-row" ref={row} role="group" aria-label={label} onScroll={look} onKeyDown={key}>
+          {children}
+        </div>
+        <button className={`proj-rail-arrow right ${edge.right ? '' : 'off'}`} aria-label={`${label}: more`} tabIndex={-1} onClick={() => by(1)}>
+          ›
+        </button>
+      </div>
+    </section>
+  )
+}
+
+// Where a poster aims in its picture (Matthew 2026-11-30: "make an attempt to have the visual not be a head cut off"):
+// a tall picture (a 9:16 take) shows its top part, where faces usually are, and a wide one a little above the middle;
+// the poster's text sits over the bottom.
+export const TALL = ['9:16', '3:4', '4:5', '2:3', 'vertical']
+export const focusOf = (aspect) => (TALL.includes(aspect) ? '12%' : aspect === '1:1' || aspect === 'square' ? '25%' : '38%')
+
+// One poster. art: a picture's address behind it; video: a video's address that stands for it instead and plays,
+// silent, while the pointer is on it (a shot's take). aspect: the picture's shape, for where it aims (focusOf).
+// onCover: shows a Cover button that picks its cover.
+export function Poster({ n = 0, kind = 'go', art, video, cover = false, aspect = null, icon, plus, name, sub, title, disabled, onClick, onCover }) {
+  const vid = useRef(null)
+  const play = (on) => {
+    const v = vid.current
+    if (!v) return
+    if (on) v.play().catch(() => {})
+    else {
+      v.pause()
+      v.currentTime = 0.3
+    }
+  }
+  const poster = (
+    <button type="button" className={`proj-poster ${kind}`} style={{ '--n': n, '--focus': focusOf(aspect), ...(art && !video ? { '--art': `url("${art}")` } : {}) }} disabled={disabled} onClick={onClick} title={title} onMouseEnter={() => play(true)} onMouseLeave={() => play(false)} onFocus={() => play(true)} onBlur={() => play(false)}>
+      {video ? <video ref={vid} className="proj-poster-video" src={`${video}#t=0.3`} muted loop playsInline preload="metadata" aria-hidden="true" /> : <span className={`proj-poster-art ${cover ? 'cover' : ''}`} aria-hidden="true" />}
+      {video && <span className="proj-poster-shade" aria-hidden="true" />}
+      {icon && (
+        <span className="proj-poster-icon" aria-hidden="true">
+          <WizIcon name={icon} size={22} />
+        </span>
+      )}
+      <span className="proj-poster-body">
+        {plus && <span className="proj-poster-plus mono">{plus}</span>}
+        <span className="proj-poster-name">{name}</span>
+        {sub && <span className="proj-poster-sub small">{sub}</span>}
+      </span>
+    </button>
+  )
+  if (!onCover) return poster
+  return (
+    <div className="proj-poster-slot" style={{ '--n': n }}>
+      {poster}
+      <button type="button" className="proj-poster-cover-btn mono" aria-label={`Pick the cover for ${name}`} title="Pick the cover" onClick={onCover}>
+        <WizIcon name="look" size={16} /> <span className="proj-cover-word">Cover</span>
+      </button>
+    </div>
+  )
+}
+
+// Pick a cover: frames from the thing itself (load: () => [{ file, label }]), or a picture from this PC; or back to
+// the automatic one. save(file | null) saves it.
+export function CoverPicker({ name, load, save, picked = false, current = null, empty, onClose, onSaved, notify }) {
+  const [choices, setChoices] = useState(null)
+  useEffect(() => {
+    const key = (e) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', key)
+    ;(load ? load() : Promise.resolve([])).then(setChoices, (err) => (notify?.(err.message), setChoices([])))
+    return () => window.removeEventListener('keydown', key)
+  }, [])
+  const use = async (file) => {
+    try {
+      await save(file)
+      onSaved?.()
+      onClose()
+    } catch (err) {
+      notify?.(err.message)
+    }
+  }
+  const fromPc = async () => {
+    const [file] = (await window.ivstudio.files.pick('picture').catch(() => [])) || []
+    if (file) use(file)
+  }
+  return (
+    <div className="modal-backdrop shot-pop-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="shot-pop proj-cover-pick" role="dialog" aria-modal="true" aria-label={`Cover for ${name}`}>
+        <div className="shot-pop-head">
+          <h2 className="wiz-q">Pick the cover</h2>
+          <button className="lora-chip-x" aria-label="Close" onClick={onClose}>
+            ×
+          </button>
+        </div>
+        <p className="small dim">{name}</p>
+        {choices === null ? (
+          <Loading label="Finding pictures" />
+        ) : (
+          <div className="proj-cover-grid">
+            {choices.map((c) => (
+              <button key={c.file} type="button" className={`proj-cover-choice ${picked && current === c.file ? 'on' : ''}`} onClick={() => use(c.file)} title={c.label}>
+                <img src={fileUrl(c.file)} alt="" loading="lazy" />
+                <span className="small">{c.label}</span>
+              </button>
+            ))}
+            {!choices.length && <p className="small dim">{empty || 'Nothing to pick from yet: pick a picture from this PC.'}</p>}
+          </div>
+        )}
+        <div className="proj-cover-acts">
+          <button className="btn btn-primary" onClick={fromPc}>
+            A picture from this PC…
+          </button>
+          {picked && (
+            <button className="btn" onClick={() => use(null)}>
+              Back to automatic
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// A picker of things to start from (Edit's "From a film's cut" and "From your shots"): a grid of pictures; many: tick
+// several, then go.
+export function StartPicker({ title, items, many = false, goLabel = 'Start', onPick, onClose, empty }) {
+  const [on, setOn] = useState([])
+  useEffect(() => {
+    const key = (e) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [])
+  return (
+    <div className="modal-backdrop shot-pop-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="shot-pop proj-cover-pick" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="shot-pop-head">
+          <h2 className="wiz-q">{title}</h2>
+          <button className="lora-chip-x" aria-label="Close" onClick={onClose}>
+            ×
+          </button>
+        </div>
+        {items === null ? (
+          <Loading label="Loading" />
+        ) : (
+          <div className="proj-cover-grid">
+            {items.map((it) => {
+              const k = on.indexOf(it.id)
+              return (
+                <button key={it.id} type="button" className={`proj-cover-choice ${k >= 0 ? 'on' : ''}`} aria-pressed={many ? k >= 0 : undefined} onClick={() => (many ? setOn((cur) => (cur.includes(it.id) ? cur.filter((x) => x !== it.id) : [...cur, it.id])) : onPick([it.id]))} title={it.sub || it.name}>
+                  {it.video ? <video src={`${it.video}#t=0.3`} muted preload="metadata" /> : it.art ? <img src={it.art} alt="" loading="lazy" /> : <span className="proj-cover-blank mono small dim">{it.name}</span>}
+                  <span className="small">
+                    {many && k >= 0 ? `${k + 1}. ` : ''}
+                    {it.name}
+                  </span>
+                </button>
+              )
+            })}
+            {!items.length && <p className="small dim">{empty}</p>}
+          </div>
+        )}
+        {many && (
+          <div className="proj-cover-acts">
+            <button className="btn btn-primary" disabled={!on.length} onClick={() => onPick(on)}>
+              {goLabel}
+              {on.length ? ` (${on.length})` : ''}
+            </button>
+            <span className="small dim">They go on the timeline in the order you tick them.</span>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

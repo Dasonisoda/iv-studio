@@ -13,8 +13,13 @@ const WRITERS = [
   ['codex', 'ChatGPT · your plan'],
   ['hermes', 'Hermes · your plan'],
   ['openai', 'OpenAI-compatible · your server'],
+  ['openrouter', 'OpenRouter · your key'],
   ['contextir', 'Context IR · paid']
 ]
+// OpenRouter is an OpenAI-compatible server with its address built in: it writes, sees pictures and reports its state
+// the same way (prompts:status's openai block covers either). Like the OpenAI-compatible writer, a tool's menu offers
+// it while it's the writer chosen in Settings.
+const viaOpenAi = (id) => id === 'openai' || id === 'openrouter'
 
 // An idea from somewhere else (Create's banner bar, the Dashboard's "What do you want to make?") for Create's own
 // writer: it fills in the idea and, with write, writes the prompt straight away. Kept until a listening writer takes
@@ -115,9 +120,9 @@ export function useToolWriter(tool) {
 export function WriterMenu({ status, engine, onPick, title = 'Who writes the prompt here. Settings → Prompt writer sets the one every tool starts with.' }) {
   return (
     <select className="writer-engine mono small" aria-label="Who writes the prompt" title={title} value={engine} disabled={!status} onChange={(e) => onPick(e.target.value)}>
-      {WRITERS.filter(([id]) => id === engine || (id !== 'contextir' && (id !== 'openai' || status?.openai?.url))).map(([id, label]) => {
-        const missing = !status ? false : id === 'local' ? !status.installed : HARNESS_NAME[id] ? !status.harnesses?.[id]?.installed : id === 'openai' ? !status.openai?.model : false
-        const text = id === 'contextir' ? `Context IR · ${status?.contextIrPrice?.split(' (')[0] || 'paid'}` : id === 'openai' && status?.openai?.model ? `${status.openai.model} · your server` : label
+      {WRITERS.filter(([id]) => id === engine || (id !== 'contextir' && (!viaOpenAi(id) || (status?.engine === id && status?.openai?.url)))).map(([id, label]) => {
+        const missing = !status ? false : id === 'local' ? !status.installed : HARNESS_NAME[id] ? !status.harnesses?.[id]?.installed : viaOpenAi(id) ? !status.openai?.model : false
+        const text = id === 'contextir' ? `Context IR · ${status?.contextIrPrice?.split(' (')[0] || 'paid'}` : viaOpenAi(id) && status?.openai?.model ? `${status.openai.model} · ${id === 'openrouter' ? 'OpenRouter' : 'your server'}` : label
         return (
           <option key={id} value={id}>
             {text}
@@ -146,6 +151,8 @@ export function writerBlocker(status, engine) {
       ? !status.hasComfyKey && 'MiniMax Context IR needs your Comfy.org API key.'
       : harness
         ? !status.harnesses?.[engine]?.installed && `${HARNESS_NAME[engine]} isn't installed on this PC.`
+        : engine === 'openrouter'
+        ? (!status.openai?.model ? 'Choose a model for OpenRouter in Settings → Prompt writer.' : !status.openai.ok && (/key/i.test(status.openai.error || '') ? 'Add your OpenRouter key in Settings → Providers.' : `OpenRouter isn't answering: ${status.openai.error}`))
         : engine === 'openai'
         ? (!status.openai?.url ? 'Set up the OpenAI-compatible writer in Settings → Prompt writer.' : !status.openai.model ? 'Choose a model for the OpenAI-compatible writer in Settings → Prompt writer.' : !status.openai.ok && `The OpenAI-compatible server isn't answering: ${status.openai.error}`)
         : !status.installed
@@ -154,7 +161,7 @@ export function writerBlocker(status, engine) {
   )
 }
 // a writer's name for the run history ("written by Claude")
-export const writerName = (id) => ({ local: 'the local writer', claude: 'Claude', codex: 'ChatGPT', hermes: 'Hermes', openai: 'your OpenAI-compatible server', contextir: 'Context IR' })[id] || id
+export const writerName = (id) => ({ local: 'the local writer', claude: 'Claude', codex: 'ChatGPT', hermes: 'Hermes', openai: 'your OpenAI-compatible server', openrouter: 'OpenRouter', contextir: 'Context IR' })[id] || id
 
 // keep: a key that keeps the idea typed here when the page goes away (useKeptText)
 export default function PromptWriter({ context, current, onWritten, notify, go, compact = false, names = null, onPrevis = null, listen = false, idea: ideaProp, onIdea, lastingKey = null, onLate = null, tool = 'create', keep = null }) {
@@ -210,19 +217,21 @@ export default function PromptWriter({ context, current, onWritten, notify, go, 
   }
 
   // Context IR is MiniMax's H3 rewriter: a Seedance shot is written by the local writer instead
-  const engine = context.engine === 'seedance' && chosen === 'contextir' ? 'local' : chosen
+  const engine = ['seedance', 'magi2'].includes(context.engine) && chosen === 'contextir' ? 'local' : chosen
   const harness = engine === 'claude' || engine === 'codex' || engine === 'hermes'
   const blocker = writerBlocker(status, engine)
 
   // What the local writer will look at: pictures, frames from videos, or the clip a Continue shot carries on.
   const visual = (context.media || []).filter((m) => m.kind === 'picture' || m.kind === 'video')
-  const sees = engine === 'openai' ? status?.openai?.vision : status?.models?.find((m) => m.name === status.model)?.vision
+  const sees = viaOpenAi(engine) ? status?.openai?.vision : status?.models?.find((m) => m.name === status.model)?.vision
   const seeing =
     harness && visual.length > 0
       ? `${HARNESS_NAME[engine]} looks at your ${visual.length === 1 ? (visual[0].kind === 'video' ? 'video' : 'picture') : `${visual.length} references`} and writes what it sees${engine === 'hermes' ? ', if its model takes pictures' : ''}.`
-      : (engine === 'local' && status?.running) || (engine === 'openai' && status?.openai?.ok) ? (visual.length > 0
+      : (engine === 'local' && status?.running) || (viaOpenAi(engine) && status?.openai?.ok) ? (visual.length > 0
       ? sees
         ? `Looks at your ${visual.length === 1 ? (visual[0].kind === 'video' ? 'video' : 'picture') : `${visual.length} references`} and writes what it sees.`
+        : engine === 'openrouter'
+          ? `${status.openai.model} can't see pictures; choose an OpenRouter model marked "sees pictures" in Settings to have it look at your references.`
         : engine === 'openai'
           ? `The OpenAI-compatible writer is set to not see pictures; turn on "It can see pictures" in Settings if ${status.openai.model} can.`
           : `${status.model} can't see pictures; choose a model marked "sees pictures" in Settings to have it look at your references.`
@@ -246,7 +255,7 @@ export default function PromptWriter({ context, current, onWritten, notify, go, 
         <span className="mono label writer-label">✦ Write it for me</span>
         <span className="writer-engine-pick">
           <WriterMenu status={status} engine={engine} onPick={pickWriter} />
-          {context.engine === 'seedance' && <span className="mono dim small"> · Seedance guide</span>}
+          {['seedance', 'magi2'].includes(context.engine) && <span className="mono dim small"> · Seedance guide</span>}
         </span>
       </div>
       <div className="writer-row">
@@ -443,7 +452,7 @@ export function ImageWriter({ family, familyLabel, model, mode, aspect, refs = [
   const blocker = writerBlocker(status, engine)
   const edit = mode === 'edit'
   const harness = engine === 'claude' || engine === 'codex' || engine === 'hermes'
-  const sees = harness || (engine === 'openai' ? status?.openai?.vision : status?.models?.find((m) => m.name === status.model)?.vision)
+  const sees = harness || (viaOpenAi(engine) ? status?.openai?.vision : status?.models?.find((m) => m.name === status.model)?.vision)
   const rewriteOnly = !idea.trim() && !!current.trim()
   async function write() {
     setBusy(true)
@@ -474,7 +483,7 @@ export function ImageWriter({ family, familyLabel, model, mode, aspect, refs = [
       </div>
       {edit && refs.length > 0 && !blocker && (
         <p className={`small writer-note ${sees ? 'dim' : 'pink'}`}>
-          ✦ {sees ? `Looks at your ${refs.length === 1 ? 'picture' : `${refs.length} pictures`} and writes the change for them.` : engine === 'openai' ? `The OpenAI-compatible writer is set to not see pictures, so it writes from your words alone.` : `${status?.model || 'The writer model'} can't see pictures, so it writes from your words alone.`}
+          ✦ {sees ? `Looks at your ${refs.length === 1 ? 'picture' : `${refs.length} pictures`} and writes the change for them.` : viaOpenAi(engine) ? `The ${engine === 'openrouter' ? 'OpenRouter model chosen' : 'OpenAI-compatible writer'} doesn't see pictures, so it writes from your words alone.` : `${status?.model || 'The writer model'} can't see pictures, so it writes from your words alone.`}
         </p>
       )}
       {blocker && (
