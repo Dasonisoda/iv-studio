@@ -23,24 +23,17 @@ const ASPECTS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9']
 const SIZES = [0.5, 1, 1.5, 2]
 const DONE = ['success', 'error', 'cancelled']
 // where 1.2 and earlier kept the form: in the window, shared by the normal app and Incognito. It's now Create's memory
-// (createmem.js, per data folder; Incognito's isn't written down), and an old one moves over once, outside Incognito.
+// (createmem.js, per data folder; Incognito's isn't written down). The old copy may hold an Incognito prompt, so it's
+// thrown away, never carried over.
 const OLD_FORM_KEY = 'iv.imageForm'
 const fresh = () => ({ mode: 'generate', family: null, model: null, prompt: '', negative: '', loras: [], aspect: '1:1', megapixels: 1, count: 1, seed: '', steps: '', cfg: '', sampler: '', scheduler: '', refs: [] })
 const FRESH = JSON.stringify(fresh())
 async function rememberedForm() {
-  const m = await window.ivstudio.createMemory.get('image').catch(() => null)
-  if (m?.last?.form) return m.last.form
-  const info = await window.ivstudio.app.info().catch(() => null)
-  if (!info || info.incognito) return null
-  let old = null
   try {
-    old = JSON.parse(localStorage.getItem(OLD_FORM_KEY) || 'null')
+    localStorage.removeItem(OLD_FORM_KEY)
   } catch {}
-  if (!old || typeof old !== 'object') return null
-  // kept in Create's memory first, so it can't be lost between the two
-  await window.ivstudio.createMemory.saveLast('image', { ...old, refs: [] })
-  localStorage.removeItem(OLD_FORM_KEY)
-  return old
+  const m = await window.ivstudio.createMemory.get('image').catch(() => null)
+  return m?.last?.form || null
 }
 const shortName = (model) => String(model).split(/[\\/]/).pop().replace(/\.(safetensors|gguf)$/i, '')
 const sizeOf = (aspect, mp) => {
