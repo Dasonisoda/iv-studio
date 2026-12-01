@@ -5,7 +5,7 @@ import { Wave, usePeaks } from './thumbs'
 // The source monitor, like Premiere's: plays one piece of media from the bin, marks In and Out on it, and
 // puts that part on the timeline (, inserts and . overwrites at the playhead on the target track, or drag
 // the picture onto a track). The editor drives it from the keyboard through the ref.
-const SourceMonitor = forwardRef(function SourceMonitor({ m, marks, onMarks, onInsert, onOverwrite, active, onFocus }, ref) {
+const SourceMonitor = forwardRef(function SourceMonitor({ m, marks, onMarks, onInsert, onOverwrite, active, onFocus, tabs = null }, ref) {
   const el = useRef(null)
   const bar = useRef(null)
   const [t, setT] = useState(0)
@@ -82,10 +82,10 @@ const SourceMonitor = forwardRef(function SourceMonitor({ m, marks, onMarks, onI
 
   const pct = (v) => `${dur ? (v / dur) * 100 : 0}%`
   return (
-    <section className={`ed-panel ed-monitor ${active ? 'active' : ''}`} onPointerDown={onFocus}>
+    <section className={`ed-panel ed-monitor ed-source ${active ? 'active' : ''}`} onPointerDown={onFocus}>
       <header className="ed-panel-head">
-        <span className="mono label">Source</span>
-        <span className="small dim ed-monitor-name">{m ? m.name : 'Nothing loaded'}</span>
+        {tabs || <span className="mono label">Source</span>}
+        <span className="small dim ed-monitor-name" title={m?.path || ''}>{m ? m.source?.label || m.name : 'Nothing loaded'}</span>
       </header>
       <div
         className="ed-screen"
@@ -96,7 +96,12 @@ const SourceMonitor = forwardRef(function SourceMonitor({ m, marks, onMarks, onI
         }}
         title={m ? 'Drag onto a track to place the marked part' : ''}
       >
-        {!m && <p className="small dim ed-screen-empty">Click something in the bin to see it here, mark In (I) and Out (O), then press , to insert it or . to overwrite.</p>}
+        {!m && (
+          <p className="small dim ed-screen-empty">
+            <b>Nothing in the source monitor</b>
+            Click a clip in the bin to see it here, mark In (I) and Out (O), then press , to insert it or . to overwrite.
+          </p>
+        )}
         {m?.kind === 'video' && <video ref={el} src={fileUrl(m.path)} preload="auto" onTimeUpdate={(e) => rate > 0 && setT(e.target.currentTime)} onEnded={() => setRate(0)} onSeeked={(e) => !rate && setT(e.target.currentTime)} onLoadedData={(e) => (e.target.currentTime = t)} />}
         {m?.kind === 'audio' && (
           <>

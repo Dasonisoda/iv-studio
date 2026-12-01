@@ -85,6 +85,49 @@ const ToolIcon = ({ id }) =>
       {TOOL_ICON[id]}
     </svg>
   ) : null
+// The editor's icons (the visual upgrade, Matthew 2026-11-30: "the editor can use a visual upgrade with this new
+// stuff like the other pages"): line icons in the current colour.
+const ICON = {
+  spark: 'M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6',
+  full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
+  shrink: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
+  out: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
+  down: 'M12 4v12M6 11l6 6 6-6M4 20h16',
+  split: 'M12 3v18M6 7h3M6 17h3M15 7h3M15 17h3',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+  ripple: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 12l-3 3 3 3M14 12l3 3-3 3',
+  flag: 'M6 21V4h11l-2 4 2 4H6',
+  undo: 'M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3',
+  redo: 'm15 14 5-5-5-5M20 9H9a5 5 0 0 0 0 10h3',
+  plus: 'M12 5v14M5 12h14',
+  minus: 'M5 12h14',
+  fit: 'M4 12h16M7 9l-3 3 3 3M17 9l3 3-3 3',
+  magnet: 'M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z',
+  prev: 'M6 5v14M19 5 9 12l10 7z',
+  next: 'M18 5v14M5 5l10 7-10 7z',
+  back: 'M15 6 9 12l6 6',
+  fwd: 'm9 6 6 6-6 6'
+}
+export const Icon = ({ name, size = 16 }) => (
+  <svg className="ed-ico" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+    <path d={ICON[name]} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+)
+// Source and Program share one monitor (the visual upgrade: "One monitor, build it"); the tabs say which one shows.
+function MonitorTabs({ panel, setPanel }) {
+  return (
+    <div className="ed-mon-tabs" role="tablist" aria-label="Monitor">
+      {[
+        ['source', 'Source'],
+        ['program', 'Program']
+      ].map(([id, label]) => (
+        <button key={id} role="tab" aria-selected={panel === id} className={panel === id ? 'on' : ''} onClick={() => setPanel(id)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
 const TOOLS = [
   ['select', 'Select', 'V'],
   ['razor', 'Razor', 'C'],
@@ -545,15 +588,17 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
   const monitorsWidth = () => (panels.current?.clientWidth || 1200) - layout.bin - layout.insp - 18
 
   return (
-    <div className={`ed ${focus ? 'ed-focus' : ''}`} style={{ gridTemplateRows: `auto minmax(150px, 1fr) 6px auto ${layout.tl}px` }}>
+    <div className={`ed ed-v2 ${focus ? 'ed-focus' : ''}`} style={{ gridTemplateRows: `auto minmax(150px, 1fr) 6px auto ${layout.tl}px` }}>
       <KeyListener handler={keyRef} />
       <div className="ed-top">
-        <button className="link-btn mono" onClick={() => (focus && toggleFocus(false), go('edits'))}>
-          ← All edits
+        <button className="link-btn mono ed-back" onClick={() => (focus && toggleFocus(false), go('edits'))}>
+          ‹ All edits
         </button>
-        <input className="ed-name" value={edit.name} onChange={(e) => (setEdit({ ...edit, name: e.target.value }), persist({ ...edit, name: e.target.value }))} />
-        <span className="mono dim">
-          {format.label} · {edit.settings.fps} fps · {timecode(length)}
+        <input className="ed-name" value={edit.name} aria-label="The edit's name" onChange={(e) => (setEdit({ ...edit, name: e.target.value }), persist({ ...edit, name: e.target.value }))} />
+        <span className="ed-chips">
+          <span className="ed-chip mono">{format.label}</span>
+          <span className="ed-chip mono">{edit.settings.fps} fps</span>
+          <span className="ed-chip mono">{timecode(length)}</span>
         </span>
         <div className="ed-export">
           <span className="ed-help">
@@ -561,11 +606,11 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
           </span>
           {chatAgent && (
             <button className="btn btn-small ed-ask" onClick={() => (focus && toggleFocus(false), askAgent({ about: `the edit “${edit.name}” (edit ${edit.id})` }))} title={`Tell ${chatAgent} what to change: “tighten the middle”, “add a song”, “put captions on”. Each change can be undone.`}>
-              Ask {chatAgent}
+              <Icon name="spark" /> <span className="ed-btn-word">Ask {chatAgent}</span>
             </button>
           )}
           <button className="btn btn-small" onClick={() => toggleFocus()} title={focus ? 'Back to IV Studio (Esc)' : 'Full-screen workspace (F11)'}>
-            {focus ? 'Exit full screen' : '⤢ Full screen'}
+            <Icon name={focus ? 'shrink' : 'full'} /> <span className="ed-btn-word">{focus ? 'Exit full screen' : 'Full screen'}</span>
           </button>
           {exp?.progress != null && (
             <>
@@ -593,19 +638,21 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
             onClick={exportForEditors}
             title="The timeline as files Premiere Pro, DaVinci Resolve and Final Cut Pro open (XML, FCPXML and an EDL), with every clip copied beside them and zipped to send. Fades and title styling stay behind."
           >
-            {handing?.busy ? 'Packing…' : 'Premiere / Resolve'}
+            <Icon name="out" /> <span className="ed-btn-word">{handing?.busy ? 'Packing…' : 'Premiere / Resolve'}</span>
           </button>
-          <button className="btn btn-primary" disabled={!edit.clips.length || exp?.progress != null} onClick={exportEdit}>
-            {exp?.progress != null ? `Exporting ${Math.round(exp.progress * 100)}%` : 'Export MP4'}
+          <button className="btn btn-primary ed-export-btn" disabled={!edit.clips.length || exp?.progress != null} onClick={exportEdit}>
+            <Icon name="down" /> {exp?.progress != null ? `Exporting ${Math.round(exp.progress * 100)}%` : 'Export MP4'}
           </button>
         </div>
       </div>
 
-      <div className="ed-panels" ref={panels} style={{ gridTemplateColumns: `${layout.bin}px 6px minmax(0, ${layout.src}fr) 6px minmax(0, ${1 - layout.src}fr) 6px ${layout.insp}px` }}>
+      <div className="ed-panels" ref={panels} style={{ gridTemplateColumns: `${layout.bin}px 6px minmax(0, 1fr) 6px ${layout.insp}px` }}>
         <ProjectBin media={edit.media} sourceId={sourceId} onSource={(id) => (setSourceId(id), setPanel('source'))} onAdd={addMedia} onTitle={() => (isLocked('T1') ? notify('Titles are locked.') : commit({ clips: [...edit.clips, titleClip(time)] }))} notify={notify} />
         <div className="ed-split v" onPointerDown={(e) => dragSplit(e, (dx) => setLayout({ bin: clamp(layout.bin + dx, 180, 520) }))} />
+        <div className={`ed-monitors on-${panel}`}>
         <SourceMonitor
           ref={source}
+          tabs={<MonitorTabs panel={panel} setPanel={setPanel} />}
           m={srcMedia}
           marks={marks[sourceId]}
           onMarks={(mk) => setMarks({ ...marks, [sourceId]: mk })}
@@ -614,10 +661,9 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
           active={panel === 'source'}
           onFocus={() => setPanel('source')}
         />
-        <div className="ed-split v" onPointerDown={(e) => dragSplit(e, (dx) => setLayout({ src: clamp(layout.src + dx / monitorsWidth(), 0.2, 0.8) }))} />
-        <section className={`ed-panel ed-monitor ${panel === 'program' ? 'active' : ''}`} onPointerDown={() => setPanel('program')}>
+        <section className={`ed-panel ed-monitor ed-program ${panel === 'program' ? 'active' : ''}`} onPointerDown={() => setPanel('program')}>
           <header className="ed-panel-head">
-            <span className="mono label">Program</span>
+            <MonitorTabs panel={panel} setPanel={setPanel} />
             <span className="small dim ed-monitor-name">{edit.name}</span>
             {playing && rate !== 1 && <span className="mono ed-rate">{rate > 0 ? `${rate}×` : `◀ ${-rate}×`}</span>}
           </header>
@@ -625,30 +671,33 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
             <Preview clips={edit.clips} media={edit.media} tracks={tracks} format={format} time={time} playing={playing} rate={rate} length={length} onTime={setTime} onEnd={() => (setPlaying(false), setRate(1))} />
           </div>
           <div className="ed-transport">
-            <button className="btn btn-small" onClick={() => jumpEdit(-1)} title="Previous edit (↑)">
-              ⏮
-            </button>
-            <button className="btn btn-small" onClick={() => seek(time - FRAME)} title="Back one frame (←)">
-              ◀
-            </button>
-            <button className="btn btn-primary ed-play" onClick={play} disabled={!length} title="Play (Space, J K L)">
-              {playing ? 'Pause' : 'Play'}
-            </button>
-            <button className="btn btn-small" onClick={() => seek(time + FRAME)} title="Forward one frame (→)">
-              ▶
-            </button>
-            <button className="btn btn-small" onClick={() => jumpEdit(1)} title="Next edit (↓)">
-              ⏭
-            </button>
             <span className="mono ed-tc">
-              {timecode(time)} / {timecode(length)}
+              {timecode(time)} <span className="dim">/ {timecode(length)}</span>
+            </span>
+            <span className="ed-transport-btns">
+              <button className="ed-round" onClick={() => jumpEdit(-1)} title="Previous edit (↑)" aria-label="Previous edit">
+                <Icon name="prev" />
+              </button>
+              <button className="ed-round" onClick={() => seek(time - FRAME)} title="Back one frame (←)" aria-label="Back one frame">
+                <Icon name="back" />
+              </button>
+              <button className="ed-round ed-play" onClick={play} disabled={!length} title="Play (Space, J K L)" aria-label={playing ? 'Pause' : 'Play'}>
+                {playing ? '❚❚' : '▶'}
+              </button>
+              <button className="ed-round" onClick={() => seek(time + FRAME)} title="Forward one frame (→)" aria-label="Forward one frame">
+                <Icon name="fwd" />
+              </button>
+              <button className="ed-round" onClick={() => jumpEdit(1)} title="Next edit (↓)" aria-label="Next edit">
+                <Icon name="next" />
+              </button>
             </span>
           </div>
         </section>
+        </div>
         <div className="ed-split v" onPointerDown={(e) => dragSplit(e, (dx) => setLayout({ insp: clamp(layout.insp - dx, 200, 480) }))} />
         <section className="ed-panel ed-effects">
           <header className="ed-panel-head">
-            <span className="mono label">Effect controls</span>
+            <span className="mono label">{selClip ? 'Clip' : 'Edit settings'}</span>
           </header>
           <Inspector
             clip={selClip}
@@ -676,50 +725,59 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
             {TOOLS.map(([id, label, key]) => (
               <button key={id} role="radio" aria-checked={tool === id} className={tool === id ? 'on' : ''} onClick={() => setTool(id)} title={`${label} (${key})`}>
                 {id === 'razor' ? <Katana /> : <ToolIcon id={id} />}
-                {label} <span className="dim mono">{key}</span>
+                <span className="ed-tool-word">{label}</span> <span className="ed-key mono">{key}</span>
               </button>
             ))}
           </div>
-          <button className="btn btn-small" disabled={!edit.clips.length} onClick={doSplit} title="Split at the playhead (S); every track: Ctrl+K">
-            Split
+          <span className="ed-sep" />
+          <button className="ed-icon-btn" disabled={!edit.clips.length} onClick={doSplit} title="Split at the playhead (S); every track: Ctrl+K" aria-label="Split">
+            <Icon name="split" />
           </button>
-          <button className="btn btn-small" disabled={!selected} onClick={() => doDelete(false)} title="Delete">
-            Delete
+          <button className="ed-icon-btn" disabled={!selected} onClick={() => doDelete(false)} title="Delete" aria-label="Delete">
+            <Icon name="trash" />
           </button>
-          <button className="btn btn-small" disabled={!selected} onClick={() => doDelete(true)} title="Ripple delete (Shift+Delete)">
-            Ripple delete
+          <button className="ed-icon-btn" disabled={!selected} onClick={() => doDelete(true)} title="Ripple delete: close the gap (Shift+Delete)" aria-label="Ripple delete">
+            <Icon name="ripple" />
           </button>
-          <button className="btn btn-small" onClick={addMarker} title="Add a marker at the playhead (M)">
-            Marker
+          <button className="ed-icon-btn" onClick={addMarker} title="Add a marker at the playhead (M)" aria-label="Marker">
+            <Icon name="flag" />
           </button>
           <span className="ed-sep" />
-          <button className="btn btn-small" disabled={!hist.past.length} onClick={undo} title="Undo (Ctrl+Z)">
-            Undo
+          <button className="ed-icon-btn" disabled={!hist.past.length} onClick={undo} title="Undo (Ctrl+Z)" aria-label="Undo">
+            <Icon name="undo" />
           </button>
-          <button className="btn btn-small" disabled={!hist.future.length} onClick={redo} title="Redo (Ctrl+Y)">
-            Redo
+          <button className="ed-icon-btn" disabled={!hist.future.length} onClick={redo} title="Redo (Ctrl+Y)" aria-label="Redo">
+            <Icon name="redo" />
           </button>
-          <span className="ed-sep" />
-          <button className="btn btn-small" onClick={() => addTrack('video')} title="Add a video track on top">
-            + Video track
+          <span className="ed-grow" />
+          <details className="ed-addtrack">
+            <summary className="btn btn-small" title="Add a track">
+              <Icon name="plus" /> Track
+            </summary>
+            <div className="ed-addtrack-menu">
+              <button className="btn btn-small" onClick={(e) => (addTrack('video'), e.currentTarget.closest('details').removeAttribute('open'))} title="Add a video track on top">
+                Video track
+              </button>
+              <button className="btn btn-small" onClick={(e) => (addTrack('audio'), e.currentTarget.closest('details').removeAttribute('open'))} title="Add a sound track">
+                Sound track
+              </button>
+            </div>
+          </details>
+          <button className={`ed-icon-btn ${snapOn ? 'on' : ''}`} aria-pressed={snapOn} onClick={() => setSnapOn(!snapOn)} title={snapOn ? 'Snap is on: clips snap to edits and the playhead' : 'Snap is off'} aria-label="Snap">
+            <Icon name="magnet" />
           </button>
-          <button className="btn btn-small" onClick={() => addTrack('audio')} title="Add a sound track">
-            + Audio track
-          </button>
-          <label className="ed-check small">
-            <input type="checkbox" checked={snapOn} onChange={(e) => setSnapOn(e.target.checked)} /> Snap
-          </label>
-          <span className="ed-zoom-label dim small">Zoom</span>
-          <button className="btn btn-small" onClick={() => zoomBy(0.8)} title="Zoom out (−)">
-            −
-          </button>
-          <input type="range" min={2} max={300} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className="ed-zoom" aria-label="Zoom" />
-          <button className="btn btn-small" onClick={() => zoomBy(1.25)} title="Zoom in (=)">
-            +
-          </button>
-          <button className="btn btn-small" onClick={fit} title="Fit the whole edit (\)">
-            Fit
-          </button>
+          <span className="ed-zoomer">
+            <button className="ed-icon-btn small" onClick={() => zoomBy(0.8)} title="Zoom out (−)" aria-label="Zoom out">
+              <Icon name="minus" />
+            </button>
+            <input type="range" min={2} max={300} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className="ed-zoom" aria-label="Zoom" />
+            <button className="ed-icon-btn small" onClick={() => zoomBy(1.25)} title="Zoom in (=)" aria-label="Zoom in">
+              <Icon name="plus" />
+            </button>
+            <button className="btn btn-small ed-fit" onClick={fit} title="Fit the whole edit (\)">
+              Fit
+            </button>
+          </span>
         </div>
         {agent && (
           <div className={`ed-agent ${agent.undone ? 'undone' : ''}`} role="status">

@@ -19,6 +19,11 @@ import { ToolWriter } from './PromptWriter'
 import { useAccount } from './ComfyAccount'
 import { useHiggsfieldPlan } from './Providers'
 import WizIcon from './WizIcons'
+import posterFilm from '../assets/pages/projects.webp'
+import posterAd from '../assets/pages/effects.webp'
+import posterMv from '../assets/workflows/musicvideo.webp'
+import posterSite from '../assets/workflows/sizzle.webp'
+import { CoverPicker, Poster, Rail } from './PosterRails'
 import { confirmPaid } from '../paidConfirm'
 import { AD_BEATS, AD_LENGTHS, adBrief, BEAT_IDS, beatsOf, CTAS, ctaLine, PLATFORMS } from '../../../service/adbrief'
 import { applySuggestions, canUse, costWords, estimate as aboutPrice, filmMix, NAMES, PAID, PAYERS, priceWords, promptTarget, ROUTES, SHORT, shotVideo, suggest } from '../../../service/filmmodels'
@@ -249,6 +254,51 @@ function NewProject({ busy, onFilm, onAd, go, onClose }) {
   )
 }
 
+// "New game / load game" for films (Matthew 2026-11-30, "lets make new more visible ... netflix style that you can mouse
+// wheel or arrow through"): Start new (each kind of project, plus a promo from a website) and Continue (the newest
+// projects), as rows of posters (PosterRails.jsx, shared with Shots and Edit). Each project's cover is picked by
+// itself (a sketch, else the look book) and the person can pick their own ("of course we gotta let them pick the cover").
+const POSTERS = [
+  { id: 'film', name: 'Short film', sub: 'An idea or a script, scene by scene.', icon: 'film', art: posterFilm },
+  { id: 'ad', name: 'Commercial', sub: 'Your product, your message, a call to action.', icon: 'ad', art: posterAd },
+  { id: 'mv', name: 'Music video', sub: 'A song, cut into scenes on the beat.', icon: 'music', art: posterMv },
+  { id: 'site', name: 'From your website', sub: 'A promo film made from your site.', icon: 'screen', art: posterSite }
+]
+const POSTER_ART = { film: posterFilm, ad: posterAd, mv: posterMv }
+function StartRails({ items, busy, start, openAny, stepLabel, reload, notify }) {
+  const recent = (items || []).slice(0, 12)
+  const [covering, setCovering] = useState(null)
+  return (
+    <div className="proj-rails">
+      <Rail label="Start new">
+        {POSTERS.map((k, n) => (
+          <Poster key={k.id} n={n} kind={`new proj-poster-${k.id}`} art={k.art} icon={k.icon} plus="+ New" name={k.name} sub={k.sub} disabled={busy && k.id !== 'mv' && k.id !== 'site'} onClick={() => start(k.id)} />
+        ))}
+      </Rail>
+      {recent.length > 0 && (
+        <Rail label="Continue">
+          {recent.map((p, n) => (
+            <Poster key={p.id} n={n} art={p.cover ? fileUrl(p.cover) : POSTER_ART[p.kind === 'ad' ? 'ad' : p.kind === 'mv' ? 'mv' : 'film']} cover={!!p.cover} aspect={p.cover && !p.coverPicked ? p.aspect : null} plus={p.kind === 'ad' ? 'Commercial' : p.kind === 'mv' ? 'Music video' : 'Short film'} name={p.name} sub={p.kind === 'mv' ? `♪ ${clock(p.seconds || 0)}` : stepLabel(p)} title={p.logline || p.name} onClick={() => openAny(p)} onCover={() => setCovering(p)} />
+          ))}
+        </Rail>
+      )}
+      {covering && (
+        <CoverPicker
+          name={covering.name}
+          picked={covering.coverPicked}
+          current={covering.cover}
+          load={() => (covering.kind === 'mv' ? Promise.resolve([]) : P().coverChoices(covering.id))}
+          save={(file) => (covering.kind === 'mv' ? window.ivstudio.musicVideos.save(covering.id, { cover: file }) : P().setCover(covering.id, file))}
+          empty={covering.kind === 'mv' ? 'Pick a picture from this PC.' : 'Nothing filmed or drawn yet: pick a picture from this PC, or film a shot first.'}
+          notify={notify}
+          onSaved={reload}
+          onClose={() => setCovering(null)}
+        />
+      )}
+    </div>
+  )
+}
+
 export function ProjectsList({ notify, openProject, go }) {
   const [items, setItems] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -308,6 +358,15 @@ export function ProjectsList({ notify, openProject, go }) {
         <QuickBar search label="Search films" placeholder="Search your films" value={q} onChange={setQ} results=".shelf-tools" found={shown.length} noun="film" alt={{ label: '+ New', onClick: () => setChoosing(true), disabled: busy }} />
       </Stage>
       {choosing && <NewProject busy={busy} onFilm={() => (setChoosing(false), create())} onAd={() => (setChoosing(false), create('ad'))} go={go} onClose={() => setChoosing(false)} />}
+      <StartRails
+        items={items}
+        busy={busy}
+        openAny={openAny}
+        reload={load}
+        notify={notify}
+        stepLabel={(p) => `${STEPS.findIndex(([id]) => id === p.step) + 1} · ${label[p.step] || 'Idea'}${p.shots ? ` · ${plural(p.shots, 'shot')}` : ''}`}
+        start={(k) => (k === 'film' ? create() : k === 'ad' ? create('ad') : k === 'site' ? go('sizzle') : (go('musicvideo'), setTimeout(() => window.dispatchEvent(new CustomEvent('iv:mv-guide')), 250)))}
+      />
       <p className="lede">
         Turn an idea into a short film.
         <span className="lede-small dim">Say what it's about, get a script, cast your characters, see it as a storyboard, then film it shot by shot and watch it come together.</span>

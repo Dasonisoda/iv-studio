@@ -320,15 +320,15 @@ export class MusicVideos {
       .map((f) => readJson(path.join(this.dir, f), null))
       .filter(Boolean)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .map((m) => ({ id: m.id, kind: 'mv', name: m.name, idea: m.idea || '', aspect: m.aspect, song: m.song?.name || null, seconds: m.song?.duration || 0, scenes: m.scenes.length, updatedAt: m.updatedAt }))
+      .map((m) => ({ id: m.id, kind: 'mv', name: m.name, idea: m.idea || '', aspect: m.aspect, song: m.song?.name || null, seconds: m.song?.duration || 0, scenes: m.scenes.length, cover: m.cover && fs.existsSync(m.cover) ? m.cover : null, coverPicked: !!(m.cover && fs.existsSync(m.cover)), updatedAt: m.updatedAt }))
   }
   get(id) {
     const m = readJson(this.file(id), null)
     if (!m) throw new Error(`No music video ${id}`)
     return m
   }
-  write(m) {
-    m.updatedAt = now()
+  write(m, { keep = false } = {}) {
+    if (!keep || !m.updatedAt) m.updatedAt = now()
     writeJson(this.file(m.id), m)
     return m
   }
@@ -365,13 +365,19 @@ export class MusicVideos {
     if ('idea' in patch) m.idea = String(patch.idea || '')
     if ('aspect' in patch && MV_ASPECTS.includes(patch.aspect)) m.aspect = patch.aspect
     if ('cast' in patch) m.cast = cleanCast(patch.cast)
+    // the cover the person picked (Projects' Continue posters), or null for none
+    if ('cover' in patch) {
+      if (patch.cover != null && (!/\.(png|jpe?g|webp)$/i.test(String(patch.cover)) || !fs.existsSync(patch.cover))) throw new Error('Pick a picture (PNG, JPG or WebP) on this PC.')
+      m.cover = patch.cover || null
+    }
     if ('scenes' in patch) {
       const scenes = (patch.scenes || []).map((s) => blankScene({ ...s, start: round3(Number(s.start)), end: round3(Number(s.end)) }))
       const problems = scenesProblems(scenes, m.song.duration)
       if (problems.length) throw new Error(problems.join(' '))
       m.scenes = scenes
     }
-    return this.write(m)
+    // a new cover alone doesn't move the video up the Continue row
+    return this.write(m, { keep: Object.keys(patch).length > 0 && Object.keys(patch).every((k) => k === 'cover') })
   }
 
   // A scene edit by name: split (at a time, or the bar nearest the middle), merge, move (the cut after scene i by

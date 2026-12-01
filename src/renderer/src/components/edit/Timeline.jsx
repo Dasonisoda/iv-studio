@@ -6,7 +6,22 @@ import { reducedMotion } from '../../a11y'
 export const HEAD = 176
 const RULER = 30
 const SNAP_PX = 8
-const laneHeight = (t) => (t.kind === 'text' ? 34 : t.kind === 'video' ? 64 : 54)
+// a tall V1 so its filmstrips read, a medium V2 and up, slim sound tracks (the visual upgrade, 2026-11-30)
+const laneHeight = (t) => (t.kind === 'text' ? 36 : t.kind === 'video' ? (t.id === 'V1' ? 104 : 60) : 48)
+// mute and solo as icons, not letters
+const Speaker = () => (
+  <svg viewBox="0 0 16 16" aria-hidden="true">
+    <path d="M2 6h3l4-3v10l-4-3H2z" fill="currentColor" />
+    <path d="M11.5 5.5a3.5 3.5 0 0 1 0 5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+  </svg>
+)
+const Phones = () => (
+  <svg viewBox="0 0 16 16" aria-hidden="true">
+    <path d="M2.5 10V8a5.5 5.5 0 0 1 11 0v2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+    <rect x="2" y="9" width="3" height="5" rx="1" fill="currentColor" />
+    <rect x="11" y="9" width="3" height="5" rx="1" fill="currentColor" />
+  </svg>
+)
 
 const Eye = ({ off }) => (
   <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -39,8 +54,8 @@ function TrackHead({ t, height, target, empty, onTarget, onTrack, onRemove }) {
       <div className="tl-sws">
         {t.kind !== 'audio' && sw('hidden', '', t.hidden ? 'Show this track' : 'Hide this track', <Eye off={t.hidden} />)}
         {sw('locked', '', t.locked ? 'Unlock' : 'Lock: no changes, by you or an agent', <Lock />)}
-        {t.kind !== 'text' && sw('muted', 'M', t.kind === 'video' ? 'Mute the sound of this track\'s clips' : 'Mute')}
-        {t.kind !== 'text' && sw('solo', 'S', 'Solo: hear only soloed tracks')}
+        {t.kind !== 'text' && sw('muted', 'M', t.kind === 'video' ? 'Mute the sound of this track\'s clips (M)' : 'Mute (M)', <Speaker />)}
+        {t.kind !== 'text' && sw('solo', 'S', 'Solo: hear only soloed tracks (S)', <Phones />)}
       </div>
       {empty && onRemove && (
         <button className="tl-remove" title={`Remove ${t.id}`} onClick={() => onRemove(t.id)}>
@@ -76,7 +91,8 @@ function Clip({ c, m, kind, zoom, height, selected, tool, locked, onPointerDown,
   const strip = useStrip(kind === 'video' ? m : null)
   const wave = usePeaks(kind === 'audio' || kind === 'video' ? m : null)
   const width = Math.max(6, clipLength(c) * zoom)
-  const label = kind === 'text' ? c.text?.content || 'Title' : m?.name || 'Missing media'
+  // a clip is called by its shot's name (the file's name stays in the tooltip)
+  const label = kind === 'text' ? c.text?.content || 'Title' : m ? m.source?.label || m.label || m.name : 'Missing media'
   const inner = height - 2
   const waveH = kind === 'video' ? 14 : inner - 16
   return (
@@ -87,17 +103,18 @@ function Clip({ c, m, kind, zoom, height, selected, tool, locked, onPointerDown,
       onPointerMove={cutting ? (e) => setGuide(e.clientX - e.currentTarget.getBoundingClientRect().left) : undefined}
       onPointerLeave={cutting ? () => setGuide(null) : undefined}
       onContextMenu={onContextMenu}
-      title={`${label} · ${clipLength(c).toFixed(2)} s`}
+      title={`${label} · ${clipLength(c).toFixed(2)} s${m?.name && m.name !== label ? `\n${m.name}` : ''}`}
     >
       {(kind === 'video' || kind === 'image') && <Filmstrip m={m} strip={strip} from={c.in} to={c.out} width={width} height={kind === 'video' && wave ? inner - waveH : inner} />}
       {wave && (kind === 'audio' || kind === 'video') && (
         <div className={`tl-wave ${kind}`} style={{ height: waveH }}>
-          <Wave wave={wave} from={c.in} to={c.out} width={width} height={waveH} color={kind === 'video' ? 'rgba(244, 236, 220, 0.7)' : undefined} />
+          <Wave wave={wave} from={c.in} to={c.out} width={width} height={waveH} color={kind === 'video' ? 'rgba(244, 236, 220, 0.7)' : 'rgba(244, 123, 138, 0.9)'} />
         </div>
       )}
       {c.fadeIn > 0 && <span className="tl-fade in" style={{ width: c.fadeIn * zoom }} />}
       {c.fadeOut > 0 && <span className="tl-fade out" style={{ width: c.fadeOut * zoom }} />}
       <span className="tl-clip-name">{label}</span>
+      {kind !== 'text' && width > 110 && <span className="tl-clip-dur mono">{clipLength(c).toFixed(1)} s</span>}
       {cutting && guide != null && <span className="tl-cut-guide" style={{ left: guide }} />}
       {!locked && tool !== 'razor' && (
         <>
@@ -367,6 +384,7 @@ export default function Timeline({ tracks, clips, media, markers, time, zoom, se
                   onMenu(e, { track: t, at, gap: before && { track: t.id, from: clipEnd(before), to: after ? after.start : null } })
                 }}
               >
+                {empty && !gens.some((g) => g.track === t.id) && <span className="tl-drop small">{t.kind === 'text' ? 'Titles go here' : t.kind === 'audio' ? 'Drop songs, lines or sounds here' : 'Drop clips here'}</span>}
                 {live
                   .filter((c) => c.track === t.id)
                   .map((c) => (

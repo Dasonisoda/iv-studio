@@ -3,6 +3,7 @@ import { isHarness } from './harness.js'
 // Projects, jobs and characters live as JSON in the data folder, so either process can pick up the
 // other's work. ComfyUI does the rendering; this records what was asked, what ran and what came out.
 import { randomUUID } from 'node:crypto'
+import { checkCover } from './covers.js'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import { speaks } from './softmouth.js'
@@ -335,6 +336,15 @@ export class Studio {
     for (const j of p.jobs) fs.rmSync(this.jobFile(j), { force: true })
     fs.rmSync(this.projectFile(id), { force: true })
     return true
+  }
+  // The cover the person picked for a shot (Shots' Continue row): a picture on this PC, or null for its take. A new
+  // cover isn't work on the shot, so it keeps its place in the row.
+  setProjectCover(id, file = null) {
+    checkCover(file)
+    const p = this.getProject(id)
+    p.cover = file || null
+    writeJson(this.projectFile(id), p)
+    return p
   }
   renameProject(id, name) {
     const p = this.getProject(id)

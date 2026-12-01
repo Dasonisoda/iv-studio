@@ -9,6 +9,17 @@
     max-width: 1440px;
   }
 }
+/* ultrawide windows: every page uses the width instead of leaving it empty on the right (Matthew 2026-11-30, "on my
+   ultrawide there is all this dead space on every page on the right"); Live preview in a right-hand corner keeps its
+   own room beside the page (LivePip.jsx sets --pip-room) */
+@media (min-width: 2100px) {
+  .page > div {
+    max-width: 2600px;
+  }
+  body.pip-right .page > div {
+    max-width: min(2600px, calc(100% - var(--pip-room, 400px)));
+  }
+}
 
 /* titlebar status, same as IV Avatar */
 .engine-badge {
@@ -22965,4 +22976,1090 @@ html.chat-window body {
     flex: 1 1 100%;
     width: 100%;
   }
+}
+
+/* Projects: Start new / Continue rows of posters (Matthew 2026-11-30, "netflix style") */
+.proj-rails {
+  display: grid;
+  gap: 22px;
+  margin: 26px 0 8px;
+  min-width: 0;
+}
+.proj-rail {
+  min-width: 0;
+}
+.proj-rail-label {
+  margin: 0 0 10px;
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--paper);
+  font-weight: 600;
+}
+.proj-rail-wrap {
+  position: relative;
+  min-width: 0;
+}
+.proj-rail-row {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  padding: 6px 2px 14px;
+  outline: none;
+}
+.proj-rail-row::-webkit-scrollbar {
+  display: none;
+}
+.proj-rail-arrow {
+  position: absolute;
+  top: calc(50% - 4px);
+  transform: translateY(-50%);
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  padding: 0 0 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: rgba(10, 8, 9, 0.86);
+  color: var(--paper);
+  font-size: 28px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  transition: opacity 0.2s, border-color 0.2s, color 0.2s;
+}
+.proj-rail-arrow:hover {
+  border-color: var(--red);
+  color: var(--red-hi);
+}
+.proj-rail-arrow.left {
+  left: -14px;
+}
+.proj-rail-arrow.right {
+  right: -14px;
+}
+.proj-rail-arrow.off {
+  opacity: 0;
+  pointer-events: none;
+}
+.proj-poster {
+  position: relative;
+  flex: 0 0 clamp(220px, 24vw, 300px);
+  aspect-ratio: 16 / 10;
+  display: flex;
+  align-items: flex-end;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--ink-2);
+  color: var(--paper);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  scroll-snap-align: start;
+  animation: shot-step-fwd 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(var(--n) * 50ms);
+  transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.2s, box-shadow 0.22s;
+}
+.proj-poster.new {
+  flex-basis: clamp(240px, 27vw, 340px);
+}
+.proj-poster-art {
+  position: absolute;
+  inset: 0;
+  background: var(--art) center var(--focus, 38%) / cover no-repeat;
+  transition: transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1), filter 0.3s;
+  filter: saturate(0.9) brightness(0.72);
+}
+.proj-poster-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(10, 8, 9, 0) 25%, rgba(10, 8, 9, 0.72) 62%, rgba(10, 8, 9, 0.95) 100%);
+}
+.proj-poster-art.cover {
+  filter: brightness(0.8);
+}
+.proj-poster-icon {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: rgba(10, 8, 9, 0.6);
+  color: var(--red-hi);
+  backdrop-filter: blur(4px);
+}
+.proj-poster-body {
+  position: relative;
+  display: grid;
+  gap: 3px;
+  padding: 14px 16px 14px;
+  width: 100%;
+  min-width: 0;
+}
+.proj-poster-plus {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--red-hi);
+}
+.proj-poster-name {
+  font-family: 'Barlow Condensed', 'Barlow', Impact, sans-serif;
+  font-weight: 700;
+  font-size: clamp(22px, 2.2vw, 28px);
+  line-height: 1.05;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.proj-poster-sub {
+  color: rgba(244, 236, 220, 0.82);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.proj-poster:hover:not(:disabled),
+.proj-poster:focus-visible {
+  transform: translateY(-4px) scale(1.03);
+  border-color: var(--red);
+  box-shadow: 0 16px 36px rgba(var(--accent-rgb), 0.22);
+  outline: none;
+  z-index: 1;
+}
+.proj-poster:hover .proj-poster-art,
+.proj-poster:focus-visible .proj-poster-art {
+  transform: scale(1.06);
+  filter: saturate(1.05) brightness(0.86);
+}
+.proj-poster:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+@media (prefers-reduced-motion: reduce) {
+  .proj-poster,
+  .proj-poster-art {
+    animation: none;
+    transition: none;
+  }
+}
+@media (max-width: 760px) {
+  /* one poster and a peek of the next, sized to the row (not the window) so it fits beside the app's menu */
+  .proj-rail-row > .proj-poster,
+  .proj-rail-row > .proj-poster-slot {
+    flex: 0 0 88%;
+  }
+  .proj-poster {
+    aspect-ratio: 4 / 3;
+  }
+  .proj-poster-cover-btn {
+    width: 44px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+  }
+  .proj-cover-word {
+    display: none;
+  }
+  .proj-poster-slot > .proj-poster {
+    flex: 1 1 auto;
+  }
+  .proj-rail-arrow {
+    display: none;
+  }
+}
+
+/* Picking a project's cover (Continue posters) */
+.proj-poster-slot {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  scroll-snap-align: start;
+}
+.proj-poster-slot .proj-poster {
+  animation-delay: calc(var(--n) * 50ms);
+}
+.proj-poster-cover-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: rgba(10, 8, 9, 0.78);
+  color: var(--paper);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s, border-color 0.2s;
+}
+.proj-poster-slot:hover .proj-poster-cover-btn,
+.proj-poster-slot:focus-within .proj-poster-cover-btn {
+  opacity: 1;
+}
+.proj-poster-cover-btn:hover,
+.proj-poster-cover-btn:focus-visible {
+  border-color: var(--red);
+  outline: none;
+}
+.proj-cover-pick {
+  width: min(880px, 94vw);
+}
+.proj-cover-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px;
+  max-height: min(56vh, 520px);
+  overflow-y: auto;
+  margin: 12px 0 16px;
+  padding: 2px;
+}
+.proj-cover-choice {
+  display: grid;
+  gap: 6px;
+  padding: 0 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--ink-2);
+  color: var(--paper);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s, transform 0.2s;
+}
+.proj-cover-choice img {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  display: block;
+}
+.proj-cover-choice span {
+  padding: 0 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.proj-cover-choice:hover,
+.proj-cover-choice:focus-visible,
+.proj-cover-choice.on {
+  border-color: var(--red);
+  transform: translateY(-2px);
+  outline: none;
+}
+.proj-cover-acts {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.proj-cover-acts .btn {
+  min-height: 44px;
+}
+@media (hover: none), (max-width: 760px) {
+  .proj-poster-cover-btn {
+    opacity: 1;
+    min-height: 44px;
+  }
+}
+
+/* Posters that are a video (a shot's take): it fills the poster and plays under the pointer */
+.proj-poster-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center var(--focus, 38%);
+  filter: brightness(0.8);
+  transition: transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1), filter 0.3s;
+}
+.proj-poster-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(10, 8, 9, 0) 25%, rgba(10, 8, 9, 0.72) 62%, rgba(10, 8, 9, 0.95) 100%);
+}
+.proj-poster:hover .proj-poster-video,
+.proj-poster:focus-visible .proj-poster-video {
+  transform: scale(1.04);
+  filter: brightness(0.95);
+}
+.proj-cover-choice video {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  display: block;
+}
+.proj-cover-blank {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 10;
+  background: rgba(255, 255, 255, 0.03);
+}
+.proj-cover-choice[aria-pressed='true'] {
+  border-color: var(--red);
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.5);
+}
+
+/* ---------- The editor's visual upgrade (Matthew 2026-11-30: "the editor can use a visual upgrade with this new
+   stuff like the other pages"; plan docs/iv-studio-editor-upgrade). Only the look: every panel, tool and key works
+   as before. Cards with one heading style, the bin as poster tiles, one monitor with Source / Program tabs, an icon
+   toolbar, and a timeline with a tall filmstrip V1, slim sound tracks, chips on clips and a capped playhead. ---------- */
+.ed-v2 {
+  gap: 0;
+}
+.ed-v2 .ed-top {
+  gap: 14px;
+  padding: 8px 10px 8px 4px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.12), transparent 42%), var(--ink-2);
+  min-width: 0;
+}
+.ed-v2 .ed-back {
+  padding-left: 10px;
+  white-space: nowrap;
+}
+.ed-v2 .ed-name {
+  font: 700 30px/1 var(--display);
+  letter-spacing: 0.01em;
+  flex: 0 1 420px;
+}
+.ed-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.ed-chip {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--paper-dim);
+  white-space: nowrap;
+}
+.ed-v2 .ed-export {
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.ed-v2 .ed-export .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.ed-v2 .ed-export-btn {
+  box-shadow: 0 8px 24px rgba(var(--accent-rgb), 0.32);
+}
+.ed-ico {
+  flex: none;
+}
+
+/* panels as cards */
+.ed-v2 .ed-panels {
+  gap: 0;
+}
+.ed-v2 .ed-panel {
+  border-radius: 14px;
+  border-color: var(--line);
+}
+.ed-v2 .ed-panel-head {
+  padding: 9px 14px;
+  min-height: 44px;
+}
+.ed-v2 .ed-panel-head .label {
+  font: 700 15px/1 var(--display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--paper);
+}
+.ed-v2 .ed-split.v::after {
+  left: 2px;
+  border-radius: 2px;
+}
+
+/* the bin: poster tiles with the shot's name over the frame */
+.ed-v2 .ed-tabs button {
+  font-size: 16px;
+  letter-spacing: 0.06em;
+}
+.ed-v2 .ed-search {
+  border-radius: 9px;
+  min-height: 34px;
+}
+.ed-v2 .ed-bins button {
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+.ed-v2 .ed-bins button.on {
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--red-hi);
+}
+.ed-v2 .bin-grid {
+  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+  gap: 10px;
+  padding: 12px;
+}
+.ed-v2 .bin-tile {
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
+}
+.ed-v2 .bin-tile:hover {
+  transform: translateY(-2px);
+  border-color: var(--line-strong);
+}
+.ed-v2 .bin-tile.on {
+  border-color: var(--red);
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.4);
+}
+.ed-v2 .bin-thumb {
+  aspect-ratio: 16 / 10;
+}
+.ed-v2 .bin-thumb::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 45%, rgba(10, 8, 9, 0.9));
+  pointer-events: none;
+}
+.ed-v2 .bin-dur {
+  top: 5px;
+  right: 5px;
+  bottom: auto;
+  border-radius: 6px;
+  padding: 1px 6px;
+  z-index: 1;
+}
+.ed-v2 .bin-thumb .bin-name {
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  bottom: 5px;
+  z-index: 1;
+  font-weight: 600;
+  font-size: 11px;
+}
+.ed-v2 .bin-sub {
+  padding: 2px 7px 5px;
+}
+
+/* one monitor: Source and Program share the space; the tabs pick which shows */
+.ed-monitors {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+}
+.ed-monitors > .ed-monitor {
+  grid-area: 1 / 1;
+}
+.ed-monitors.on-program > .ed-source,
+.ed-monitors.on-source > .ed-program {
+  visibility: hidden;
+  pointer-events: none;
+}
+.ed-mon-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  flex: none;
+}
+.ed-mon-tabs button {
+  border: 0;
+  background: none;
+  color: var(--paper-dim);
+  font: 400 11px/1 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 7px 12px;
+  min-height: 30px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.ed-mon-tabs button.on {
+  background: rgba(var(--accent-rgb), 0.2);
+  color: var(--red-hi);
+}
+.ed-v2 .ed-monitor.active {
+  border-color: var(--line-strong);
+}
+.ed-v2 .ed-screen-empty {
+  display: grid;
+  gap: 6px;
+  max-width: 340px;
+}
+.ed-v2 .ed-screen-empty b {
+  font: 700 20px/1.1 var(--display);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--paper);
+}
+.ed-v2 .ed-transport {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  flex-wrap: wrap;
+}
+.ed-v2 .ed-tc {
+  font-size: 15px;
+  letter-spacing: 0.05em;
+}
+.ed-transport-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.ed-round {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--paper);
+  cursor: pointer;
+  padding: 0;
+}
+.ed-round:hover:not(:disabled) {
+  border-color: var(--red);
+  color: var(--red-hi);
+}
+.ed-round.ed-play {
+  width: 48px;
+  height: 48px;
+  background: var(--paper);
+  color: var(--ink);
+  border-color: var(--paper);
+  font-size: 16px;
+}
+.ed-round.ed-play:hover:not(:disabled) {
+  background: var(--red);
+  border-color: var(--red);
+  color: #fff;
+}
+.ed-round:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* the right panel: the clip's card first */
+.ed-clip-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px;
+  border-radius: 10px;
+  background: rgba(var(--accent-rgb), 0.08);
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  min-width: 0;
+}
+.ed-clip-card video,
+.ed-clip-card img {
+  width: 68px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 6px;
+  flex: none;
+  background: #000;
+}
+.ed-clip-glyph {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--red-hi);
+  flex: none;
+}
+.ed-clip-words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.ed-clip-words b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.ed-field {
+  display: grid;
+  gap: 6px;
+}
+.ed-v2 .ed-seg {
+  border-radius: 10px;
+}
+
+/* the toolbar: tools with key caps, icon actions, + Track, snap and zoom */
+.ed-v2 .ed-toolbar {
+  margin: 10px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--ink-2);
+}
+.ed-v2 .ed-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+.ed-v2 .ed-toolset {
+  border-radius: 10px;
+}
+.ed-v2 .ed-toolset button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  border-radius: 8px;
+}
+.ed-key {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+  opacity: 0.7;
+}
+.ed-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--paper);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.ed-icon-btn.small {
+  width: 32px;
+  height: 32px;
+}
+.ed-icon-btn:hover:not(:disabled) {
+  border-color: var(--red);
+  color: var(--red-hi);
+}
+.ed-icon-btn.on {
+  background: rgba(var(--accent-rgb), 0.18);
+  border-color: rgba(var(--accent-rgb), 0.6);
+  color: var(--red-hi);
+}
+.ed-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.ed-grow {
+  flex: 1;
+}
+.ed-addtrack {
+  position: relative;
+}
+.ed-addtrack > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.ed-addtrack > summary::-webkit-details-marker {
+  display: none;
+}
+.ed-addtrack-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--ink-2);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+  min-width: 150px;
+}
+.ed-addtrack-menu .btn {
+  justify-content: flex-start;
+  min-height: 36px;
+}
+.ed-zoomer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ed-v2 .ed-zoom {
+  width: 120px;
+  accent-color: var(--red);
+}
+.ed-v2 .ed-fit {
+  min-height: 32px;
+  border-radius: 8px;
+}
+
+/* the timeline */
+.ed-v2 .tl {
+  border-radius: 14px;
+}
+.ed-v2 .tl-row {
+  border-bottom-color: rgba(255, 255, 255, 0.05);
+}
+.ed-v2 .tl-head {
+  background: #171117;
+}
+.ed-v2 .tl-head.video,
+.ed-v2 .tl-head.audio {
+  background: #171117;
+}
+.ed-v2 .tl-head.target {
+  box-shadow: inset 3px 0 0 var(--red);
+  border-left-color: transparent;
+}
+.ed-v2 .tl-sw {
+  border-radius: 6px;
+}
+.ed-v2 .tl-lane.audio {
+  background: rgba(var(--accent-rgb), 0.02);
+}
+.ed-v2 .tl-clip {
+  border-radius: 9px;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.ed-v2 .tl-clip.video,
+.ed-v2 .tl-clip.image {
+  background: #2a1820;
+}
+.ed-v2 .tl-clip.audio {
+  background: rgba(var(--accent-rgb), 0.1);
+  border-color: rgba(var(--accent-rgb), 0.35);
+}
+.ed-v2 .tl-clip.text {
+  border-radius: 999px;
+  background: rgba(var(--accent-rgb), 0.16);
+  border-color: rgba(var(--accent-rgb), 0.5);
+  color: var(--red-hi);
+}
+.ed-v2 .tl-clip.on {
+  border: 2px solid var(--red);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.25), 0 10px 24px rgba(var(--accent-rgb), 0.22);
+}
+.ed-v2 .tl-clip-name {
+  left: 7px;
+  top: 6px;
+  max-width: calc(100% - 70px);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(10, 8, 9, 0.72);
+  font-weight: 600;
+}
+.ed-v2 .tl-clip.text .tl-clip-name {
+  max-width: 100%;
+}
+.tl-clip-dur {
+  position: absolute;
+  right: 7px;
+  top: 6px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(10, 8, 9, 0.72);
+  font-size: 10px;
+  pointer-events: none;
+}
+.ed-v2 .tl-clip.on .tl-edge {
+  background: var(--red);
+}
+.ed-v2 .tl-wave.video {
+  background: linear-gradient(180deg, transparent, rgba(10, 8, 9, 0.75));
+}
+.tl-drop {
+  position: absolute;
+  inset: 5px 8px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  color: var(--paper-dim);
+  pointer-events: none;
+  white-space: nowrap;
+  max-width: 960px;
+}
+.ed-v2 .tl-playhead {
+  width: 2px;
+  box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.7);
+}
+.ed-v2 .tl-playhead::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -6px;
+  border: 7px solid transparent;
+  border-top: 9px solid var(--red);
+}
+
+/* narrow windows: the header wraps, the toolbar wraps, buttons stay 44 px */
+@media (max-width: 900px) {
+  .ed-v2 .ed-top {
+    flex-wrap: wrap;
+  }
+  .ed-v2 .ed-name {
+    flex: 1 1 100%;
+  }
+  .ed-v2 .ed-export {
+    margin-left: 0;
+    justify-content: flex-start;
+  }
+  .ed-v2 .ed-icon-btn,
+  .ed-v2 .ed-round,
+  .ed-v2 .ed-export .btn,
+  .ed-v2 .ed-addtrack > summary {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .ed-v2 .ed-icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* the editor's upgrade, tightened after its first look in the window (2026-11-30): a one-line header with compact
+   buttons and a red Export, a round Play, a one-line toolbar, and smaller print on the clip card */
+.ed-v2 .ed-top {
+  flex-wrap: nowrap;
+}
+.ed-v2 .ed-export {
+  flex-wrap: nowrap;
+}
+.ed-v2 .ed-export .btn {
+  padding: 0 12px;
+  min-height: 36px;
+  font: 600 12px/1 var(--body);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  gap: 6px;
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.03);
+}
+.ed-v2 .ed-export .btn:hover:not(:disabled) {
+  border-color: var(--red);
+  color: var(--red-hi);
+}
+.ed-v2 .ed-export .btn.ed-export-btn {
+  background: var(--red);
+  border-color: var(--red);
+  color: #fff;
+}
+.ed-v2 .ed-export .btn.ed-export-btn:hover:not(:disabled) {
+  background: var(--red-hi);
+  color: #fff;
+}
+.ed-v2 .ed-round.ed-play {
+  min-width: 0;
+  width: 48px;
+  padding: 0;
+}
+.ed-v2 .ed-toolbar {
+  margin: 10px 0;
+  padding: 6px 8px;
+  border-radius: 14px;
+}
+.ed-v2 .ed-tools {
+  flex-wrap: nowrap;
+  gap: 4px;
+  min-width: 0;
+}
+.ed-v2 .ed-toolset button {
+  padding: 0 9px;
+  font-size: 13px;
+}
+.ed-v2 .ed-icon-btn {
+  width: 34px;
+  height: 34px;
+}
+.ed-v2 .ed-icon-btn.small {
+  width: 28px;
+  height: 28px;
+}
+.ed-v2 .ed-zoom {
+  width: 90px;
+}
+.ed-v2 .ed-addtrack > summary {
+  padding: 0 11px;
+  min-height: 34px;
+  font: 600 12px/1 var(--body);
+  text-transform: none;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.03);
+}
+.ed-v2 .ed-fit {
+  padding: 0 10px;
+  min-height: 28px;
+}
+.ed-v2 .ed-clip-words .mono {
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  line-height: 1.4;
+}
+.ed-v2 .ed-mon-tabs + .ed-monitor-name {
+  min-width: 0;
+}
+/* the bin's names show over the frame, and the tiles keep their shape */
+.ed-v2 .bin-tile {
+  align-content: stretch;
+}
+.ed-v2 .bin-thumb .bin-name {
+  color: #fff;
+  text-shadow: 0 1px 3px #000;
+  display: block;
+}
+@media (max-width: 1250px) {
+  .ed-v2 .ed-toolset .ed-key,
+  .ed-v2 .ed-chips .ed-chip:nth-child(2) {
+    display: none;
+  }
+  .ed-v2 .ed-export .btn:not(.ed-export-btn) .ed-btn-word {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .ed-v2 .ed-top,
+  .ed-v2 .ed-export,
+  .ed-v2 .ed-tools {
+    flex-wrap: wrap;
+  }
+}
+
+/* "+ New" under the search on Projects, Shots, Edit and the audio pages: a bold red button (Matthew 2026-11-30, "can
+   we make this more visible") */
+.stage-alt {
+  margin-top: 16px;
+}
+.stage-alt .btn {
+  min-height: 46px;
+  padding: 0 26px;
+  border-radius: 999px;
+  background: var(--red);
+  color: #fff;
+  font: 700 18px/1 var(--display);
+  letter-spacing: 0.08em;
+  box-shadow: 0 10px 30px rgba(var(--accent-rgb), 0.45), 0 0 0 1px rgba(255, 255, 255, 0.12) inset;
+  transition: transform 0.15s, box-shadow 0.15s, background 0.15s;
+}
+.stage-alt .btn:hover:not(:disabled),
+.stage-alt .btn:focus-visible {
+  background: var(--red-hi);
+  transform: translateY(-2px);
+  box-shadow: 0 14px 36px rgba(var(--accent-rgb), 0.55), 0 0 0 1px rgba(255, 255, 255, 0.2) inset;
+  outline: none;
+}
+.stage-alt .btn:disabled {
+  opacity: 0.6;
+}
+
+/* the editor's upgrade in narrower windows (checked at about 1030 and 780 px of page): the name gives way first,
+   the chips and button words drop, the side panels narrow so the monitor keeps the room, the toolbar's buttons
+   never squash (the bar scrolls sideways instead), and below 900 px the panels stack with the monitor first */
+.ed-v2 .ed-name {
+  min-width: 120px;
+  flex: 1 1 260px;
+  text-overflow: ellipsis;
+}
+.ed-v2 .ed-chips {
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+.ed-v2 .ed-export {
+  flex: none;
+}
+.ed-v2 .ed-tools > * {
+  flex: none;
+}
+.ed-v2 .ed-tools {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ed-v2 .ed-tools::-webkit-scrollbar {
+  display: none;
+}
+@media (max-width: 1250px) {
+  .ed-v2 .ed-chips {
+    display: none;
+  }
+  .ed-v2 .ed-panels {
+    grid-template-columns: minmax(170px, 22%) 6px minmax(0, 1fr) 6px minmax(200px, 25%) !important;
+  }
+  .ed-v2 .ed-toolset button {
+    padding: 0 8px;
+  }
+  .ed-v2 .ed-zoom {
+    width: 70px;
+  }
+}
+@media (max-width: 1100px) {
+  .ed-v2 .ed-toolset button .ed-tool-word {
+    display: none;
+  }
+  .ed-v2 .ed-transport-btns .ed-round:not(.ed-play):nth-child(1),
+  .ed-v2 .ed-transport-btns .ed-round:not(.ed-play):nth-child(5) {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .ed-v2 .ed-panels {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-auto-rows: minmax(280px, auto);
+    overflow-y: auto;
+    gap: 10px;
+  }
+  .ed-v2 .ed-panels > .ed-split {
+    display: none;
+  }
+  .ed-v2 .ed-monitors {
+    order: -1;
+  }
+}
+
+/* a narrow bin: its search takes a line of its own */
+.ed-v2 .ed-bin-tools {
+  flex-wrap: wrap;
+}
+.ed-v2 .ed-bin-tools .ed-search {
+  flex: 1 1 140px;
 }

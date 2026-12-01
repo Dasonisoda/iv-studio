@@ -43,6 +43,7 @@ import { ComfyInstaller, checkFolder, latestAsset, pickBuild, suggestFolder } fr
 import { createHash, randomBytes } from 'node:crypto'
 import { Edits, FORMATS, LOUDNESS } from '../service/edits'
 import { EditGen } from '../service/editgen'
+import { frameOf } from '../service/covers.js'
 import { Productions } from '../service/productions'
 import { Reels } from '../service/reel'
 import { MusicVideos } from '../service/musicvideo'
@@ -1203,6 +1204,20 @@ app.whenReady().then(() => {
   handle('edits:list', () => edits.list())
   handle('edits:get', (id) => edits.get(id))
   handle('edits:create', (name) => edits.create(name))
+  // Edit's Continue row: a picked cover and the frames to pick from; Start new's "From your shots": each shot's
+  // newest finished take (else its newest take) end to end
+  handle('edits:setCover', (id, file) => edits.setCover(id, file))
+  handle('edits:coverChoices', (id) => edits.coverChoices(id))
+  handle('edits:fromShots', async (ids, name) => {
+    const items = []
+    for (const id of ids || []) {
+      const p = studio.getProject(id)
+      const outs = studio.listJobs(id).filter((j) => j.status === 'success').flatMap((j) => j.outputs || [])
+      const o = outs.filter((x) => x.kind === 'final').at(-1) || outs.filter((x) => x.kind === 'preview').at(-1)
+      if (o) items.push({ file: await localCopy(o), label: p.name })
+    }
+    return edits.fromFiles(name || 'Untitled edit', items)
+  })
   // An agent (the MCP server) can change edits and Settings -> Models too: an open edit reloads in the
   // window, and renders pick up the models. Saves from the window itself are not echoed back.
   const ownWrites = new Map() // edit id -> updatedAt of the window's last save
@@ -1292,6 +1307,9 @@ app.whenReady().then(() => {
   ivWorkspace.capture(pendingWorkspaceArgs);ivWorkspace.ready()
   handle('workspace:call',(method,args)=>{if(!Object.hasOwn(ivWorkspace.api,method))throw Error('Unknown workspace action.');return ivWorkspace.api[method](args||{})})
   handle('productions:list', () => productions.list())
+  // the cover the person picks for a film (Projects' Continue posters)
+  handle('productions:coverChoices', (id) => productions.coverChoices(id))
+  handle('productions:setCover', (id, file) => productions.setCover(id, file))
   handle('productions:get', (id) => productions.view(id))
   handle('productions:create', (opts) => productions.create(opts))
   handle('productions:update', (id, patch) => productions.update(id, patch))
@@ -3043,7 +3061,9 @@ app.whenReady().then(() => {
       const previews = jobs.flatMap((j) => j.outputs.filter((o) => o.kind === 'preview'))
       // the latest run's request, for Shots' filters (kind of shot, who's in it, its shape)
       const req = [...jobs].reverse().find((j) => j.plan?.request)?.plan.request || {}
-      return { ...p, jobCount: jobs.length, cover: (finals.at(-1) || previews.at(-1))?.url || null, finals: finals.length, running: jobs.some((j) => !['success', 'error', 'cancelled'].includes(j.status)), mode: req.mode || null, character: req.character || 'none', aspect: req.aspect || null }
+      // coverPicture: the cover the person picked (Shots' Continue row); cover is the newest take, the automatic one
+      const picked = p.cover && fs.existsSync(p.cover) ? p.cover : null
+      return { ...p, jobCount: jobs.length, cover: (finals.at(-1) || previews.at(-1))?.url || null, coverPicture: picked, coverPicked: !!picked, finals: finals.length, previews: previews.length, running: jobs.some((j) => !['success', 'error', 'cancelled'].includes(j.status)), mode: req.mode || null, character: req.character || 'none', aspect: req.aspect || null }
     })
   )
   handle('sequences:list', () => studio.listSequences())
@@ -3134,6 +3154,26 @@ app.whenReady().then(() => {
   handle('ac:delete', (id) => animalCams.delete(id))
   handle('projects:get', (id) => ({ project: studio.getProject(id), jobs: studio.listJobs(id) }))
   handle('projects:rename', (id, name) => studio.renameProject(id, name))
+  // a shot's cover (Shots' Continue row): a frame from the middle of each of its takes and finals, newest first
+  handle('projects:setCover', (id, file) => studio.setProjectCover(id, file))
+  handle('projects:coverChoices', async (id) => {
+    const out = []
+    const jobs = studio.listJobs(id).filter((j) => j.status === 'success').reverse()
+    for (const [k, j] of jobs.entries()) {
+      for (const o of (j.outputs || []).filter((x) => ['preview', 'final'].includes(x.kind))) {
+        if (out.length >= 16) break
+        try {
+          const file = await localCopy(o)
+          const len = (await edits.probe(file).catch(() => null))?.duration || 4
+          const frame = await frameOf((args) => edits.run(args), file, len / 2, path.join(DATA, 'covers', 'shots', id))
+          out.push({ file: frame, label: `${o.kind === 'final' ? 'Finished' : `Take ${o.candidate}`}${jobs.length > 1 ? ` · run ${jobs.length - k}` : ''}`, kind: 'frame' })
+        } catch {
+          // a take that can't be read gives no frame
+        }
+      }
+    }
+    return out
+  })
   handle('projects:delete', (id) => studio.deleteProject(id))
   handle('render:plan', (request, finish) => studio.planRender(request, finish))
   handle('render:planFinish', (jobId, finish) => studio.planFinishJob(jobId, finish))

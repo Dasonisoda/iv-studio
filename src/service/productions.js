@@ -13,7 +13,7 @@ import { harnessJson, isHarness } from './harness.js'
 // for its H3 prompt. Rendering, picking and finishing are Studio's own.
 import { withLine } from './lint.js'
 import { needsPrevis, previsWords, stageFields } from './staging.js'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { probe } from './media.js'
@@ -606,7 +606,11 @@ export class Productions {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map((p) => {
         const shots = p.scenes.flatMap((s) => s.shots)
-        return { id: p.id, kind: p.kind === 'ad' ? 'ad' : 'short', name: p.name, logline: p.logline, aspect: p.aspect, step: p.step || (shots.length ? 'board' : p.scenes.length ? 'cast' : 'idea'), scenes: p.scenes.length, shots: shots.length, cover: shots.find((s) => s.sketch)?.sketch || null, updatedAt: p.updatedAt }
+        // its cover: a storyboard sketch, else the look book's first place or prop picture (the Continue posters)
+        const pic = (xs) => (xs || []).flatMap((x) => x.pictures || []).find((f) => f && fs.existsSync(f))
+        // the one the person picked comes first
+        const own = p.cover && fs.existsSync(p.cover) ? p.cover : null
+        return { id: p.id, kind: p.kind === 'ad' ? 'ad' : 'short', name: p.name, logline: p.logline, aspect: p.aspect, step: p.step || (shots.length ? 'board' : p.scenes.length ? 'cast' : 'idea'), scenes: p.scenes.length, shots: shots.length, cover: own || shots.find((s) => s.sketch)?.sketch || pic(p.locations) || pic(p.props) || null, coverPicked: !!own, editId: p.editId || null, editorCut: !!p.editor?.rounds?.length, updatedAt: p.updatedAt }
       })
   }
   get(id) {
@@ -614,8 +618,9 @@ export class Productions {
     if (!p) throw new Error(`No project ${id}`)
     return p
   }
-  write(p) {
-    p.updatedAt = now()
+  // keep: leave updatedAt as it was (a new cover isn't work on the film, so it doesn't move it up the Continue row)
+  write(p, { keep = false } = {}) {
+    if (!keep || !p.updatedAt) p.updatedAt = now()
     fs.mkdirSync(this.dir, { recursive: true })
     fs.writeFileSync(`${this.file(p.id)}.tmp`, JSON.stringify(p, null, 2))
     fs.renameSync(`${this.file(p.id)}.tmp`, this.file(p.id))
@@ -2361,6 +2366,50 @@ export class Productions {
     const sh = all[Math.round(Number(out?.shot || 0)) - 1]
     // a shot note with no shot named goes to the editor instead
     return who === 'reviewer' && !sh ? { who: 'editor', shotId: null, why: String(out?.why || '').trim() } : { who, shotId: who === 'reviewer' ? sh.id : null, why: String(out?.why || '').trim() }
+  }
+
+  // ---------- the cover (Matthew 2026-11-30: "of course we gotta let them pick the cover") ----------
+  // What a film's cover can be: its storyboard sketches, its look book's places and props, and a frame from the
+  // middle of each filmed shot's take (cut once into productions\covers\<id>, kept until the take changes).
+  // [{ file, label, kind }]
+  async coverChoices(id) {
+    const v = await this.view(id)
+    const out = []
+    const add = (file, label, kind) => file && fs.existsSync(file) && !out.some((x) => x.file === file) && out.push({ file, label, kind })
+    const shots = v.scenes.flatMap((sc) => sc.shots)
+    const dir = path.join(this.dir, 'covers', id)
+    for (const [i, sh] of shots.entries()) {
+      const src = sh.state.final || (sh.state.candidates || []).find((c) => c.n === (sh.state.picked || sh.state.suggested || 1)) || sh.state.candidates?.[0]
+      if (!src || !this.edits?.run) continue
+      try {
+        const file = await this.localCopy(src)
+        const st = fs.statSync(file)
+        const out1 = path.join(dir, `${sh.id}-${createHash('sha1').update(`${file}|${st.size}|${st.mtimeMs}`).digest('hex').slice(0, 10)}.jpg`)
+        if (!fs.existsSync(out1)) {
+          fs.mkdirSync(dir, { recursive: true })
+          const len = (await this.mediaSeconds(file)) || 4
+          await this.edits.run(['-v', 'error', '-y', '-ss', String(+(len / 2).toFixed(2)), '-i', file, '-frames:v', '1', '-vf', 'scale=1280:-2', '-q:v', '3', out1])
+        }
+        add(out1, `Shot ${i + 1}: ${sh.action.slice(0, 50)}`, 'frame')
+      } catch {
+        // a take that can't be read gives no frame
+      }
+    }
+    shots.forEach((sh, i) => add(sh.sketch, `Shot ${i + 1} sketch`, 'sketch'))
+    for (const l of v.locations || []) for (const f of l.pictures || []) add(f, l.name, 'place')
+    for (const x of v.props || []) for (const f of x.pictures || []) add(f, x.name, 'prop')
+    return out
+  }
+  // file: a picture on this PC, or null for the automatic cover (a sketch, else the look book's first picture).
+  setCover(id, file = null) {
+    if (file != null) {
+      if (!/\.(png|jpe?g|webp)$/i.test(String(file)) || !fs.existsSync(file)) throw new Error('Pick a picture (PNG, JPG or WebP) on this PC.')
+    }
+    const p = this.get(id)
+    p.cover = file || null
+    this.write(p, { keep: true })
+    this.onChange(id)
+    return p
   }
 
   // ---------- the cut ----------

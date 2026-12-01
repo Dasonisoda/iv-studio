@@ -11,7 +11,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { probe } from './media.js'
-import { audible, clipEnd, clipLength, gradeFilter, shown, titleLines, tracksOf, videoLayers } from './timeline.js'
+import { applyOps, audible, clipEnd, clipLength, gradeFilter, shown, titleLines, tracksOf, videoLayers } from './timeline.js'
+import { checkCover, frameOf, isPicture, pickedCover } from './covers.js'
 
 export const FORMATS = {
   '1080p': { width: 1920, height: 1080, label: '1080p 16:9' },
@@ -65,6 +66,8 @@ export function withEndCard(e) {
 
 // An edit's picture for the list: the first video or picture on a video track (earliest first), if its file is there.
 function coverOf(e) {
+  // the cover the person picked comes first (Edit's Continue row)
+  if (pickedCover(e.cover)) return { path: e.cover, kind: 'picture', at: 0, picked: true }
   const clip = [...(e.clips || [])].filter((c) => String(c.track || '').startsWith('V') && e.media?.[c.media]).sort((a, b) => a.start - b.start).find((c) => ['video', 'picture', 'image'].includes(e.media[c.media].kind) || /\.(mp4|mov|webm|m4v|png|jpe?g|webp)$/i.test(e.media[c.media].path || ''))
   const m = clip && e.media[clip.media]
   if (!m?.path || !fs.existsSync(m.path)) return null
@@ -101,15 +104,16 @@ export class Edits {
       .map((f) => readJson(path.join(this.dir, f), null))
       .filter(Boolean)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .map((e) => ({ id: e.id, name: e.name, clips: e.clips.length, seconds: +editLength(e).toFixed(1), format: e.settings.format, updatedAt: e.updatedAt, exports: e.exports?.length || 0, cover: coverOf(e) }))
+      .map((e) => ({ id: e.id, name: e.name, clips: e.clips.length, seconds: +editLength(e).toFixed(1), format: e.settings.format, updatedAt: e.updatedAt, exports: e.exports?.length || 0, cover: coverOf(e), coverPicked: !!pickedCover(e.cover) }))
   }
   get(id) {
     const e = readJson(this.file(id), null)
     if (!e) throw new Error(`No edit ${id}`)
     return e
   }
-  write(e) {
-    e.updatedAt = now()
+  // keep: leave updatedAt as it was (a new cover isn't work on the edit, so it doesn't move it up the Continue row)
+  write(e, { keep = false } = {}) {
+    if (!keep || !e.updatedAt) e.updatedAt = now()
     fs.mkdirSync(this.dir, { recursive: true })
     fs.writeFileSync(`${this.file(e.id)}.tmp`, JSON.stringify(e, null, 2))
     fs.renameSync(`${this.file(e.id)}.tmp`, this.file(e.id))
@@ -130,6 +134,52 @@ export class Edits {
   }
 
   probe = (file) => probe(this.ffprobe, file)
+
+  // ---------- the cover (Edit's Continue row) ----------
+  // file: a picture on this PC, or null for the automatic cover (the first picture or frame on the timeline).
+  setCover(id, file = null) {
+    checkCover(file)
+    const e = this.get(id)
+    e.cover = file || null
+    return this.write(e, { keep: true })
+  }
+  // What the cover can be: a frame from the middle of each picture clip on the timeline, in order (at most 16).
+  // [{ file, label, kind }]
+  async coverChoices(id) {
+    const e = this.get(id)
+    const out = []
+    const clips = e.clips.filter((c) => String(c.track || '').startsWith('V') && e.media[c.media] && fs.existsSync(e.media[c.media].path)).sort((a, b) => a.start - b.start)
+    for (const c of clips) {
+      if (out.length >= 16) break
+      const m = e.media[c.media]
+      const label = `${Math.floor(c.start / 60)}:${String(Math.floor(c.start % 60)).padStart(2, '0')} · ${m.label || m.name}`
+      try {
+        const file = isPicture(m.path) ? m.path : await frameOf((args) => this.run(args), m.path, c.in + clipLength(c) / 2, path.join(this.dir, 'covers', id))
+        if (!out.some((x) => x.file === file)) out.push({ file, label, kind: isPicture(m.path) ? 'picture' : 'frame' })
+      } catch {
+        // a clip that can't be read gives no frame
+      }
+    }
+    return out
+  }
+  // A new edit with these videos end to end on V1 (Edit's "From your shots"): items [{ file, label }].
+  async fromFiles(name, items) {
+    if (!items?.length) throw new Error('Pick at least one shot.')
+    const e = this.create(name || 'Untitled edit')
+    const media = {}
+    const ops = []
+    let at = 0
+    for (const it of items) {
+      const m = await this.addMedia(it.file, { type: 'iv', label: it.label || path.basename(it.file) })
+      // named after its shot, as the timeline shows it
+      media[m.id] = { ...m, ...(it.label && { name: it.label, label: it.label }) }
+      ops.push({ op: 'add_clip', media: m.id, track: 'V1', start: +at.toFixed(3) })
+      at += m.duration || 4
+    }
+    const r = applyOps({ ...e, media }, ops)
+    Object.assign(e, { clips: r.clips, media: r.media, tracks: r.tracks, markers: r.markers })
+    return this.write(e)
+  }
 
   async addMedia(file, source = { type: 'file' }) {
     if (!fs.existsSync(file)) throw new Error(`File not found: ${file}`)
