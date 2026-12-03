@@ -351,7 +351,7 @@ These ideas come from keys and Sam Wasserman's Imagination Studio (Apache-2.0); 
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/make-it-yours.png" alt="The welcome's Make it yours step: your name Alex, your agent Nova running on Claude Code, and the five colours with Red the default"></td>
+    <td width="50%"><img src="docs/images/make-it-yours.png" alt="The welcome's Make it yours step: your name Alex, your agent Nova running on Claude (or ChatGPT, Hermes or a local AI), and the five colours with Red the default"></td>
     <td width="50%"><img src="docs/images/cinematography.png" alt="The Cinematography menu: the same café scene shot as Editorial, Documentary, Fashion, Street and more, with Fashion and Kodak Portra 400 chosen"></td>
   </tr>
   <tr>
