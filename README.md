@@ -195,7 +195,7 @@ H3 render. To report misuse, email [abuse@infinitevariance.ai](mailto:abuse@infi
   It answers to that name in the chat, on the Dashboard ("Let Nova make it") and in the activity log.
 
 <p align="center">
-  <img src="docs/images/chat.png" alt="The chat beside the Dashboard: Claude Code answering which shots aren't finished yet, film by film, after looking them up with IV Studio's tools" width="100%">
+  <img src="docs/images/chat.png" alt="The chat beside the Dashboard: Claude writing the script for The Keeper's Dog, a 30-second lighthouse film, after creating the film with IV Studio's tools" width="100%">
 </p>
 
 ### Make more
@@ -351,7 +351,7 @@ These ideas come from keys and Sam Wasserman's Imagination Studio (Apache-2.0); 
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/make-it-yours.png" alt="The welcome's Make it yours step: your name Alex, your agent Nova running on Claude Code, and the five colours with Red the default"></td>
+    <td width="50%"><img src="docs/images/make-it-yours.png" alt="The welcome's Make it yours step: your name Alex, your agent Nova running on Claude (or ChatGPT, Hermes or a local AI), and the five colours with Red the default"></td>
     <td width="50%"><img src="docs/images/cinematography.png" alt="The Cinematography menu: the same café scene shot as Editorial, Documentary, Fashion, Street and more, with Fashion and Kodak Portra 400 chosen"></td>
   </tr>
   <tr>
@@ -452,7 +452,7 @@ These ideas come from keys and Sam Wasserman's Imagination Studio (Apache-2.0); 
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/dashboard.png" alt="Dashboard: the What if? banner with Make it and Let Claude Code make it, quick-start cards and recent renders"></td>
+    <td width="50%"><img src="docs/images/dashboard.png" alt="Dashboard: Start something, Recent and Your cast as rows of poster cards, with The Keeper's Dog renders and Tess and Theo"></td>
     <td width="50%"><img src="docs/images/tour.png" alt="How it works: the Create tour lighting up What happens, with its card and Next"></td>
   </tr>
   <tr>
