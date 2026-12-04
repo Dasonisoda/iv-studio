@@ -102,8 +102,19 @@ export const DEFAULTS = {
   retention: 1,
   extraLoras: [],
   // the speed preset the shot was made with (speed.js), kept so its finish starts from the preset's finish
-  speed: null
+  speed: null,
+  // the text encoder (CLIPLoader, node 2) and video VAE (VAELoader, node 3) picked in Create → Advanced, as ComfyUI
+  // lists them; null keeps the workflow's own. The finish re-uses the take's values, so it decodes with the same VAE.
+  textEncoder: null,
+  vae: null
 }
+
+// Files that fit H3 (Create → Advanced lists them first): the Qwen3-VL 32B text encoders H3 is built on, in any
+// quantization, and H3's video VAEs (not its audio or picture VAE)
+export const fitsH3TextEncoder = (name) => /qwen3vl_32b/i.test(String(name || '').split(/[\\/]/).pop())
+export const fitsH3Vae = (name) => /minimax_h3_video_vae/i.test(String(name || '').split(/[\\/]/).pop())
+// a model file name as ComfyUI lists it: a file, maybe in a subfolder, nothing that could be anything else
+const MODEL_FILE = /^[^\0-\x1f"<>|?*]{1,240}\.(safetensors|sft|gguf|pt|pth|ckpt|bin)$/i
 
 // request: see DEFAULTS. characters: [{id, name, lora, strength, trigger}]. Returns the plan or throws.
 export function planPreviews(request, characters) {
@@ -117,6 +128,11 @@ export function planPreviews(request, characters) {
   if (!r.prompt?.trim()) errors.push('A prompt is required.')
   if (!/^[\w.+-]{1,60}$/.test(String(r.sampler || ''))) errors.push(`Unknown sampler "${r.sampler}".`)
   if (!/^[\w.+-]{1,60}$/.test(String(r.scheduler || ''))) errors.push(`Unknown scheduler "${r.scheduler}".`)
+  // '' (a form left on the default) is the workflow's own, the same as null
+  r.textEncoder = r.textEncoder ? String(r.textEncoder) : null
+  r.vae = r.vae ? String(r.vae) : null
+  if (r.textEncoder && !MODEL_FILE.test(r.textEncoder)) errors.push(`"${r.textEncoder}" isn't a text encoder file.`)
+  if (r.vae && !MODEL_FILE.test(r.vae)) errors.push(`"${r.vae}" isn't a VAE file.`)
   const character = r.character === 'none' ? null : characters.find((c) => c.id === r.character)
   if (r.character !== 'none' && !character) errors.push(`Unknown character "${r.character}".`)
   // a RefMod character (refmods.js) is RefMod 1, ahead of any RefMods picked for the shot; a LoRA character loads its LoRA
@@ -160,6 +176,8 @@ export function planPreviews(request, characters) {
     '81.seed': r.seed,
     '410.LoraLoaderState': loraState(r.extraLoras)
   }
+  if (r.textEncoder) values['2.clip_name'] = r.textEncoder
+  if (r.vae) values['3.vae_name'] = r.vae
   // the photo's own shape: every node that reads 501's width and height gets the exact size instead
   if (ratio) for (const id of SIZE_NODES) Object.assign(values, { [`${id}.width`]: size.width, [`${id}.height`]: size.height })
   if (refChar) values['1004'] = refChar.name

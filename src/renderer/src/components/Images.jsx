@@ -8,6 +8,7 @@ import { AspectTiles, DropIcon, ImageModeIcon, SeedPick, StepHead } from './Crea
 import PictureTools from './PictureTools'
 import HfLogin from './HfLogin'
 import TemplateBar from './Templates'
+import LoaderPick, { loaderName } from './LoaderPick'
 import { ImageWriter } from './PromptWriter'
 import { openProviders } from './Providers'
 
@@ -26,7 +27,7 @@ const DONE = ['success', 'error', 'cancelled']
 // (createmem.js, per data folder; Incognito's isn't written down). The old copy may hold an Incognito prompt, so it's
 // thrown away, never carried over.
 const OLD_FORM_KEY = 'iv.imageForm'
-const fresh = () => ({ mode: 'generate', family: null, model: null, prompt: '', negative: '', loras: [], aspect: '1:1', megapixels: 1, count: 1, seed: '', steps: '', cfg: '', sampler: '', scheduler: '', refs: [] })
+const fresh = () => ({ mode: 'generate', family: null, model: null, prompt: '', negative: '', loras: [], aspect: '1:1', megapixels: 1, count: 1, seed: '', steps: '', cfg: '', sampler: '', scheduler: '', textEncoder: '', vae: '', refs: [] })
 const FRESH = JSON.stringify(fresh())
 async function rememberedForm() {
   try {
@@ -166,7 +167,9 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
   const [more, setMore] = useState(false)
   const [setupFam, setSetupFam] = useState(null) // a family that isn't set up, opened to see what it needs
   const [yours, , reloadYours] = useYours()
-  const set = (patch) => setForm((f) => ({ ...f, ...patch }))
+  // another picture model starts on its own text encoder and VAE (one picked for the last model rarely fits it)
+  const set = (patch) =>
+    setForm((f) => ({ ...f, ...(patch.family && f.family && patch.family !== f.family && !('textEncoder' in patch) && !('vae' in patch) ? { textEncoder: '', vae: '' } : {}), ...patch }))
   // Templates and New (Templates.jsx; saved in the data folder). New keeps the model picked; the rest starts over.
   const imageSetup = (f) => JSON.stringify({ ...f, family: null, model: null })
   const pickTemplate = (f, { prompt, media }) => {
@@ -541,8 +544,8 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
             {!codex && (
             <div className={`more-settings ${more ? 'open' : ''}`}>
               <button type="button" className="more-settings-toggle mono" onClick={() => setMore(!more)} aria-expanded={more}>
-                {more ? '−' : '+'} More: {fam?.noNegative ? 'steps, CFG, sampler' : 'negative prompt, steps, CFG, sampler'}
-                <span className="dim">{[form.negative && 'negative', form.steps !== '' && `${form.steps} steps`, form.cfg !== '' && `CFG ${form.cfg}`, form.sampler, form.scheduler].filter(Boolean).join(' · ')}</span>
+                {more ? '−' : '+'} More: {fam?.noNegative ? 'steps, CFG, sampler, VAE' : 'negative prompt, steps, CFG, sampler, VAE'}
+                <span className="dim">{[form.negative && 'negative', form.steps !== '' && `${form.steps} steps`, form.cfg !== '' && `CFG ${form.cfg}`, form.sampler, form.scheduler, form.textEncoder && `encoder ${loaderName(form.textEncoder)}`, form.vae && `VAE ${loaderName(form.vae)}`].filter(Boolean).join(' · ')}</span>
               </button>
               {more && (
                 <div className="more-settings-body">
@@ -597,6 +600,34 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
                       </>
                     )}
                   </p>
+                  {fam?.fits && (
+                    <>
+                      <div className="create-grid">
+                        {/* SDXL's text encoders are inside its checkpoint, so it has a VAE choice only */}
+                        {fam.te && (
+                          <div className="create-field">
+                            <span className="create-label mono">Text encoder</span>
+                            <LoaderPick label="Text encoder" value={form.textEncoder} onChange={(textEncoder) => set({ textEncoder })} own={fam.te} fits={fam.fits.textEncoders} all={status?.textEncoders} madeFor={fam.label} />
+                          </div>
+                        )}
+                        <div className="create-field">
+                          <span className="create-label mono">VAE</span>
+                          <LoaderPick label="VAE" value={form.vae} onChange={(vae) => set({ vae })} own={fam.vae} ownLabel={fam.vae ? null : 'The checkpoint’s own'} fits={fam.fits.vaes} all={status?.vaes} madeFor={fam.label} />
+                        </div>
+                      </div>
+                      <p className="small dim">
+                        {fam.te ? 'The text encoder reads the prompt; the VAE' : 'The VAE'} turns the result into a picture. Files made for {fam.label} come first; others may fail or come out wrong.
+                        {(form.textEncoder || form.vae) && (
+                          <>
+                            {' '}
+                            <button className="link-btn" onClick={() => set({ textEncoder: '', vae: '' })}>
+                              Back to its own
+                            </button>
+                          </>
+                        )}
+                      </p>
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -756,7 +787,7 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
               setToFix(v.refs?.[0] || null)
               set({ mode: 'tools' })
             } else if (v.mode === 'frame') set({ mode: 'edit', refs: v.files || [] })
-            else set({ mode: v.mode, family: v.family, model: v.model, prompt: v.prompt, negative: v.negative || '', loras: v.loras || [], aspect: v.aspect, megapixels: v.megapixels, count: v.count, seed: '', sampler: v.sampler || '', scheduler: v.scheduler || '', refs: v.refs || [] })
+            else set({ mode: v.mode, family: v.family, model: v.model, prompt: v.prompt, negative: v.negative || '', loras: v.loras || [], aspect: v.aspect, megapixels: v.megapixels, count: v.count, seed: '', sampler: v.sampler || '', scheduler: v.scheduler || '', textEncoder: v.textEncoder || '', vae: v.vae || '', refs: v.refs || [] })
             setViewing(null)
           }}
         />

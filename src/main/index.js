@@ -2176,6 +2176,8 @@ app.whenReady().then(() => {
     const [k, b] = await Promise.all([studio.comfy.objectInfo('KSamplerSelect'), studio.comfy.objectInfo('BasicScheduler')])
     return { samplers: comboOptions(k, 'KSamplerSelect', 'sampler_name') || [], schedulers: comboOptions(b, 'BasicScheduler', 'scheduler') || [] }
   })
+  // Create → Advanced: the text encoders and VAEs this ComfyUI can load, the ones that fit H3 marked
+  handle('h3:loaders', () => studio.h3Loaders())
   // Check my PC (the welcome wizard): this computer's parts, what's installed, and what to set up for it
   handle('hardware:scan', async () => {
     const s = readSettings(BASE)

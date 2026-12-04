@@ -11067,6 +11067,64 @@ li:not(.now) > .wel-scan-mark .wel-spin {
   margin: 0;
   line-height: 1.5;
 }
+/* Create → Advanced, lower half: Sampling and Model files as two framed groups, side by side when there's room. In
+   each, a label column and a control column, so every label and every picker lines up and the pickers share a width
+   (long file names end in an ellipsis inside the picker; its title has the whole name). */
+.adv-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 14px;
+}
+.adv-panel {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.015);
+}
+.adv-panel-title {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--paper);
+  opacity: 0.72;
+}
+.adv-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 14px;
+}
+.adv-rows select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.adv-rows input.mini {
+  width: 88px;
+}
+/* the folded summary ("0.4 MP · 3 previews · …") stays on one line beside the toggle, ending in an ellipsis */
+.more-settings-toggle {
+  white-space: nowrap;
+}
+.more-settings-toggle .dim {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+/* keep Advanced inside its step: a long summary or file name must not widen the step under the Your shot card */
+.create-step,
+.more-settings-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+.more-settings,
+.more-settings-body,
+.adv-panels {
+  min-width: 0;
+}
 
 /* ---------- selected cards: a red outline ----------
    Chosen cards show a red outline (2 px, drawn inside so nothing shifts) on their usual dark background, with no

@@ -298,6 +298,7 @@ contextBridge.exposeInMainWorld('ivstudio', {
   comfy: { launcher: call('comfy:launcher'), chooseLauncher: call('comfy:chooseLauncher'), chooseFolder: call('comfy:chooseFolder'), start: call('comfy:start'), stopWaiting: call('comfy:stopWaiting'), restart: call('comfy:restart'), onState: on('comfy:state'), installPlan: call('comfy:installPlan'), chooseInstallFolder: call('comfy:chooseInstallFolder'), installCheck: call('comfy:installCheck'), install: call('comfy:install'), installCancel: call('comfy:installCancel'), onInstall: on('comfy:install') },
   hardware: { scan: call('hardware:scan'), apply: call('hardware:apply') },
   samplers: call('h3:samplers'),
+  loaders: call('h3:loaders'),
   h3Models: call('models:h3'),
   models: { status: call('models:status'), download: call('models:download'), cancel: call('models:cancel'), onUpdate: on('models:update'), hfLogin: call('models:hfLogin') },
   voices: {
