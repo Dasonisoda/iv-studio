@@ -42,7 +42,7 @@ import { KEYFRAME_MAX } from '../service/plan'
 import { Cutouts } from '../service/cutout'
 import { Reframes } from '../service/reframe'
 import { MediaTools } from '../service/media'
-import { applyFinishSpeed, applySaved, savedPreviewMp, savedSpeed, SPEED_IDS, SPEEDS } from '../service/speed'
+import { applyFinishSpeed, applySaved, savedEnhancer, savedPreviewMp, savedSpeed, SPEED_IDS, SPEEDS } from '../service/speed'
 import { comfyFolders, contentDir, dataLocation, readSettings, resourcesDir, videosFolderOf, writerOf, writeSettings } from '../service/paths'
 import { H3_TERMS_NEEDED, setH3Gate, termsAccepted } from '../service/terms'
 import { ASPECTS, FRAME_GEN_FPS, MODES } from '../service/plan'
@@ -118,6 +118,11 @@ studio.livePreview = () => !!readSettings(BASE).livePreview
 // Setup → Not used (GitHub #53): check_setup marks those items notUsed and leaves them out of toFix
 studio.notUsed = () => readSettings(BASE).setupNotUsed || []
 studio.previewSize = () => savedPreviewMp(readSettings(BASE))
+// a finish that names no enhancer uses the person's usual one (GitHub #77)
+studio.enhancerPrefs = () => {
+  const s = readSettings(BASE)
+  return { enhancer: savedEnhancer(s, process.platform), resolution: s.shotPrefs?.enhanceResolution ?? null }
+}
 const server = new McpServer({ name: 'iv-studio', version: '0.1.0' }, { instructions: INSTRUCTIONS })
 // Codex runs only tools marked read-only when its approvals are off (issue #44): mark every tool that only looks
 const registerTool = server.registerTool.bind(server)
@@ -329,8 +334,8 @@ const finish = {
   fps: z.number().int().default(0).describe(`Frame generation: ${FRAME_GEN_FPS.join(', ')} (0 = off)`),
   audio: z.enum(['pass', 'preview', 'voice']).default('pass').describe('Final sound: the 2 MP pass, the picked preview (keeps a cloned voice), or the voice line itself'),
   rerollSeed: z.number().int().optional(),
-  enhancer: z.enum(['dlss', 'seedvr2']).default('dlss').describe('dlss: DLSS 5 in the finish (noise reduction, upscale2x, fps). seedvr2: the finish skips DLSS and SeedVR2 then restores detail to enhanceResolution (24 fps); follow the enhanceJob of the finish job with get_job'),
-  enhanceResolution: z.union([z.literal(1080), z.literal(1440), z.literal(2160)]).default(1080).describe('seedvr2: the short side'),
+  enhancer: z.enum(['dlss', 'seedvr2']).optional().describe('Default: the person’s usual enhancer (Settings → Your PC; SeedVR2 on a PC without an NVIDIA card on Windows). dlss: DLSS 5 in the finish (noise reduction, upscale2x, fps). seedvr2: the finish skips DLSS and SeedVR2 then restores detail to enhanceResolution (24 fps); follow the enhanceJob of the finish job with get_job'),
+  enhanceResolution: z.union([z.literal(1080), z.literal(1440), z.literal(2160)]).optional().describe('seedvr2: the short side; default the saved one, else 1080'),
   dlssStrength: z.number().min(0).max(2).optional().describe("DLSS 5's strength (its noise reduction), 0-2; 0.8 is IV Studio's tested default. Higher adds contrast and skin texture; lower stays closest to the take"),
   dlssStyle: z.enum(['Default', 'Natural', 'Cinematic']).optional().describe("DLSS 5's look"),
   continueFinish: z.enum(['full', 'single']).optional().describe('A continue shot hunted with continueFull: full (default) refines the take at megapixels and joins the source back on; single finishes in one DLSS pass at preview size')
@@ -557,14 +562,19 @@ tool('make_shot', "One step from a plain-words idea to previews of a text shot: 
   const job = await studio.generatePreviews(applySaved({ ...shot, prompt, ...(name ? { projectName: name } : {}), ...(speed ? { speed } : {}) }, s))
   return { ...job, prompt }
 })
-tool('write_shots_from_story', 'Split a short story into sequence shots and write each one so they join as one continuous take (the writer chosen in Settings: local, Claude Code or Codex).', {
+// GitHub #77: with a sequenceId the shots are written for that sequence's own shot length and character, so a 15 s
+// sequence no longer gets 10 s shots because the agent left seconds out.
+tool('write_shots_from_story', "Split a short story into sequence shots and write each one so they join as one continuous take (the writer chosen in Settings: local, Claude Code or Codex). Pass sequenceId to write for that sequence: its shot length (10 or 15 s) and character are used unless you give seconds or character.", {
   story: z.string(),
   shots: z.number().int().min(1).max(8).default(3),
-  seconds: z.number().refine((v) => SHOT_SECONDS.includes(v)).default(10),
-  character: z.string().default('tess')
-}, (args) => {
+  sequenceId: z.string().optional(),
+  seconds: z.number().refine((v) => SHOT_SECONDS.includes(v), { message: `seconds must be ${SHOT_SECONDS.join(' or ')}` }).optional(),
+  character: z.string().optional()
+}, ({ sequenceId, ...args }) => {
+  const seq = sequenceId ? studio.getSequence(sequenceId) : null
+  const request = { ...args, seconds: args.seconds ?? seq?.shotSeconds ?? 10, character: args.character ?? seq?.character ?? 'tess' }
   const w = writerOf(readSettings(BASE))
-  return studio.writeStory(args, isHarness(w.engine) ? w : { model: readSettings(BASE).ollamaModel }).then((shots) => ({ shots }))
+  return studio.writeStory(request, isHarness(w.engine) ? w : { model: readSettings(BASE).ollamaModel }).then((shots) => ({ seconds: request.seconds, shots }))
 })
 // In an agent run from the Dashboard the agent has no way to wait, so get_job waits for it: up to 25 s while the job
 // is still queued or running (a call every few seconds would spend the person's plan for nothing).

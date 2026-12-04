@@ -36,7 +36,7 @@ import { RunPod, GPUS as RUNPOD_GPUS, VOLUME_PER_GB_MONTH } from '../service/run
 import { CloudPrep, cloudCatalog, roomOnVolume } from '../service/cloudprep'
 import { CloudVoiceEngine } from '../service/cloudvoice'
 import { MODEL_GROUPS, recommend, scanHardware } from '../service/hardware'
-import { isSpeed, savedPreviewMp } from '../service/speed'
+import { ENHANCER_CHOICES, isSpeed, savedEnhancer, savedPreviewMp } from '../service/speed'
 import { cleanNotUsed, comboOptions } from '../service/setup'
 import { managerReq } from '../service/comfyupdate'
 import { comfyHome, comfyProcesses, comfyState, comfyUp, HUNG_AFTER_MS, HUNG_MESSAGE, hungComfy, waitExit, findComfyElsewhere, findLaunchers, isComfyFolder, isLocalUrl, launch as launchComfy, launcherFor, launchersIn, noteLaunch, recentLaunch, sameComfy, STOPPED_WAITING, stopComfy, waitDown, waitUp } from '../service/comfylauncher'
@@ -344,6 +344,11 @@ function makeStudio() {
   studio.notUsed = () => readSettings(BASE).setupNotUsed || []
   // Settings → Your PC → First renders: the size every hunt uses when it names none of its own
   studio.previewSize = () => savedPreviewMp(readSettings(BASE))
+  // a finish that names no enhancer uses the person's usual one (GitHub #77)
+  studio.enhancerPrefs = () => {
+    const s = readSettings(BASE)
+    return { enhancer: savedEnhancer(s, process.platform), resolution: s.shotPrefs?.enhanceResolution ?? null }
+  }
   if (onRunPod) studio.comfy.waker = () => runpodWake?.()
   // the person's own cloud: model lists without a GPU, and a render's models and LoRAs put there first (cloudprep.js)
   if (s.target === 'cloud' && (onRunPod || ((s.cloudProvider || 'modal') === 'modal' && s.cloud?.url))) {
@@ -2205,6 +2210,12 @@ app.whenReady().then(() => {
     if ('quickFinals' in safe) safe.quickFinals = cleanQuickFinals(safe.quickFinals)
     // each tool's own writer (Write it for me's menu remembers it per tool)
     if ('writers' in safe) safe.writers = Object.fromEntries(Object.entries(safe.writers && typeof safe.writers === 'object' ? safe.writers : {}).filter(([k, v]) => /^[a-z]{2,20}$/.test(k) && PROMPT_WRITERS.includes(v)))
+    // Settings → Your PC → Enhancer (GitHub #77): kept with the welcome setup's other shot defaults
+    if ('enhancer' in safe) {
+      const e = safe.enhancer
+      delete safe.enhancer
+      if (ENHANCER_CHOICES.includes(e)) safe.shotPrefs = { ...(readSettings(BASE).shotPrefs || {}), enhancer: e }
+    }
     // quiet hours: no pop-ups or celebrations between two times (Settings → Accessibility)
     if ('quietHours' in safe) {
       const q = safe.quietHours || {}
