@@ -24,6 +24,7 @@ import { CinemaChips, CinemaPicker, PromptTools, useSlate } from './CraftKit'
 import { withSetups, withoutSetups } from '../../../service/setuptext'
 import { starterById, starterForm } from '../starters'
 import TemplateBar from './Templates'
+import LoaderPick, { loaderName } from './LoaderPick'
 import { showFor } from '../../../service/bible'
 import { applyQuickFinal, QUICK_FINALS, quickFinalOf, renderPopupOn, sameQuickFinal, startRender } from '../renders'
 import { nearestAspect, photoRatio } from '../../../service/plan'
@@ -134,6 +135,9 @@ const FRESH_FORM = {
   steps: 8,
   sampler: SAMPLER_DEFAULT,
   scheduler: SCHEDULER_DEFAULT,
+  // H3's text encoder and video VAE (Advanced); '' is the workflow's own
+  textEncoder: '',
+  vae: '',
   media: [],
   overlapFrames: 22,
   voiceLine: null,
@@ -195,6 +199,11 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
   const [samplers, setSamplers] = useState(null)
   useEffect(() => {
     if (advanced && !samplers) window.ivstudio.samplers().then(setSamplers, () => setSamplers({ samplers: [], schedulers: [] }))
+  }, [advanced])
+  // and the text encoders and VAEs it can load, the ones made for H3 first
+  const [loaders, setLoaders] = useState(null)
+  useEffect(() => {
+    if (advanced && !loaders) window.ivstudio.loaders().then(setLoaders, () => setLoaders({ textEncoders: [], vaes: [], fits: { textEncoders: [], vaes: [] }, defaults: {} }))
   }, [advanced])
   // the defaults Check my PC chose for this computer (Settings → Your PC); a fresh form only
   useEffect(() => {
@@ -343,7 +352,9 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
     // "Same as photo": the picture's size, and the standard aspect nearest it for everything that files shots by aspect
     const shape = photo ? { photoSize: photo, aspect: nearestAspect(photo) } : {}
     // a Continue shot made here hunts takes and gets the full finish (plan.js continueFull)
-    return { ...r, seed: r.seed === '' || r.seed == null ? undefined : r.seed, ...auto, ...shape, ...(r.mode === 'continue' && !['seedance', 'magi2'].includes(r.engine) ? { continueFull: true } : {}), speed: oneFinal ? undefined : speedOfForm(form) || undefined, character: r.character ?? 'none', payer: r.engine === 'magi2' ? r.payer || 'plan' : r.engine === 'seedance' ? r.payer || 'comfy' : undefined, with: ['seedance', 'magi2'].includes(r.engine) ? undefined : (r.with || []).filter((id) => id !== r.character), media: r.media.map((m) => ({ kind: m.kind, file: m.path, ...(m.softMouth ? { softMouth: true } : {}) })) }
+    // a text encoder or VAE picked under Advanced goes with an H3 shot only; '' leaves the workflow's own
+    const loaderPicks = { textEncoder: r.engine === 'h3' && r.textEncoder ? r.textEncoder : undefined, vae: r.engine === 'h3' && r.vae ? r.vae : undefined }
+    return { ...r, ...loaderPicks, seed: r.seed === '' || r.seed == null ? undefined : r.seed, ...auto, ...shape, ...(r.mode === 'continue' && !['seedance', 'magi2'].includes(r.engine) ? { continueFull: true } : {}), speed: oneFinal ? undefined : speedOfForm(form) || undefined, character: r.character ?? 'none', payer: r.engine === 'magi2' ? r.payer || 'plan' : r.engine === 'seedance' ? r.payer || 'comfy' : undefined, with: ['seedance', 'magi2'].includes(r.engine) ? undefined : (r.with || []).filter((id) => id !== r.character), media: r.media.map((m) => ({ kind: m.kind, file: m.path, ...(m.softMouth ? { softMouth: true } : {}) })) }
   }, [form, photo?.width, photo?.height, oneFinal])
   const speed = request.speed || null
   // a Custom shot finishes like the saved preset (the Finish panel's default too)
@@ -504,6 +515,8 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
       steps: q.steps || f.steps,
       sampler: q.sampler || SAMPLER_DEFAULT,
       scheduler: q.scheduler || SCHEDULER_DEFAULT,
+      textEncoder: q.textEncoder || '',
+      vae: q.vae || '',
       overlapFrames: q.overlapFrames || f.overlapFrames,
       refmods: q.refmods || [],
       retention: q.retention ?? 1,
@@ -768,7 +781,9 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
     !oneFinal && `${form.previews} preview${form.previews === 1 ? '' : 's'}`,
     QUALITY.find(([st]) => st === form.steps)?.[1] || `${form.steps} steps`,
     form.sampler !== SAMPLER_DEFAULT && form.sampler,
-    form.scheduler !== SCHEDULER_DEFAULT && form.scheduler
+    form.scheduler !== SCHEDULER_DEFAULT && form.scheduler,
+    form.textEncoder && `encoder ${loaderName(form.textEncoder)}`,
+    form.vae && `VAE ${loaderName(form.vae)}`
   ]
     .filter(Boolean)
     .join(' · ')
@@ -1338,7 +1353,9 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
             <div className={`more-settings ${advanced ? 'open' : ''}`}>
               <button type="button" className="more-settings-toggle mono" onClick={() => setAdvanced(!advanced)} aria-expanded={advanced}>
                 {advanced ? '−' : '+'} Advanced
-                <span className="dim">{advancedLine}</span>
+                <span className="dim" title={advancedLine}>
+                  {advancedLine}
+                </span>
               </button>
               {advanced && (
                 <div className="more-settings-body">
@@ -1377,44 +1394,63 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                       <span className="dim small">{QUALITY.find(([s]) => s === form.steps)?.[2] || `${form.steps} steps (set below)`}</span>
                     </div>
                   </div>
-                <div className="adv-grid">
-                  <div className="create-field inline">
-                    <span className="create-label mono">Steps</span>
-                    <input className="mini" type="number" min={4} max={20} value={form.steps} onChange={(e) => set({ steps: Number(e.target.value) || 8 })} />
+                <div className="adv-panels">
+                  <div className="adv-panel">
+                    <span className="adv-panel-title mono">Sampling</span>
+                    <div className="adv-rows">
+                      <span className="create-label mono">Steps</span>
+                      <input className="mini" type="number" min={4} max={20} value={form.steps} onChange={(e) => set({ steps: Number(e.target.value) || 8 })} aria-label="Steps" />
+                      <span className="create-label mono">Sampler</span>
+                      <select value={form.sampler} onChange={(e) => set({ sampler: e.target.value })} aria-label="Sampler">
+                        {[...new Set([form.sampler, ...(samplers?.samplers || [])])].map((n) => (
+                          <option key={n} value={n}>
+                            {n}
+                            {n === SAMPLER_DEFAULT ? ' (default)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="create-label mono">Scheduler</span>
+                      <select value={form.scheduler} onChange={(e) => set({ scheduler: e.target.value })} aria-label="Scheduler">
+                        {[...new Set([form.scheduler, ...(samplers?.schedulers || [])])].map((n) => (
+                          <option key={n} value={n}>
+                            {n}
+                            {n === SCHEDULER_DEFAULT ? ' (default)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <p className="dim small adv-note">
+                      For the previews. {samplers && !samplers.samplers.length ? 'Start ComfyUI to see every choice. ' : ''}er_sde with beta is what IV Studio is tuned on; the full-size finish keeps its own refine settings.
+                      {(form.sampler !== SAMPLER_DEFAULT || form.scheduler !== SCHEDULER_DEFAULT) && (
+                        <>
+                          {' '}
+                          <button className="link-btn" onClick={() => set({ sampler: SAMPLER_DEFAULT, scheduler: SCHEDULER_DEFAULT })}>
+                            Back to the defaults
+                          </button>
+                        </>
+                      )}
+                    </p>
                   </div>
-                  <div className="create-field inline">
-                    <span className="create-label mono">Sampler</span>
-                    <select value={form.sampler} onChange={(e) => set({ sampler: e.target.value })} aria-label="Sampler">
-                      {[...new Set([form.sampler, ...(samplers?.samplers || [])])].map((n) => (
-                        <option key={n} value={n}>
-                          {n}
-                          {n === SAMPLER_DEFAULT ? ' (default)' : ''}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="adv-panel">
+                    <span className="adv-panel-title mono">Model files</span>
+                    <div className="adv-rows">
+                      <span className="create-label mono">Text encoder</span>
+                      <LoaderPick label="Text encoder" value={form.textEncoder} onChange={(textEncoder) => set({ textEncoder })} own={loaders?.defaults?.textEncoder} ownLabel={loaders?.defaults?.textEncoder ? `${loaderName(loaders.defaults.textEncoder)} (default)` : 'Default'} fits={loaders?.fits?.textEncoders} all={loaders?.textEncoders} madeFor="H3" />
+                      <span className="create-label mono">VAE</span>
+                      <LoaderPick label="VAE" value={form.vae} onChange={(vae) => set({ vae })} own={loaders?.defaults?.vae} ownLabel={loaders?.defaults?.vae ? `${loaderName(loaders.defaults.vae)} (default)` : 'Default'} fits={loaders?.fits?.vaes} all={loaders?.vaes} madeFor="H3" />
+                    </div>
+                    <p className="dim small adv-note">
+                      {loaders && !loaders.textEncoders.length ? 'Start ComfyUI to see every file. ' : ''}The text encoder reads the prompt; the VAE turns the takes into frames, and the finish uses the same one. Other files may fail or come out wrong with H3.
+                      {(form.textEncoder || form.vae) && (
+                        <>
+                          {' '}
+                          <button className="link-btn" onClick={() => set({ textEncoder: '', vae: '' })}>
+                            Back to the defaults
+                          </button>
+                        </>
+                      )}
+                    </p>
                   </div>
-                  <div className="create-field inline">
-                    <span className="create-label mono">Scheduler</span>
-                    <select value={form.scheduler} onChange={(e) => set({ scheduler: e.target.value })} aria-label="Scheduler">
-                      {[...new Set([form.scheduler, ...(samplers?.schedulers || [])])].map((n) => (
-                        <option key={n} value={n}>
-                          {n}
-                          {n === SCHEDULER_DEFAULT ? ' (default)' : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <p className="dim small adv-note">
-                    For the previews. {samplers && !samplers.samplers.length ? 'Start ComfyUI to see every choice. ' : ''}er_sde with beta is what IV Studio is tuned on; the full-size finish keeps its own refine settings.
-                    {(form.sampler !== SAMPLER_DEFAULT || form.scheduler !== SCHEDULER_DEFAULT) && (
-                      <>
-                        {' '}
-                        <button className="link-btn" onClick={() => set({ sampler: SAMPLER_DEFAULT, scheduler: SCHEDULER_DEFAULT })}>
-                          Back to the defaults
-                        </button>
-                      </>
-                    )}
-                  </p>
                 </div>
                 </div>
               )}

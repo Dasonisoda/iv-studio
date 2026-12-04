@@ -9,11 +9,11 @@ import fs from 'node:fs'
 import { speaks } from './softmouth.js'
 import path from 'node:path'
 import ffmpegStatic from 'ffmpeg-ffprobe-static'
-import { Comfy } from './comfy.js'
+import { Comfy, keepFiles } from './comfy.js'
 import { probe } from './media.js'
 import { fitForUpload } from './uploadfit.js'
 import { buildPrompt, checkPrompt } from './graph.js'
-import { applyPatch, planFinish, planPreviews, skipsDlss } from './plan.js'
+import { applyPatch, fitsH3TextEncoder, fitsH3Vae, planFinish, planPreviews, skipsDlss } from './plan.js'
 import { applyFinishSpeed, applySpeed, withPreviewSize } from './speed.js'
 import { adaptGraph, capabilities, LIVE_NODE, withLivePreview, withLivePreviewAll } from './remote.js'
 import { Cast, resolveMentions, withCast } from './cast.js'
@@ -576,6 +576,7 @@ export class Studio {
     const voiceLine = request.voiceLine ? await this.stage(request.voiceLine, 'iv_studio') : null
     const characters = characterOverride ? [...this.characters(), characterOverride] : this.characters()
     const plan = planPreviews({ ...request, media, voiceLine, ...(characterOverride && { character: characterOverride.id }) }, characters)
+    await this.checkLoaders(plan.request)
     const unet = this.models[plan.request.mode]
     if (unet) plan.values[`${MODEL_NODES[plan.request.mode]}.unet_name`] = unet
     // the run keeps what was asked as written (mentions and all, media as local files), for "Edit and run again"
@@ -1261,6 +1262,8 @@ export class Studio {
 
   async submit({ kind, project, plan, name, parent, previewPlan }) {
     let prompt = applyPatch(buildPrompt(this.template, this.meta, plan.groups, plan.values), plan.patch)
+    // a text encoder or VAE picked in Create → Advanced (a finish carries the take's) stays as picked
+    keepFiles(prompt, [['2', 'clip_name'], ['3', 'vae_name']].filter(([id, input]) => `${id}.${input}` in (plan.values || {})))
     // live previews of each step (remote.js), on this PC only: the cloud has no websocket to send them over
     // (a finish shows its 2 MP pass, a little larger)
     if (['previews', 'finish'].includes(kind) && this.livePreviewOn() && !this.comfy.remote && (await this.capabilities()).livePreview) {
@@ -1537,6 +1540,36 @@ export class Studio {
       models: all.filter((n) => /h3|minimax/i.test(n)),
       defaults: Object.fromEntries(Object.entries({ text: t['101'].inputs.unet_name, frames: t['201'].inputs.unet_name, reference: t['301'].inputs.unet_name, continue: t['601'].inputs.unet_name, takePlain: t['201'].inputs.unet_name, take: t['301'].inputs.unet_name, retake: t['301'].inputs.unet_name }).map(([k, v]) => [k, listed(v)]))
     }
+  }
+
+  // The text encoders and VAEs this ComfyUI can load (Create → Advanced, list_samplers): every file, the ones that fit
+  // H3 marked, and the workflow's own as this ComfyUI lists it.
+  async h3Loaders() {
+    const [c, v] = await Promise.all([this.comfy.objectInfo('CLIPLoader'), this.comfy.objectInfo('VAELoader')])
+    const textEncoders = comboOptions(c, 'CLIPLoader', 'clip_name') || []
+    const vaes = comboOptions(v, 'VAELoader', 'vae_name') || []
+    const t = this.template
+    // the default is the file a render really gets: the version Settings → Setup chose (Comfy.submit swaps it in), as
+    // this ComfyUI lists it
+    const files = (await this.comfy.filesFor?.().catch(() => null)) || {}
+    const listed = (all, n) => {
+      const to = files[n] ?? files[fileBase(n)] ?? n
+      return all.find((o) => fileBase(o) === fileBase(to)) || to
+    }
+    return {
+      textEncoders,
+      vaes,
+      fits: { textEncoders: textEncoders.filter(fitsH3TextEncoder), vaes: vaes.filter(fitsH3Vae) },
+      defaults: { textEncoder: listed(textEncoders, t['2'].inputs.clip_name), vae: listed(vaes, t['3'].inputs.vae_name) }
+    }
+  }
+  // A text encoder or VAE picked for a shot must be one this ComfyUI has (when it answers; the render says otherwise)
+  async checkLoaders({ textEncoder, vae } = {}) {
+    if (!textEncoder && !vae) return
+    const l = await this.h3Loaders().catch(() => null)
+    if (!l) return
+    if (textEncoder && l.textEncoders.length && !l.textEncoders.includes(textEncoder)) throw new Error(`This ComfyUI has no text encoder "${textEncoder}". Pick one from the list (Advanced → Text encoder).`)
+    if (vae && l.vaes.length && !l.vaes.includes(vae)) throw new Error(`This ComfyUI has no VAE "${vae}". Pick one from the list (Advanced → VAE).`)
   }
 
   // LoRA names ComfyUI lists, and the loras folder new character LoRAs go in: the one already holding

@@ -252,11 +252,17 @@ const MODEL_FILE = /\.(safetensors|gguf|sft|ckpt|pt|pth|bin)$/i
 // text inputs that take a bare file name and find its folder themselves: FaceRefine Plus's Tone Match adds
 // ultralytics/bbox/ to its detector, so "bbox/face_yolov8m.pt" would make its lip fix skip
 const BARE_NAMES = { H3FaceToneMatch: ['face_detector'] }
+// A file the person picked by name (Create → Advanced or More: a text encoder or VAE) is never swapped for the version
+// Settings chose: keepFiles marks those inputs in the node's _meta (ComfyUI ignores it), and renameFiles leaves them.
+export function keepFiles(prompt, picks) {
+  for (const [id, input] of picks) if (prompt[id]) prompt[id]._meta = { ...prompt[id]._meta, ivKeep: [...new Set([...(prompt[id]._meta?.ivKeep || []), input])] }
+  return prompt
+}
 export function renameFiles(prompt, map) {
   if (!map || !Object.keys(map).length) return prompt
   for (const node of Object.values(prompt))
     for (const [k, v] of Object.entries(node.inputs || {})) {
-      if (typeof v !== 'string' || !MODEL_FILE.test(v) || BARE_NAMES[node.class_type]?.includes(k)) continue
+      if (typeof v !== 'string' || !MODEL_FILE.test(v) || BARE_NAMES[node.class_type]?.includes(k) || node._meta?.ivKeep?.includes(k)) continue
       const to = map[v] ?? map[v.replace(/\\/g, '/').split('/').pop()]
       if (to && to !== v) node.inputs[k] = to
     }

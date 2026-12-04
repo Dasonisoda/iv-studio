@@ -69,8 +69,10 @@ await ok('+ New under the search is a bold red button on every page that has one
   assert.match(read('../src/renderer/src/components/AudioQuick.jsx'), /<div className="stage-alt">/)
 })
 
-await ok('ultrawide: pages use the width; a render in Live preview at the right keeps its own room, the idle pill doesn’t', () => {
-  assert.match(css, /@media \(min-width: 2100px\) \{\s*\.page > div \{\s*max-width: 2600px;\s*\}\s*body\.pip-right \.page > div \{\s*max-width: min\(2600px, calc\(100% - var\(--pip-room, 400px\)\)\);/)
+await ok('wide and ultrawide: pages use the width; a render in Live preview at the right keeps its own room, the idle pill doesn’t', () => {
+  assert.match(css, /^\.page > div \{\s*max-width: 2600px;\s*\}/m)
+  assert.doesNotMatch(css, /\.page > div \{\s*max-width: 1(180|440)px;/, 'no narrower cap between 1180 and 2100')
+  assert.match(css, /@media \(min-width: 2100px\) \{\s*body\.pip-right \.page > div \{\s*max-width: min\(2600px, calc\(100% - var\(--pip-room, 400px\)\)\);/)
   const pip = read('../src/renderer/src/components/LivePip.jsx')
   assert.match(pip, /document\.body\.classList\.toggle\('pip-right', busy && corner\.endsWith\('r'\)\)/)
   assert.match(pip, /const busy = !!item/)

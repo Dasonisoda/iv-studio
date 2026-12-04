@@ -9,7 +9,8 @@ import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { comboOptions, modelOptions, resolveModel } from './setup.js'
+import { comboOptions, fileBase, modelOptions, resolveModel } from './setup.js'
+import { keepFiles } from './comfy.js'
 import ffmpegStatic from 'ffmpeg-ffprobe-static'
 import { probe } from './media.js'
 import { DEPTH_OUTPUTS, PICTURE_TOOLS, RELIGHT, depthGraph, inpaintGraph, relightGraph, relightText, removeBgGraph, upscaleGraph } from './picturetools.js'
@@ -319,7 +320,9 @@ export function imageGraph({ family, mode = 'generate', unet, te, vae, loras = [
     const neg = [add('CLIPTextEncode', { clip, text: negative || f.negative }), 0]
     const latent = [add('EmptyLatentImage', { width, height, batch_size: Math.max(1, Math.min(4, Math.round(count))) }), 0]
     const out = [add('KSampler', { model, seed, steps, cfg, sampler_name: sampler, scheduler, denoise: 1, positive: pos, negative: neg, latent_image: latent }), 0]
-    add('SaveImage', { images: [add('VAEDecode', { samples: out, vae: [ckpt, 2] }), 0], filename_prefix: prefix })
+    // the checkpoint's own VAE, or one picked in More → VAE (SDXL's text encoders live inside the checkpoint)
+    const decoder = vae ? [add('VAELoader', { vae_name: vae }), 0] : [ckpt, 2]
+    add('SaveImage', { images: [add('VAEDecode', { samples: out, vae: decoder }), 0], filename_prefix: prefix })
     return g
   }
   if (family === 'h3') {
@@ -483,15 +486,25 @@ export class Images {
     const types = comboOptions(info, 'CLIPLoader', 'type') || []
     const pick = (opts, names) => names.map((n) => opts.find((o) => o.split(/[\\/]/).pop() === n)).find(Boolean) || null
     const checkpoints = comboOptions(info, 'CheckpointLoaderSimple', 'ckpt_name') || []
+    // a family's own text encoder and VAE as a render really gets them: the version Settings → Setup chose, which
+    // Comfy.submit would swap in anyway (so More can name the file that's used)
+    const files = (await this.studio.comfy.filesFor?.().catch(() => null)) || {}
+    const actual = (opts, n) => {
+      const to = n && (files[n] ?? files[fileBase(n)])
+      return to ? opts.find((o) => fileBase(o) === fileBase(to)) || n : n
+    }
     const families = IMAGE_FAMILIES.map((f) => {
       if (f.checkpoint) {
         // SDXL-type: the checkpoint is the whole model
         const models = checkpoints.filter((c) => f.checkpoint.test(c.split(/[\\/]/).pop()))
-        return { ...strip(f), models, te: null, vae: null, editLora: null, ready: models.length > 0, missing: [], edit: false, editNote: f.noEdit }
+        // its VAE is the checkpoint's own unless one is picked; the text encoders can't be changed
+        return { ...strip(f), models, te: null, vae: null, fits: { textEncoders: [], vaes: vaes.filter((o) => /sdxl/i.test(fileBase(o))) }, editLora: null, ready: models.length > 0, missing: [], edit: false, editNote: f.noEdit }
       }
       const models = unets.filter((u) => f.unet.test(u) && familyOfModel(u)?.id === f.id)
-      const te = pick(clips, f.te.files)
-      const vae = pick(vaes, f.vae)
+      const te = actual(clips, pick(clips, f.te.files))
+      const vae = actual(vaes, pick(vaes, f.vae))
+      // the text encoders and VAEs made for this family (its own and the compatible ones), listed first in More
+      const fits = { textEncoders: clips.filter((o) => f.te.files.includes(fileBase(o))), vaes: vaes.filter((o) => f.vae.includes(fileBase(o))) }
       const missing = [...(te ? [] : [`text encoder ${f.te.files[0]}`]), ...(vae ? [] : [`VAE ${f.vae[0]}`]), ...(types.includes(f.te.type) ? [] : [`ComfyUI support for ${f.label} (update ComfyUI)`])]
       let edit = f.edit === true
       let editNote = f.noEdit || null
@@ -512,7 +525,7 @@ export class Images {
         if (!turbo) missing.push('the DMAD 4-step turbo LoRA (Settings → Setup)')
         if (!info.MiniMaxH3ImageToVideo || !info.LTXVSeparateAVLatent) missing.push('ComfyUI’s MiniMax H3 nodes (update ComfyUI)')
       }
-      return { ...strip(f), models, te, vae, editLora, turbo, ready: models.length > 0 && !missing.length, missing, edit: edit && models.length > 0 && !missing.length, canEdit: f.edit !== false, editNote }
+      return { ...strip(f), models, te, vae, fits, editLora, turbo, ready: models.length > 0 && !missing.length, missing, edit: edit && models.length > 0 && !missing.length, canEdit: f.edit !== false, editNote }
     })
     // what each family downloads from Settings → Setup (models.json pictureFamilies), and which of those files this
     // ComfyUI already has, so a family that isn't set up can say what it needs and get it in one click (GitHub #22)
@@ -525,15 +538,17 @@ export class Images {
     // the samplers and schedulers this ComfyUI offers (More → Sampler, Scheduler)
     const samplers = comboOptions(info, 'KSampler', 'sampler_name') || []
     const schedulers = comboOptions(info, 'KSampler', 'scheduler') || []
-    return { families: [...families, codex, ...fal], aspects: Object.keys(IMAGE_ASPECTS), defaults: IMAGE_DEFAULTS, samplers, schedulers, remote: !!this.studio.comfy?.remote }
+    // and every text encoder and VAE it can load (More → Text encoder, VAE)
+    return { families: [...families, codex, ...fal], aspects: Object.keys(IMAGE_ASPECTS), defaults: IMAGE_DEFAULTS, samplers, schedulers, textEncoders: clips, vaes, remote: !!this.studio.comfy?.remote }
   }
 
   // Queues a set of pictures. request: { mode: generate|edit, model (a checkpoint), prompt, negative, loras
   // [{name, strength}], aspect, megapixels, count 1-4, seed, steps, cfg, refs [local picture paths] (Edit), name,
   // tag (keeps the set out of the gallery), keepAspect (an edit comes out at aspect, not its picture's shape;
   // Flux.2, Flux 3, H3 Image and Qwen Image 2.1), sampler / scheduler (one of this ComfyUI's, or leave out for the
-  // family's own) }.
-  async create({ mode = 'generate', model, prompt = '', negative = '', loras = [], aspect = IMAGE_DEFAULTS.aspect, megapixels = IMAGE_DEFAULTS.megapixels, count = IMAGE_DEFAULTS.count, seed = null, steps = null, cfg = null, sampler = null, scheduler = null, refs = [], name, tag = null, keepAspect = false, spend = null } = {}) {
+  // family's own), textEncoder / vae (files this ComfyUI lists, or leave out for the family's own; SDXL takes a VAE
+  // only) }.
+  async create({ mode = 'generate', model, prompt = '', negative = '', loras = [], aspect = IMAGE_DEFAULTS.aspect, megapixels = IMAGE_DEFAULTS.megapixels, count = IMAGE_DEFAULTS.count, seed = null, steps = null, cfg = null, sampler = null, scheduler = null, textEncoder = null, vae = null, refs = [], name, tag = null, keepAspect = false, spend = null } = {}) {
     const text = String(prompt || '').trim()
     if (!text) throw new Error(mode === 'edit' ? 'Say what to change in the picture.' : 'Describe the picture first.')
     if (model === CODEX_MODEL || model === CODEX_FAMILY.id) return this.codexCreate({ mode, prompt: text, aspect, count, refs, name, tag })
@@ -557,6 +572,12 @@ export class Images {
     scheduler = String(scheduler || '').trim() || null
     if (sampler && st.samplers?.length && !st.samplers.includes(sampler)) throw new Error(`This ComfyUI has no sampler "${sampler}". Pick one from the list.`)
     if (scheduler && st.schedulers?.length && !st.schedulers.includes(scheduler)) throw new Error(`This ComfyUI has no scheduler "${scheduler}". Pick one from the list.`)
+    // a text encoder or VAE picked in More, also from this ComfyUI's own lists
+    textEncoder = String(textEncoder || '').trim() || null
+    vae = String(vae || '').trim() || null
+    if (textEncoder && spec.checkpoint) throw new Error(`${fam.label}'s text encoders are inside its checkpoint; pick a VAE only.`)
+    if (textEncoder && !st.textEncoders?.includes(textEncoder)) throw new Error(`This ComfyUI has no text encoder "${textEncoder}". Pick one from the list.`)
+    if (vae && !st.vaes?.includes(vae)) throw new Error(`This ComfyUI has no VAE "${vae}". Pick one from the list.`)
     // a family that's weak below its smallest size (MiniMax H3 Image under 4 MP) gets its own default
     if (spec.sizes && !(Number(megapixels) >= spec.sizes[0])) megapixels = spec.defaultMp || spec.sizes[0]
     // and the others stay at the 4 MP they were built for
@@ -573,10 +594,12 @@ export class Images {
     }
     const id = randomUUID().slice(0, 8)
     const title = String(name || '').trim() || text.split(/[.,\n]/)[0].slice(0, 48)
-    const graph = imageGraph({ family: fam.id, mode, unet: model, te: fam.te, vae: fam.vae, loras: loras.filter((l) => l?.name), prompt: text, negative, width, height, count, seed: s, steps: usedSteps, cfg: usedCfg, refs: uploaded, megapixels: Number(megapixels) || 1, editLora: fam.editLora, turbo: fam.turbo || null, keepAspect: keepAspect && mode === 'edit' && ['flux2', 'flux3', 'h3image', 'qwen21'].includes(fam.id), sampler, scheduler, prefix: `iv_studio/images/${slug(title)}_${id}` })
+    const graph = imageGraph({ family: fam.id, mode, unet: model, te: textEncoder || fam.te, vae: vae || fam.vae, loras: loras.filter((l) => l?.name), prompt: text, negative, width, height, count, seed: s, steps: usedSteps, cfg: usedCfg, refs: uploaded, megapixels: Number(megapixels) || 1, editLora: fam.editLora, turbo: fam.turbo || null, keepAspect: keepAspect && mode === 'edit' && ['flux2', 'flux3', 'h3image', 'qwen21'].includes(fam.id), sampler, scheduler, prefix: `iv_studio/images/${slug(title)}_${id}` })
+    // a picked text encoder or VAE is sent as picked, never swapped for the version Settings chose (comfy.js)
+    keepFiles(graph, Object.entries(graph).flatMap(([nid, x]) => (textEncoder && x.class_type === 'CLIPLoader' ? [[nid, 'clip_name']] : vae && x.class_type === 'VAELoader' ? [[nid, 'vae_name']] : [])))
     const project = this.studio.createProject(`Image · ${title}`, null, null, 'image')
     const job = await this.studio.submitGraph({ kind: `picture:${fam.id}`, graph, projectId: project.id, name: title, plan: { images: true, request: { prompt: text } } })
-    const record = { id, name: title, mode, family: fam.id, familyLabel: fam.label, model, prompt: text, negative, loras: loras.filter((l) => l?.name), aspect, megapixels: Number(megapixels) || 1, width: mode === 'edit' ? null : width, height: mode === 'edit' ? null : height, count: Math.max(1, Math.min(4, Math.round(count))), seed: s, steps: usedSteps, cfg: usedCfg, ...(sampler ? { sampler } : {}), ...(scheduler ? { scheduler } : {}), refs, ...(tag ? { tag } : {}), projectId: project.id, jobId: job.id, status: job.status, files: [], createdAt: now() }
+    const record = { id, name: title, mode, family: fam.id, familyLabel: fam.label, model, prompt: text, negative, loras: loras.filter((l) => l?.name), aspect, megapixels: Number(megapixels) || 1, width: mode === 'edit' ? null : width, height: mode === 'edit' ? null : height, count: Math.max(1, Math.min(4, Math.round(count))), seed: s, steps: usedSteps, cfg: usedCfg, ...(sampler ? { sampler } : {}), ...(scheduler ? { scheduler } : {}), ...(textEncoder ? { textEncoder } : {}), ...(vae ? { vae } : {}), refs, ...(tag ? { tag } : {}), projectId: project.id, jobId: job.id, status: job.status, files: [], createdAt: now() }
     this.saveAll([record, ...this.all()])
     return record
   }

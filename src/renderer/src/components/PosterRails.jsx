@@ -8,6 +8,20 @@ import { fileUrl } from './edit/model'
 // made last). Each row scrolls sideways with its arrows, the mouse wheel (only while it has further to go, so at its
 // ends the page scrolls as usual) and the arrow keys (from poster to poster). more: [words, onClick], a link beside the
 // row's name (the Dashboard's "Everything in the Library →").
+export const POSTER_MIN = 260
+export const POSTER_MIN_NEW = 290
+// How many whole posters a row shows and how wide each is: { per, w }, or null when it can't fit two.
+export function fitRow(el) {
+  const cs = getComputedStyle(el)
+  const gap = parseFloat(cs.columnGap) || 14
+  const width = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)
+  return fitPosters(width, gap, el.querySelector('.proj-poster.new') ? POSTER_MIN_NEW : POSTER_MIN)
+}
+export function fitPosters(width, gap, min) {
+  const per = Math.min(6, Math.floor((width + gap) / (min + gap)))
+  return per >= 2 ? { per, w: Math.floor((width - (per - 1) * gap) / per) } : null
+}
+
 export function Rail({ label, more = null, className = '', children }) {
   const row = useRef(null)
   const [edge, setEdge] = useState({ left: false, right: false })
@@ -18,10 +32,20 @@ export function Rail({ label, more = null, className = '', children }) {
   useEffect(() => {
     if (!touched.current && row.current) row.current.scrollLeft = 0
   }, [count])
+  // Whole posters only (Matthew 2026-12-04: "the stuff gets cut off"): the row fits as many posters as its width
+  // takes at their smallest (2 to 6) and sizes them to fill it exactly, so none is sliced at the edge; the arrows then
+  // move one row's worth of whole posters. Too narrow for two, the old sizes stay (one poster and a peek).
+  const [fit, setFit] = useState(null)
   const look = () => {
     const el = row.current
-    if (el) setEdge({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 })
+    if (!el) return
+    setEdge({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 })
+    setFit((old) => {
+      const next = fitRow(el)
+      return old?.per === next?.per && old?.w === next?.w ? old : next
+    })
   }
+  useEffect(look, [count])
   useEffect(() => {
     const el = row.current
     if (!el) return
@@ -40,7 +64,14 @@ export function Rail({ label, more = null, className = '', children }) {
     ro.observe(el)
     return () => (el.removeEventListener('wheel', wheel), ro.disconnect())
   }, [])
-  const by = (dir) => ((touched.current = true), row.current?.scrollBy({ left: dir * row.current.clientWidth * 0.85, behavior: 'smooth' }))
+  // one row's worth of whole posters (with the gap after the last), else most of the row as before
+  const by = (dir) => {
+    touched.current = true
+    const el = row.current
+    if (!el) return
+    const gap = parseFloat(getComputedStyle(el).columnGap) || 14
+    el.scrollBy({ left: dir * (fit ? fit.per * (fit.w + gap) : el.clientWidth * 0.85), behavior: 'smooth' })
+  }
   const key = (e) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
     touched.current = true
@@ -68,7 +99,7 @@ export function Rail({ label, more = null, className = '', children }) {
         <button className={`proj-rail-arrow left ${edge.left ? '' : 'off'}`} aria-label={`${label}: back`} tabIndex={-1} onClick={() => by(-1)}>
           ‹
         </button>
-        <div className="proj-rail-row" ref={row} role="group" aria-label={label} onScroll={look} onKeyDown={key}>
+        <div className={`proj-rail-row ${fit ? 'sized' : ''}`} style={fit ? { '--poster-w': `${fit.w}px` } : undefined} ref={row} role="group" aria-label={label} onScroll={look} onKeyDown={key}>
           {children}
         </div>
         <button className={`proj-rail-arrow right ${edge.right ? '' : 'off'}`} aria-label={`${label}: more`} tabIndex={-1} onClick={() => by(1)}>

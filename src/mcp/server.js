@@ -311,6 +311,8 @@ const request = {
   steps: z.number().int().min(4).max(20).optional().describe('Default from the speed preset: 8, or 4 on Fast and Low memory'),
   sampler: z.string().optional().describe('Preview sampler (list_samplers); default er_sde'),
   scheduler: z.string().optional().describe('Preview scheduler (list_samplers); default beta'),
+  textEncoder: z.string().optional().describe("H3: the text encoder file, one of list_samplers' textEncoders (those in fits fit H3); leave out for the workflow's own"),
+  vae: z.string().optional().describe("H3: the video VAE file, one of list_samplers' vaes (those in fits fit H3); leave out for the workflow's own. The finish decodes with the same one"),
   media,
   overlapFrames: z.number().int().optional().describe('continue mode: 5, 22, 39 or 56'),
   continueFull: z.boolean().optional().describe('continue mode (H3): true, the default here, hunts previews (1-3 takes) and finish_candidate then refines the picked take at the finish size and joins the source back on, so the final is the whole continued video; false makes one take, finished in one DLSS pass at preview size'),
@@ -1735,9 +1737,9 @@ const images = new Images({ studio, dataDir: DATA })
 remake.images = images
 remake.faces = shinobi
 remake.voice = new RemakeVoice({ remake, voices: () => voices, shinobi: () => shinobi, ffmpeg: edits.ffmpeg, resourcesDir: resourcesDir() })
-tool('list_samplers', "The samplers and schedulers this ComfyUI offers for a shot's previews (generate_previews sampler and scheduler). IV Studio's tested defaults are er_sde and beta; the 2 MP finish keeps its own refine settings.", {}, async () => {
-  const [k, b] = await Promise.all([studio.comfy.objectInfo('KSamplerSelect'), studio.comfy.objectInfo('BasicScheduler')])
-  return { samplers: comboOptions(k, 'KSamplerSelect', 'sampler_name') || [], schedulers: comboOptions(b, 'BasicScheduler', 'scheduler') || [], defaults: { sampler: 'er_sde', scheduler: 'beta' } }
+tool('list_samplers', "The samplers and schedulers this ComfyUI offers for a shot's previews (generate_previews sampler and scheduler), and the text encoders and VAEs it can load (generate_previews textEncoder and vae; fits lists the ones made for H3, defaults the workflow's own). IV Studio's tested defaults are er_sde and beta; the 2 MP finish keeps its own refine settings.", {}, async () => {
+  const [k, b, l] = await Promise.all([studio.comfy.objectInfo('KSamplerSelect'), studio.comfy.objectInfo('BasicScheduler'), studio.h3Loaders()])
+  return { samplers: comboOptions(k, 'KSamplerSelect', 'sampler_name') || [], schedulers: comboOptions(b, 'BasicScheduler', 'scheduler') || [], textEncoders: l.textEncoders, vaes: l.vaes, fits: l.fits, defaults: { sampler: 'er_sde', scheduler: 'beta', textEncoder: l.defaults.textEncoder, vae: l.defaults.vae } }
 })
 tool('scan_hardware', "Check this PC, as the welcome wizard does: graphics card (NVIDIA through nvidia-smi), memory, processor, free space on each drive, and what's installed (ComfyUI, Ollama, Claude Code, Codex, voices, cloud, models). Returns the parts and recommendations: a tier (top, all, most, some, cloud) with a plain verdict, verdicts per part, tips, the way of working (local, both, cloud), suggested shot defaults (previewMp, quality, finalMp, enhancer) and which model groups are worth downloading (the person downloads them in the app: Settings → Check my PC, or Setup). Changes nothing; nothing leaves the PC. Non-NVIDIA cards are only seen in the app's own wizard.", {}, async () => {
   const s = readSettings(BASE)
@@ -1838,6 +1840,8 @@ tool('make_image', "Make pictures on this PC (free, local), or with ChatGPT thro
   cfg: z.number().min(0).max(20).optional(),
   sampler: z.string().optional().describe("One of list_image_models' samplers; leave out for the family's own (its sampler field)"),
   scheduler: z.string().optional().describe("One of list_image_models' schedulers; leave out for the family's own"),
+  textEncoder: z.string().optional().describe("One of list_image_models' textEncoders (the family's fits.textEncoders are made for it); leave out for the family's own (its te field). Not for SDXL"),
+  vae: z.string().optional().describe("One of list_image_models' vaes (the family's fits.vaes are made for it); leave out for the family's own (its vae field)"),
   name: z.string().optional()
 }, async (args) => (readSettings(BASE).target === 'cloud' || (await voices.release()), images.create(Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined)))))
 tool('picture_tools_status', 'Which one-step picture tools this PC\'s ComfyUI can run (inpaint, relight, removebg, upscale, depth) and what each still needs; also the relight presets and depth outputs.', {}, () => images.toolsStatus())
