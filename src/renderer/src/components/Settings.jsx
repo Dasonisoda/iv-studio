@@ -16,7 +16,7 @@ import Credits from './Credits'
 import { openH3Terms, reportMisuse, useH3Terms } from './H3Terms'
 import { SAFEGUARDS_URL } from '../../../service/terms'
 import { FirstRenders, SpeedCards } from './Speed'
-import { savedSpeed } from '../../../service/speed'
+import { savedEnhancer, savedSpeed } from '../../../service/speed'
 import { PrivacyCard } from './Privacy'
 import NewsletterBox from './NewsletterBox'
 import { AgentRows, useAgentSetup } from './AgentSetup'
@@ -70,6 +70,16 @@ function PcCard({ n, settings, setSettings, notify }) {
     }
   }
   const check = () => window.dispatchEvent(new CustomEvent('iv:welcome'))
+  // the enhancer every finish uses when it names none: Create's finals, Film mode, agents (GitHub #77)
+  const enhancer = savedEnhancer(settings, /Windows/i.test(navigator.userAgent) ? 'win32' : 'other')
+  const noDlss = !/Windows/i.test(navigator.userAgent) || (hw?.gpu && !/nvidia|geforce|rtx|quadro|tesla/i.test(hw.gpu))
+  async function pickEnhancer(id) {
+    try {
+      setSettings(await window.ivstudio.settings.set({ enhancer: id }))
+    } catch (err) {
+      notify(err.message)
+    }
+  }
   return (
     <SetCard
       id="pc"
@@ -105,6 +115,18 @@ function PcCard({ n, settings, setSettings, notify }) {
       </SetField>
       <SetField label="First renders" hint="How big the takes are that every hunt makes before you finish one: Create, Sequences, films, music videos, keyframes, sizzles, rebuilds and Generate in Edit. Auto uses the speed above. The same picker sits on each of those pages.">
         <FirstRenders compact />
+      </SetField>
+      <SetField label="Enhancer" hint={`What sharpens a final after its full-size pass, wherever a finish doesn't pick one: Film mode, the render hub and agents. DLSS 5 is quick and needs an NVIDIA RTX card on Windows; SeedVR2 runs on any card and restores detail, taking a few minutes.${noDlss ? ' This PC has no NVIDIA card on Windows, so DLSS 5 won’t run here.' : ''}`}>
+        <div className="segmented set-seg set-enhancer" role="radiogroup" aria-label="Enhancer">
+          {[
+            ['dlss', 'DLSS 5'],
+            ['seedvr2', 'SeedVR2']
+          ].map(([id, label]) => (
+            <button key={id} role="radio" aria-checked={enhancer === id} className={enhancer === id ? 'on' : ''} onClick={() => pickEnhancer(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
       </SetField>
     </SetCard>
   )

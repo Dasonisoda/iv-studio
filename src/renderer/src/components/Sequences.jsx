@@ -12,6 +12,7 @@ import PromptWriter, { StoryWriter, isWriting } from './PromptWriter'
 import { fileUrl } from './edit/model'
 import { LoraPicker, LoraThumb, loraTitle, useYours } from './Loras'
 import { track } from '../renders'
+import { silentTalk, speaks } from '../../../service/sequence'
 
 const MAX_LORAS = 4 // sequence.js MAX_SEQUENCE_LORAS
 
@@ -24,7 +25,8 @@ const RETAKE_MODES = [
   ['audio', 'Sound only']
 ]
 // Measured on an RTX 4090: a 0.4 MP take renders at about 19 s per second of video; time grows with pixels.
-const estimateMinutes = (seconds, mp) => Math.max(1, Math.round((seconds * 19 * (mp / 0.4)) / 60))
+// steps: 8 is what the estimate was measured at; fewer steps shorten the drawing, not the loading and decoding
+const estimateMinutes = (seconds, mp, steps = 8) => Math.max(1, Math.round(((seconds * 19 * (mp / 0.4)) / 60) * (0.3 + 0.7 * (Math.min(20, Math.max(1, steps || 8)) / 8))))
 const newId = () => Math.random().toString(36).slice(2, 8)
 
 // A story's shots, keeping the ids of the shots already there.
@@ -148,6 +150,13 @@ function ShotCard({ shot, i, count, onChange, onMove, onDuplicate, onDelete, wri
         />
       )}
       <textarea className="prompt seq-prompt" rows={5} value={shot.prompt} placeholder="{char} sits at the kitchen table… and says: <d>[English] …</d>" onChange={(e) => onChange({ prompt: e.target.value })} />
+      {sent?.voiced && shot.prompt.trim() && !speaks(shot.prompt) && (
+        <p className={`small seq-silent ${silentTalk(shot.prompt) ? 'warn-text' : 'dim'}`}>
+          {silentTalk(shot.prompt)
+            ? `No spoken line here, but “${silentTalk(shot.prompt)}” has someone talking. With a voice sample on, a silent shot that talks says the sample out loud. Give it a line in <d>[English] …</d>, or say what they do with their mouth closed.`
+            : 'No spoken line, so the voice sample is left off this shot and it is told no one speaks. That keeps the sample from being said out loud here.'}
+        </p>
+      )}
       {sent?.text && (
         <details className="seq-sent">
           <summary className="mono dim">What gets sent</summary>
@@ -620,7 +629,7 @@ export function SequenceEditor({ sequenceId, characters, notify, go, jobs: live,
             writer={{ notify, go, context: { mode: 'text', seconds: seq.shotSeconds, aspect: seq.aspect, character: seq.character, sequence: true, previous: i > 0 ? shots[i - 1].prompt : null } }}
             focused={focused === s.id}
             seqId={sequenceId}
-            sent={seq.method === 'take' ? { text: view.take?.script?.[i], kind: view.take?.kind, char } : null}
+            sent={seq.method === 'take' ? { text: view.take?.script?.[i], kind: view.take?.kind, char, voiced: view.take?.kind === 'refs' && !!(view.take?.references?.voice || (view.take?.references?.selfVoice && i > 0)) } : null}
           />
         ))}
         <button className="btn btn-small seq-add" disabled={shots.length >= 8} onClick={() => edit({ shots: [...shots, { id: newId(), prompt: '', mode: 'text', media: [] }] })}>
@@ -679,6 +688,12 @@ export function SequenceEditor({ sequenceId, characters, notify, go, jobs: live,
           <span className="row-label">Shot length</span>
           <Seg value={seq.shotSeconds} options={[[10, '10 s'], [15, '15 s']]} onChange={(shotSeconds) => edit({ shotSeconds })} />
         </div>
+        {/* GitHub #77: 4 steps for quicker hunting, as Create's quicker speeds do; 8 is the tested default */}
+        <div className="row seq-steps">
+          <span className="row-label">Steps</span>
+          <Seg value={seq.steps} options={[[8, '8 · best'], [4, '4 · quicker']]} onChange={(steps) => edit({ steps })} />
+        </div>
+        {seq.steps === 4 && <p className="small dim seq-steps-note">About half the drawing time, for trying ideas. Joins and faces can be a little rougher; render the keeper at 8.</p>}
         <div className="row">
           <span className="row-label">Seed</span>
           <div className="seed">
@@ -714,7 +729,7 @@ export function SequenceEditor({ sequenceId, characters, notify, go, jobs: live,
         )}
       </Step>
 
-      <Step n={4} title="Render" sub={`${shots.length} shot${shots.length === 1 ? '' : 's'} · ${total} s · roughly ${estimateMinutes(total, seq.megapixels)} min${seq.method === 'shots' ? ' in total, plus picking' : ''}`}>
+      <Step n={4} title="Render" sub={`${shots.length} shot${shots.length === 1 ? '' : 's'} · ${total} s · roughly ${estimateMinutes(total, seq.megapixels, seq.steps)} min${seq.method === 'shots' ? ' in total, plus picking' : ''}`}>
         {seq.method === 'take' ? (
           <button className="btn btn-primary big" disabled={busy || takeRunning || shots.some((s) => !s.prompt.trim())} onClick={() => act(() => track(window.ivstudio.sequences.take(sequenceId), { name: seq.name, open: { page: 'sequence', id: sequenceId }, what: 'take' }))}>
             {takeRunning ? 'Rendering…' : view.versions.some((v) => v.kind === 'take') ? 'Render another take' : 'Render take'}

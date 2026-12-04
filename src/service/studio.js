@@ -14,7 +14,7 @@ import { probe } from './media.js'
 import { fitForUpload } from './uploadfit.js'
 import { buildPrompt, checkPrompt } from './graph.js'
 import { applyPatch, fitsH3TextEncoder, fitsH3Vae, planFinish, planPreviews, skipsDlss } from './plan.js'
-import { applyFinishSpeed, applySpeed, withPreviewSize } from './speed.js'
+import { applyFinishSpeed, applySpeed, withEnhancer, withPreviewSize } from './speed.js'
 import { adaptGraph, capabilities, LIVE_NODE, withLivePreview, withLivePreviewAll } from './remote.js'
 import { Cast, resolveMentions, withCast } from './cast.js'
 import { faceOf, h3Request, needsMove, normalize, pictureId, seedancePictures } from './bible.js'
@@ -527,7 +527,7 @@ export class Studio {
     const notes = [...bible.notes, ...said]
     const plan = planPreviews(request, this.characters())
     const out = { resolved: plan.resolved, groups: plan.groups, notes, mode: request.mode }
-    if (finish !== false) out.finish = planFinish(plan, { candidate: 1, ...(finish || {}) }).resolved
+    if (finish !== false) out.finish = planFinish(plan, this.usualEnhancer({ candidate: 1, ...(finish || {}) })).resolved
     return out
   }
 
@@ -597,7 +597,15 @@ export class Studio {
     if (source.kind !== 'previews') throw new Error('Needs a previews job id.')
     if (source.plan?.engine === SEEDANCE) return this.seedanceFinishPlan(source, finish)
     if (source.plan?.engine === MAGI) return this.magiFinishPlan(source)
-    return planFinish(source.plan, finish).resolved
+    return planFinish(source.plan, this.usualEnhancer(finish)).resolved
+  }
+
+  // A finish that names no enhancer gets the person's usual one (savedEnhancer in speed.js, set by whoever made this
+  // Studio as this.enhancerPrefs), so Film mode, agents and auto finishes no longer fall back to DLSS 5 on a PC
+  // that can't run it (GitHub #77). Without the hook the finish keeps plan.js's own default.
+  usualEnhancer(finish) {
+    const p = this.enhancerPrefs?.()
+    return p ? withEnhancer(finish, p.enhancer, { hosted: !!this.comfy.hosted, resolution: p.resolution }) : finish || {}
   }
 
   // fallbackSpeed: the saved preset, for a shot made without one; the shot's own preset wins
@@ -608,7 +616,7 @@ export class Studio {
     if (source.plan?.engine === MAGI) return this.magiFinish(source, given)
     if (source.plan?.engine === LTX) return this.ltxFinish(source, given)
     const caps = await this.capabilities()
-    const finish = applyFinishSpeed(given, speed || source.plan.request?.speed || fallbackSpeed, caps)
+    const finish = applyFinishSpeed(this.usualEnhancer(given), speed || source.plan.request?.speed || fallbackSpeed, caps)
     if (finish.fps && !caps.fps.includes(finish.fps)) throw new Error(`This ComfyUI can make ${caps.fps.filter(Boolean).join(', ') || 'no other'} fps.`)
     if (finish.upscale2x && !caps.upscale2x && !skipsDlss(finish)) throw new Error('This ComfyUI has no 2x upscaler.')
     if (finish.enhancer === 'seedvr2' && this.comfy.hosted) throw new Error('SeedVR2 runs on this PC\'s ComfyUI or your own cloud (RunPod, Modal), not on Comfy Cloud.')

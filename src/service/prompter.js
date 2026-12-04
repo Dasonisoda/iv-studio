@@ -155,11 +155,17 @@ const SEQUENCE_RULES = `- This shot is one of several that are joined into ONE c
 - It ends settled: dialogue finished, people back in a stable arrangement, with about two seconds to spare. That arrangement is what the next shot opens on.
 - A spoken line never runs past the end of the shot. Budget about 15 words of speech for a 10 second shot, about 27 for 15 seconds.`
 
-function durationRule(seconds) {
+// GitHub #77: small local writers read the example's "10 seconds" as the length to write for, so a 15 s shot came
+// back paced for 10. The length is said here, against the example, and again in the request itself.
+function durationRule(seconds, sequence = false) {
   const s = Math.round(seconds)
   const shots = s <= 6 ? '1-2 shots and at most one short line or two very short exchanges' : s <= 11 ? '1-3 shots and at most 2-4 short lines, each with a visible reaction' : '1-3 shots with natural pauses'
-  return `- The video is ${s} seconds long. Plan ${shots}, and only the lines the idea needs. Keep 0.3-0.8 seconds at the end for the reaction or result.`
+  let rule = `- The video is ${s} seconds long. Plan ${shots}, and only the lines the idea needs. Keep 0.3-0.8 seconds at the end for the reaction or result.`
+  if (s !== 10) rule += ` The example above is 10 seconds; only its shape carries over. Fill all ${s} seconds.`
+  if (sequence) rule += ` This shot is exactly ${s} seconds: budget about ${{ 10: 15, 15: 27 }[s] ?? Math.round(s * 1.6)} spoken words at most.`
+  return rule
 }
+export const lengthLine = (seconds) => `Length: ${Math.round(seconds)} seconds.`
 
 const firstName = (character) => character?.name?.split(/\s+/)[0] || null
 
@@ -321,7 +327,7 @@ export function systemPrompt({ mode = 'text', seconds = 5, character, sequence =
     if (p) parts.push(PREVIS_RULE(p))
   }
   if (sequence) parts.push(SEQUENCE_RULES)
-  parts.push(durationRule(seconds))
+  parts.push(durationRule(seconds, sequence))
   if (full) parts.push('', directingText())
   const g = guideText(guide, mode)
   if (g) parts.push('', g)
@@ -482,7 +488,7 @@ const lookRule = (mode) => (mode === 'reference' ? LOOK_RULE_REFERENCE : LOOK_RU
 
 // What any writer is given for one prompt: the system text, the idea, the reference pictures and the JSON shape.
 async function promptRequest({ idea, mode, seconds, character, sequence, previous, media, guide, look = true, full = false }) {
-  let user = `Idea: ${withName(idea, character)}`
+  let user = `Idea: ${withName(idea, character)}\n\n${lengthLine(seconds)}`
   if (previous) user += `\n\nThe previous shot, which this one continues from:\n${withName(previous, character)}`
   const shown = look ? await imagesFor(media, mode) : []
   const lastFrame = mode === 'frames' && media.filter((m) => m.kind === 'picture').length >= 2
@@ -734,10 +740,11 @@ export async function writeStoryLocal({ story, shots, seconds, character, model,
 TASK: Split the story into exactly ${shots} consecutive shots of ${seconds} seconds each, following every rule above. Each item of "prompts" is one shot in the single-shot JSON shape of the example (style, shots with exactly one entry, soundscape, music).`
   const schema = { type: 'object', properties: { prompts: { type: 'array', items: outputSchema({ sequence: true }), minItems: shots, maxItems: shots } }, required: ['prompts'] }
   let list
-  if (engine !== 'local') list = (await harnessJson({ engine, model, system: sys, user: `Story: ${withName(story, character)}\n\nAnswer with the JSON object only.`, schema, timeoutMs: 600000 })).prompts
+  const ask = `Story: ${withName(story, character)}\n\n${shots} shot${shots === 1 ? '' : 's'}, each ${Math.round(seconds)} seconds long.`
+  if (engine !== 'local') list = (await harnessJson({ engine, model, system: sys, user: `${ask}\n\nAnswer with the JSON object only.`, schema, timeoutMs: 600000 })).prompts
   else {
     const { name } = await localWriterModel(model)
-    list = (await localChat({ model: name, system: sys, messages: [{ role: 'user', content: `Story: ${withName(story, character)}` }], schema, temperature: 0.6, ctx: 16384, maxTokens: 8000, cpu })).prompts
+    list = (await localChat({ model: name, system: sys, messages: [{ role: 'user', content: ask }], schema, temperature: 0.6, ctx: 16384, maxTokens: 8000, cpu })).prompts
   }
   if (!Array.isArray(list) || !list.length) throw new Error('The writer did not return a shot list. Try again.')
   return list.slice(0, shots).map((p) => cleanPrompt(assemble(p, { seconds }), character))

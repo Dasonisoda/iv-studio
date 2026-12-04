@@ -132,6 +132,10 @@ test('the take setup: plain on fl2va, references on ref2va, Settings picks win, 
   assert.deepEqual(t.script, ['A door opens.'])
   t = studio.takeSetup({ ...s, takeKind: 'refs', voiceRef: 'C:/v.wav' })
   assert.equal(t.model, ref2va)
+  // GitHub #77: a silent shot carries no voice line (it would say the sample out loud); it is told nobody speaks
+  assert.ok(t.script[0].startsWith('No one speaks in this shot; mouths stay closed.'))
+  assert.ok(!t.script[0].includes('<Audio 1>'))
+  t = studio.takeSetup({ ...s, takeKind: 'refs', voiceRef: 'C:/v.wav', shots: [{ id: 'k1', prompt: 'A door opens and she says: <d>[English] Hello?</d>', mode: 'text', media: [] }] })
   assert.ok(t.script[0].startsWith("The person's voice is the voice in <Audio 1>."))
   studio.models = { takePlain: 'mine_fl2va.safetensors', take: 'mine_ref2va.safetensors' }
   assert.equal(studio.takeSetup(s).model, 'mine_fl2va.safetensors')

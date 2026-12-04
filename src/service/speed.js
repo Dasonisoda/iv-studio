@@ -106,6 +106,27 @@ export function savedSpeed(settings = {}) {
   return DEFAULT_SPEED
 }
 
+// The enhancer a finish uses when it names none (GitHub #77: Film mode kept finishing with DLSS 5 on an AMD card).
+// The one picked in the welcome setup or Settings → Your PC, else DLSS 5 only where it can run (Windows with an
+// NVIDIA card; an unknown card keeps DLSS 5 as before), else SeedVR2. platform: process.platform.
+export const ENHANCER_CHOICES = ['dlss', 'seedvr2']
+export function savedEnhancer(settings = {}, platform = 'win32') {
+  const e = settings?.shotPrefs?.enhancer
+  if (ENHANCER_CHOICES.includes(e)) return e
+  if (platform !== 'win32') return 'seedvr2'
+  const gpu = settings?.hardware?.gpu
+  if (typeof gpu === 'string' && gpu.trim() && !/nvidia|geforce|rtx|quadro|tesla/i.test(gpu)) return 'seedvr2'
+  return 'dlss'
+}
+// A finish with the saved enhancer filled in where it names none. Comfy Cloud has no SeedVR2, so there it is left
+// to the finish's own default. resolution: the saved SeedVR2 short side (shotPrefs.enhanceResolution).
+export function withEnhancer(finish, saved, { hosted = false, resolution = null } = {}) {
+  const f = finish || {}
+  if (f.enhancer || !ENHANCER_CHOICES.includes(saved) || (saved === 'seedvr2' && hosted)) return f
+  const size = saved === 'seedvr2' && f.enhanceResolution == null && [1080, 1440, 2160].includes(resolution) ? { enhanceResolution: resolution } : {}
+  return { ...f, enhancer: saved, ...size }
+}
+
 // A render request with a preset's preview values filled in where the request leaves them out (an agent can send
 // speed alone). speed: the request's own, else fallback (the saved one). Values given always win.
 export function applySpeed(req, fallback = null) {

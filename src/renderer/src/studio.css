@@ -18079,6 +18079,10 @@ html.chat-window body {
 .seq-ref-pic { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; display: block; }
 .seq-start .voice-control { align-items: center; }
 .seq-sent { margin-top: 6px; }
+.seq-silent { margin: 6px 0 0; line-height: 1.45; }
+/* under the Steps row, lined up with its buttons (the row's 140px label and 12px gap) */
+.seq-steps-note { margin: -2px 0 6px 152px; max-width: 560px; line-height: 1.45; }
+@media (max-width: 760px) { .seq-steps-note { margin-left: 0; } }
 .seq-sent summary { cursor: pointer; font-size: 12px; }
 .seq-sent-text { white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.5; max-height: 220px; overflow: auto; padding: 10px 12px; margin: 8px 0 6px; border-radius: 8px; background: rgba(0, 0, 0, 0.3); }
 

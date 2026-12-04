@@ -91,7 +91,25 @@ export function bindLine(bind, who = '{char}') {
   const parts = []
   if (bind.pictures) parts.push(`${who} looks like the person in ${Array.from({ length: bind.pictures }, (_, i) => `<Picture ${i + 1}>`).join(' and ')}.`)
   if (bind.voice) parts.push(`${who}'s voice is the voice in <Audio 1>.`)
+  if (bind.silent) parts.push(SILENT_LINE)
   return parts.join(' ')
+}
+
+// A shot speaks when it has a <d> line. With a voice riding along as <Audio 1>, a silent shot that is told whose
+// voice it is, or whose text has lips moving or someone talking, says the voice sample out loud word for word
+// (H3 Multishot's changelog: "silent shots can no longer echo the voice anchor"; GitHub #77). So a references take
+// binds the voice only on shots with a line, and tells the silent ones that nobody speaks.
+export const speaks = (prompt) => /<d>[\s\S]*?<\/d>/.test(String(prompt || ''))
+export const SILENT_LINE = 'No one speaks in this shot; mouths stay closed.'
+const NO_ONE = /\b(?:no one|nobody) (?:speaks|says anything|talks)\b[^.\n]*[.\n]?/gi
+const saysNoOne = (text) => new RegExp(NO_ONE.source, 'i').test(text)
+const TALKING = /\b(?:lip[- ]?sync\w*|lip movement|lips (?:move|moving|part\w*)|mouths? (?:moves?|moving|opens?|opening)|talk(?:s|ing)?|speak(?:s|ing)?|says?|saying|chat(?:s|ting)?|whisper(?:s|ing)?|mutter(?:s|ing)?|mumbl(?:es?|ing)|conversation)\b/i
+// The talking word in a silent shot (none when it has a line or says nobody speaks), for the note under the shot.
+export function silentTalk(prompt) {
+  const text = String(prompt || '')
+  if (speaks(text)) return null
+  const m = text.replace(NO_ONE, ' ').match(TALKING)
+  return m ? m[0] : null
 }
 
 // Each shot exactly as a take sends it to H3 Multishot ({char} still unfilled): the "What gets sent" view.
@@ -103,7 +121,9 @@ export function takeScript(seq, refs) {
   const who = seq.character === 'none' ? 'The person' : '{char}'
   return (seq.shots || []).map((s, i) => {
     if (kind !== 'refs') return takeShot(s.prompt)
-    const bind = { pictures: refs?.pictures?.length || 0, voice: !!refs?.voice || (!!refs?.selfVoice && i > 0) }
+    const voiced = !!refs?.voice || (!!refs?.selfVoice && i > 0)
+    const talks = speaks(s.prompt)
+    const bind = { pictures: refs?.pictures?.length || 0, voice: voiced && talks, silent: voiced && !talks && !saysNoOne(s.prompt || '') }
     return takeShot(s.prompt, { wrapped: true, bind, who })
   })
 }
