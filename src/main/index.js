@@ -38,7 +38,7 @@ import { MODEL_GROUPS, recommend, scanHardware } from '../service/hardware'
 import { isSpeed, savedPreviewMp } from '../service/speed'
 import { cleanNotUsed, comboOptions } from '../service/setup'
 import { managerReq } from '../service/comfyupdate'
-import { comfyHome, comfyProcesses, comfyUp, findComfyElsewhere, findLaunchers, isComfyFolder, isLocalUrl, launch as launchComfy, launcherFor, launchersIn, noteLaunch, recentLaunch, sameComfy, STOPPED_WAITING, stopComfy, waitDown, waitUp } from '../service/comfylauncher'
+import { comfyHome, comfyProcesses, comfyState, comfyUp, HUNG_AFTER_MS, HUNG_MESSAGE, hungComfy, waitExit, findComfyElsewhere, findLaunchers, isComfyFolder, isLocalUrl, launch as launchComfy, launcherFor, launchersIn, noteLaunch, recentLaunch, sameComfy, STOPPED_WAITING, stopComfy, waitDown, waitUp } from '../service/comfylauncher'
 import { ComfyInstaller, checkFolder, latestAsset, pickBuild, suggestFolder } from '../service/comfyinstall'
 import { createHash, randomBytes } from 'node:crypto'
 import { Edits, FORMATS, LOUDNESS } from '../service/edits'
@@ -2268,6 +2268,17 @@ app.whenReady().then(() => {
   let comfyWait = null // the AbortController of startComfy's wait (comfy:stopWaiting, GitHub #50)
   const launchMarker = () => path.join(BASE, 'comfy-launch.json')
   const launcherOf = launcherFor
+  // This PC's ComfyUI is hung (comfylauncher.js hungComfy): its address refuses connections while its process, running
+  // for a while and not just launched by IV Studio, is still there. { pid, minutes, proc } or null.
+  // IV_STUDIO_HUNG_AFTER_MS shortens the wait for the window check only.
+  const comfyHung = async (s = readSettings(BASE)) => {
+    if (!isLocalUrl(s.comfyUrl) || s.target === 'cloud') return null
+    if ((await comfyState(s.comfyUrl)) !== 'down') return null
+    const file = launcherOf(s)
+    const proc = sameComfy(await comfyProcesses(), { home: file ? comfyHome(file, { readLink: (p) => shell.readShortcutLink(p) }) : null, url: s.comfyUrl, launcher: file })
+    const hung = hungComfy(proc, { launchedAt: recentLaunch(launchMarker()), after: Number(process.env.IV_STUDIO_HUNG_AFTER_MS) || HUNG_AFTER_MS })
+    return hung && { ...hung, proc }
+  }
   const startComfy = () =>
     (comfyStarting ||= (async () => {
       const s = readSettings(BASE)
@@ -2278,6 +2289,8 @@ app.whenReady().then(() => {
       // already starting (IV Studio reopened while it booted, another window, or started by hand): wait for that one
       const marker = launchMarker()
       const running = recentLaunch(marker) ? null : sameComfy(await comfyProcesses(), { home: comfyHome(file, { readLink: (p) => shell.readShortcutLink(p) }), url: s.comfyUrl, launcher: file })
+      // a ComfyUI that stopped answering isn't starting: waiting on it never ends, so the window offers Restart
+      if (running && hungComfy(running, { launchedAt: recentLaunch(marker), after: Number(process.env.IV_STUDIO_HUNG_AFTER_MS) || HUNG_AFTER_MS })) throw Object.assign(new Error(HUNG_MESSAGE), { code: 'hung' })
       const joining = !!(recentLaunch(marker) || running)
       send('comfy:state', { state: 'starting', detail: joining ? 'ComfyUI is already starting' : path.basename(file) })
       try {
@@ -2331,11 +2344,16 @@ app.whenReady().then(() => {
     writeSettings({ comfyFolder: dir, comfyLauncher: '' }, BASE)
     return dir
   })
+  handle('comfy:hung', async () => {
+    const h = await comfyHung().catch(() => null)
+    return h ? { hung: true, pid: h.pid, minutes: h.minutes, message: HUNG_MESSAGE } : { hung: false }
+  })
   handle('comfy:start', async () => {
     try {
       return await startComfy()
     } catch (err) {
       if (err.code === 'stopped') return { stopped: true, message: err.message } // the person stopped the wait
+      if (err.code === 'hung') return { hung: true, message: err.message } // the window offers Restart ComfyUI
       throw err
     }
   })
@@ -2348,7 +2366,25 @@ app.whenReady().then(() => {
       const s = readSettings(BASE)
       if (!isLocalUrl(s.comfyUrl) || s.target === 'cloud') throw new Error('ComfyUI isn’t on this PC (Settings → ComfyUI), so IV Studio can’t restart it.')
       const t0 = Date.now()
-      if (!(await comfyUp(s.comfyUrl))) return { ...(await startComfy()), restarted: false }
+      if (!(await comfyUp(s.comfyUrl))) {
+        // hung (running, not answering): ComfyUI-Manager can't be reached, so IV Studio stops that process and starts it
+        // again with the launcher; its GPU memory is freed with it
+        const hung = await comfyHung(s)
+        if (!hung) return { ...(await startComfy()), restarted: false }
+        send('comfy:state', { state: 'restarting', detail: 'Restarting ComfyUI' })
+        try {
+          await stopComfy(hung.proc)
+          if (!(await waitExit(hung.pid))) throw new Error('ComfyUI didn’t stop. Close its window, then press Start ComfyUI.')
+          fs.rmSync(launchMarker(), { force: true }) // a fresh start, not a join
+          await startComfy()
+        } catch (err) {
+          send('comfy:state', { state: 'failed', detail: err.message })
+          throw err
+        }
+        const seconds = Math.round((Date.now() - t0) / 1000)
+        send('comfy:state', { state: 'up', detail: `ComfyUI restarted in ${seconds} s.` })
+        return { restarted: true, via: 'hung', seconds }
+      }
       if (!force) {
         const q = await fetch(`${s.comfyUrl}/queue`, { signal: AbortSignal.timeout(8000) }).then((r) => r.json()).catch(() => null)
         const busy = (q?.queue_running?.length || 0) + (q?.queue_pending?.length || 0)

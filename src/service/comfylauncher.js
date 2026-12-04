@@ -150,22 +150,55 @@ export const isDesktopLauncher = (file) => !!file && /^ComfyUI\.(exe|app)$/i.tes
 export async function comfyProcesses({ platform = process.platform, run = execFileText } = {}) {
   try {
     if (platform === 'win32') {
-      const ps = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'main\\.py' -or $_.Name -eq 'ComfyUI.exe' } | Select-Object ProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress"
+      const ps = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'main\\.py' -or $_.Name -eq 'ComfyUI.exe' } | Select-Object ProcessId,ExecutablePath,CommandLine,@{n='Started';e={([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}} | ConvertTo-Json -Compress"
       const out = (await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps])).trim()
       if (!out) return []
       const list = [].concat(JSON.parse(out))
-      return list.map((p) => ({ pid: p.ProcessId, exe: p.ExecutablePath || '', cmd: p.CommandLine || '' }))
+      return list.map((p) => ({ pid: p.ProcessId, exe: p.ExecutablePath || '', cmd: p.CommandLine || '', ...(Number(p.Started) ? { startedAt: Number(p.Started) } : {}) }))
     }
-    const out = await run('ps', ['-axo', 'pid=,command='])
+    const out = await run('ps', ['-axo', 'pid=,etime=,command='])
+    const now = Date.now()
     return out
       .split('\n')
-      .map((l) => l.trim().match(/^(\d+)\s+(.*)$/))
+      .map((l) => l.trim().match(/^(\d+)\s+(?:([\d:-]+)\s+)?(.*)$/))
       .filter(Boolean)
-      .map(([, pid, cmd]) => ({ pid: Number(pid), exe: cmd.split(/\s+/)[0], cmd }))
+      .map(([, pid, etime, cmd]) => ({ pid: Number(pid), exe: cmd.split(/\s+/)[0], cmd, ...(elapsedMs(etime) == null ? {} : { startedAt: now - elapsedMs(etime) }) }))
       .filter((p) => /main\.py\b/.test(p.cmd) || /ComfyUI\.app\/Contents\/MacOS\//.test(p.cmd))
   } catch {
     return [] // can't tell: IV Studio starts ComfyUI as before
   }
+}
+
+// ps's etime ([[dd-]hh:]mm:ss) in milliseconds, or null
+export function elapsedMs(etime) {
+  const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(String(etime || '').trim())
+  if (!m) return null
+  const [, d = 0, h = 0, min, sec] = m
+  return (((Number(d) * 24 + Number(h)) * 60 + Number(min)) * 60 + Number(sec)) * 1000
+}
+
+// ---------- a hung ComfyUI ----------
+// Its process is running but nothing answers at its address (connection refused), and it isn't one still starting:
+// it has run for HUNG_AFTER_MS and IV Studio didn't just launch it. Seen on Windows when ComfyUI's server stops
+// taking new connections (Python's "Accept failed on a socket") while the program keeps running; Start ComfyUI then
+// waited 6 minutes on it as if it were starting. proc: sameComfy's process; launchedAt: recentLaunch's answer.
+// Returns { pid, minutes } or null.
+export const HUNG_AFTER_MS = 3 * 60 * 1000
+export function hungComfy(proc, { now = Date.now(), launchedAt = null, after = HUNG_AFTER_MS } = {}) {
+  if (!proc?.pid || !proc.startedAt || launchedAt) return null
+  const age = now - proc.startedAt
+  return age >= after ? { pid: proc.pid, minutes: Math.floor(age / 60000) } : null
+}
+export const HUNG_MESSAGE = 'ComfyUI is running but has stopped answering. Restart it to fix that; anything it was rendering stops.'
+
+// Until that process has ended (true), or false after timeoutMs. list: stands in for comfyProcesses in tests.
+export async function waitExit(pid, { timeoutMs = 30000, every = 1000, list = comfyProcesses } = {}) {
+  const t0 = Date.now()
+  while (Date.now() - t0 < timeoutMs) {
+    if (!(await list()).some((p) => p.pid === pid)) return true
+    await new Promise((r) => setTimeout(r, every))
+  }
+  return false
 }
 
 const execFileText = (cmd, args) =>

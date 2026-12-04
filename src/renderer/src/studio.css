@@ -1,21 +1,13 @@
 /* IV Studio: the parts the shared Infinite Variance base (styles.css) doesn't cover. */
 
+/* every page uses the window's width instead of leaving it empty on the right (Matthew 2026-11-30, "on my ultrawide
+   there is all this dead space on every page on the right"; 2026-12-04, the same at about 1900 wide, where the column
+   stopped at 1440). On ultrawide windows Live preview in a right-hand corner keeps its own room beside the page
+   (LivePip.jsx sets --pip-room) */
 .page > div {
-  max-width: 1180px;
+  max-width: 2600px;
 }
-/* wide windows (after any interface scaling): let the column use more of the room */
-@media (min-width: 1700px) {
-  .page > div {
-    max-width: 1440px;
-  }
-}
-/* ultrawide windows: every page uses the width instead of leaving it empty on the right (Matthew 2026-11-30, "on my
-   ultrawide there is all this dead space on every page on the right"); Live preview in a right-hand corner keeps its
-   own room beside the page (LivePip.jsx sets --pip-room) */
 @media (min-width: 2100px) {
-  .page > div {
-    max-width: 2600px;
-  }
   body.pip-right .page > div {
     max-width: min(2600px, calc(100% - var(--pip-room, 400px)));
   }
@@ -23277,6 +23269,14 @@ html.chat-window body {
 .proj-poster.new {
   flex-basis: clamp(240px, 27vw, 340px);
 }
+/* whole posters only: the row sets --poster-w so a whole number of them fills it (PosterRails.jsx fitRow) */
+.proj-rail-row.sized > .proj-poster,
+.proj-rail-row.sized > .proj-poster-slot {
+  flex: 0 0 var(--poster-w);
+}
+.proj-rail-row.sized > .proj-poster-slot > .proj-poster {
+  flex: 1 1 auto;
+}
 .proj-poster-art {
   position: absolute;
   inset: 0;
@@ -24691,4 +24691,15 @@ html.chat-window body {
   .welcome-foot .btn:hover {
     transform: none !important;
   }
+}
+
+/* Start ComfyUI when ComfyUI is running but stopped answering: a short note and Restart ComfyUI (StartComfy.jsx) */
+.comfy-hung {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.comfy-hung-note {
+  white-space: nowrap;
 }

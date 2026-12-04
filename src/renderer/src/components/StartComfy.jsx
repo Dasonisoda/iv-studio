@@ -4,20 +4,29 @@ import { useEffect, useState } from 'react'
 // Shown in the title bar and on Setup while ComfyUI on this PC isn't running. While it waits for ComfyUI to answer,
 // "Stop waiting" ends the wait (GitHub #50: a launcher that asks something first kept the button greyed out for up
 // to 6 minutes); nothing is closed, and Start ComfyUI can be pressed again.
+// A ComfyUI that is running but stopped answering (hung: main's comfy:hung) gets Restart ComfyUI instead, which stops
+// that process and starts it again; it's asked about when this shows and every 30 s while it does.
 export default function StartComfy({ notify, recheck, className = 'btn btn-small' }) {
   const [state, setState] = useState(null)
+  const [hung, setHung] = useState(null) // null, or the message
   useEffect(() => {
     window.ivstudio.comfy.launcher().then((l) => l.starting && setState('starting')).catch(() => {})
-    return window.ivstudio.comfy.onState((s) => {
+    let live = true
+    const ask = () => window.ivstudio.comfy.hung?.().then((h) => live && setHung(h?.hung ? h.message : null), () => {})
+    ask()
+    const t = setInterval(ask, 30000)
+    const off = window.ivstudio.comfy.onState((s) => {
       setState(s.state === 'starting' ? 'starting' : null)
-      if (s.state === 'up') recheck?.()
+      if (s.state === 'up') (setHung(null), recheck?.())
       if (s.state === 'failed') notify?.(s.detail)
     })
+    return () => ((live = false), clearInterval(t), off?.())
   }, [])
   async function start() {
     setState('starting')
     try {
       const r = await window.ivstudio.comfy.start()
+      if (r?.hung) return setHung(r.message)
       if (!r?.stopped) recheck?.()
     } catch (err) {
       notify?.(err.message)
@@ -35,6 +44,15 @@ export default function StartComfy({ notify, recheck, className = 'btn btn-small
       notify?.(err.message)
     }
   }
+  if (hung)
+    return (
+      <span className="comfy-hung">
+        <span className="small pink comfy-hung-note" title={hung}>
+          ComfyUI stopped answering
+        </span>
+        <RestartComfy notify={notify} recheck={() => (setHung(null), recheck?.())} className={className} />
+      </span>
+    )
   return (
     <>
       <button className={className} disabled={state === 'starting'} onClick={start} title="Start ComfyUI with your own launcher (Settings → ComfyUI)">
