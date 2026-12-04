@@ -7,6 +7,25 @@ import { posixModelNames } from './remote.js'
 import { checkH3Terms } from './terms.js'
 import { savesOf } from './volumerescue.js'
 
+// Which MiniMax H3 model a graph loads: 'image' (H3 Image's diffusion model), 'video' (H3, its distills and LoRA
+// builds) or null. Read from the diffusion model loaders' file names (UNETLoader and the like), so the text encoder and
+// VAEs, which H3 Image and H3 video share in part, don't count.
+export function h3Kind(prompt) {
+  let kind = null
+  for (const node of Object.values(prompt || {})) {
+    const cls = String(node?.class_type || '')
+    if (!/unet|diffusion|gguf/i.test(cls)) continue
+    for (const v of Object.values(node?.inputs || {})) {
+      if (typeof v !== 'string' || !/minimax[ _-]?h3|(^|[\\/])MiniMax H3[\\/]/i.test(v)) continue
+      if (/minimax[ _-]?h3[ _-]?image/i.test(v)) kind ||= 'image'
+      else return 'video'
+    }
+  }
+  return kind
+}
+// the H3 model last sent to each ComfyUI address (Comfy.freeOnH3Switch)
+const lastH3 = new Map()
+
 export class Comfy {
   // token: a cloud ComfyUI sits behind IV Studio's gate (resources/cloud/gate.py), which wants it as a
   // Bearer header. A local ComfyUI has none.
@@ -147,6 +166,7 @@ export class Comfy {
     if (await this.posix()) posixModelNames(prompt)
     // the person's own cloud: its models downloaded and this PC's LoRAs uploaded first (asks before downloading)
     if (this.prep) await this.prep.prepare(prompt)
+    await this.freeOnH3Switch(prompt, { front })
     let price = null
     if (extra.api_key_comfy_org || this.hosted) {
       price = await priceGraph(prompt, await infoFor(this, prompt))
@@ -183,6 +203,28 @@ export class Comfy {
   // Removes finished prompts from ComfyUI's history (its queue panel shows their pictures and settings).
   async deleteHistory(promptIds) {
     if (promptIds.length) await this.req('/history', { method: 'POST', json: { delete: promptIds } })
+  }
+
+  // Switching between MiniMax H3 Image and H3 video on one ComfyUI (2026-12-04, Matthew's 4090): an H3 still right
+  // after H3 Image pictures crawled through shared memory for 12 minutes with the card "99% busy" at 131 W, and took
+  // 96 s once ComfyUI had freed its memory. So when a graph's H3 model differs from the last H3 graph sent to this
+  // ComfyUI, IV Studio asks it to free memory first; ComfyUI does that once the prompt it is running ends, so the switch
+  // starts clean. Only when nothing else waits in its queue (a flag set then would land between the wrong jobs), never
+  // for a job put in front, and never on Comfy Cloud. Best effort: a failure here never stops the render.
+  async freeOnH3Switch(prompt, { front = false } = {}) {
+    const kind = h3Kind(prompt)
+    if (!kind || this.hosted) return false
+    const last = lastH3.get(this.url)
+    lastH3.set(this.url, kind)
+    if (!last || last === kind || front) return false
+    try {
+      const q = await this.queue()
+      if (q?.queue_pending?.length) return false
+      await this.freeMemory()
+      return true
+    } catch {
+      return false
+    }
   }
 
   // Asks ComfyUI to unload its models and free memory. ComfyUI does it between prompts, never inside one,

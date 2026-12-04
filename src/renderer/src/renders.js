@@ -76,6 +76,13 @@ export async function editGenProgress(editId, genId) {
   if (g.status === 'error' || g.status === 'cancelled') return { stage: 'failed', error: g.error || 'It stopped.' }
   return { stage: g.status === 'finishing' ? 'finishing' : 'running', pct: 0, label: g.status === 'finishing' ? 'Finishing' : 'Rendering' }
 }
+// Edit's Sound for this stretch: done once it has landed on the timeline (main/index.js landSound)
+export async function soundHereProgress(id) {
+  const s = await window.ivstudio.sounds.get(id)
+  if (s.place?.landed) return { stage: 'done', pct: 100, note: `On ${s.place.track}.` }
+  if (s.place?.error || ['error', 'cancelled'].includes(s.status)) return { stage: 'failed', error: s.place?.error || s.error || 'It stopped.' }
+  return { stage: 'running', pct: 0, label: s.status === 'success' ? 'Putting it on the timeline' : 'Making the sound' }
+}
 // what a reframe, an effect or a cut-out on the Edit page made: the file it put on the timeline
 export const madeFile = (r) => {
   const f = r?.file || r?.media?.path || r?.files?.find?.((x) => x.kind === 'video')?.file || r?.files?.[0]?.file

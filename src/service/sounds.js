@@ -109,8 +109,9 @@ export class Sounds {
     return { description, seconds }
   }
 
-  // Queues one sound (1-4 takes). Returns the record; it fills in as the job runs (see list()).
-  async create({ description, kind = 'sfx', seconds, takes = 1, seed = null, name } = {}) {
+  // Queues one sound (1-4 takes). Returns the record; it fills in as the job runs (see list()). place: where in an edit
+  // it lands when it's done (Edit's "Sound for this stretch", soundhere.js), kept on the record so it lands after a restart.
+  async create({ description, kind = 'sfx', seconds, takes = 1, seed = null, name, place = null } = {}) {
     const text = String(description || '').trim()
     if (!text) throw new Error('Describe the sound first: what it is, what it is made of, where it happens.')
     const k = SOUND_KINDS.find((x) => x.id === kind) || SOUND_KINDS[0]
@@ -129,7 +130,7 @@ export class Sounds {
     const graph = soundGraph({ ckpt: st.files.sa3, te: st.files.sa3_te, text, seconds: secs, seed: s, takes: n, prefix })
     const project = this.studio.createProject(`Sound · ${title}`, null, null, 'sound')
     const job = await this.studio.submitGraph({ kind: 'sound', graph, projectId: project.id, name: title, plan: { sound: { soundId: id }, request: { prompt: text } } })
-    const sound = { id, name: title, kind: k.id, description: text, seconds: secs, takes: n, seed: s, projectId: project.id, jobId: job.id, status: job.status, files: [], createdAt: now() }
+    const sound = { id, name: title, kind: k.id, description: text, seconds: secs, takes: n, seed: s, projectId: project.id, jobId: job.id, status: job.status, files: [], createdAt: now(), ...(place && { place }) }
     this.saveAll([sound, ...this.all()])
     return sound
   }
@@ -186,6 +187,16 @@ export class Sounds {
     const s = list.find((x) => x.id === id)
     if (!s) throw new Error(`No sound ${id}.`)
     s.name = String(name).trim()
+    this.saveAll(list)
+    return s
+  }
+
+  // Notes on a sound's place in an edit: { landed: clipId } or { error }.
+  setPlace(id, patch) {
+    const list = this.all()
+    const s = list.find((x) => x.id === id)
+    if (!s?.place) return null
+    s.place = { ...s.place, ...patch }
     this.saveAll(list)
     return s
   }

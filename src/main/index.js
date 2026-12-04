@@ -3,7 +3,8 @@ import { workspaceHost } from '../service/iv-workspace-host.js'
 import { CreateMemory } from '../service/createmem'
 import { receiveStudio } from '../service/iv-workspace-import.js'
 import { isHarness } from '../service/harness.js'
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, safeStorage, screen, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerSaveBlocker, protocol, safeStorage, screen, shell } from 'electron'
+import { attachContextMenu } from './contextmenu'
 import { Higgsfield, KEYS_PAGE as HIGGSFIELD_KEYS_PAGE, normalizeKey as normalizeHiggsfieldKey } from '../service/higgsfield.js'
 import { CLI_PAGE as HIGGSFIELD_CLI_PAGE, findHiggsfieldCli, HiggsfieldPlan } from '../service/higgsfieldcli.js'
 import fs from 'node:fs'
@@ -87,6 +88,7 @@ import { Rebuilds } from '../service/rebuild'
 import { Voices } from '../service/voices'
 import { ACE_KEYS, monoDecoder, Music, MUSIC_DEFAULTS, MUSIC_ENGINES, REMIX } from '../service/music'
 import { SOUND_ENGINE, SOUND_KINDS, SOUND_LIMITS, Sounds } from '../service/sounds'
+import { STRETCH, STRETCH_KINDS, checkStretch, placeSound } from '../service/soundhere'
 import { Images } from '../service/images'
 import { RefMods } from '../service/refmods'
 import { Civitai, CIVITAI_SITES, LORA_FAMILIES, LORA_SORTS, LORA_TAGS } from '../service/civitai'
@@ -261,6 +263,7 @@ function openChatWindow() {
     ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 13 } } : { titleBarOverlay: { color: BG, symbolColor: '#f1ede5', height: 40 } }),
     webPreferences: { preload: path.join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
   })
+  attachContextMenu(chatWin.webContents, { Menu, clipboard, shell })
   // put it back exactly where it was: setBounds mirrors the getBounds saved on close (the constructor's size reads
   // the frame differently on Windows, so the window crept a little each time), and only on a screen that's still there
   if (Number.isFinite(b.x) && Number.isFinite(b.y) && b.width && b.height) {
@@ -441,6 +444,8 @@ function createWindow() {
     ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 13 } } : { titleBarOverlay: { color: BG, symbolColor: '#f1ede5', height: 40 } }),
     webPreferences: { preload: path.join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
   })
+  // right-click: Cut, Copy, Paste and the rest, as in any other program (contextmenu.js)
+  attachContextMenu(win.webContents, { Menu, clipboard, shell })
   win.webContents.on('will-navigate', (e, url) => {
     if (url !== win.webContents.getURL()) e.preventDefault()
   })
@@ -958,7 +963,7 @@ app.whenReady().then(() => {
   })
   // ---------- Audio: sounds (Stable Audio 3 on this PC's ComfyUI) ----------
   sounds = new Sounds({ studio, dataDir: DATA, probe: (f) => edits.probe(f) })
-  handle('sounds:meta', () => ({ kinds: SOUND_KINDS, limits: SOUND_LIMITS, engine: SOUND_ENGINE }))
+  handle('sounds:meta', () => ({ kinds: SOUND_KINDS, limits: SOUND_LIMITS, engine: SOUND_ENGINE, stretch: STRETCH }))
   handle('sounds:status', () => sounds.status())
   handle('sounds:write', (opts) => sounds.write(opts))
   handle('sounds:create', async (opts) => {
@@ -975,6 +980,55 @@ app.whenReady().then(() => {
     if (!f) throw new Error('That sound has not finished yet.')
     return putOnEdit(f.file, s.files.length > 1 ? `${s.name} (take ${take + 1})` : s.name, editId, 'sound')
   })
+  handle('sounds:get', (id) => sounds.get(id))
+  // Edit → right-click a clip → Sound for this stretch… (issue #60, soundhere.js): one take, made to the stretch's
+  // length, that lands on a free audio track at the stretch's start when it's done, even if Edit is closed by then.
+  const landSound = async (id) => {
+    const s = await sounds.get(id)
+    if (!s.place || s.place.landed || s.place.error) return s
+    if (['error', 'cancelled'].includes(s.status)) return sounds.setPlace(id, { error: s.error || 'It stopped.' })
+    const f = s.files?.[0]
+    if (s.status !== 'success' || !f) return s
+    try {
+      const e = edits.get(s.place.editId)
+      const m = { ...(await edits.addMedia(f.file, { type: 'sound', label: s.name })), name: s.name }
+      const { clip, clips } = placeSound(e, m, { ...s.place, soundId: s.id, kind: s.kind })
+      edits.save(e.id, { media: { ...e.media, [m.id]: m }, clips })
+      // an open Edit window saves its own copy half a second after each change; if that copy, made before it saw
+      // the sound, lands just after ours, the sound is put back once
+      setTimeout(() => {
+        try {
+          const now = edits.get(e.id)
+          if (now.clips.some((c) => c.id === clip.id)) return
+          const again = placeSound(now, m, { ...s.place, soundId: s.id, kind: s.kind })
+          edits.save(now.id, { media: { ...now.media, [m.id]: m }, clips: again.clips })
+        } catch {}
+      }, 2500)
+      return sounds.setPlace(id, { landed: clip.id, track: clip.track })
+    } catch (err) {
+      return sounds.setPlace(id, { error: err.message })
+    }
+  }
+  const landing = new Set()
+  const watchLanding = (id) => {
+    if (landing.has(id)) return
+    landing.add(id)
+    const t = setInterval(async () => {
+      const s = await landSound(id).catch(() => null)
+      if (!s || !s.place || s.place.landed || s.place.error) clearInterval(t), landing.delete(id)
+    }, 4000)
+  }
+  handle('sounds:forEdit', async ({ editId, from, to, description, kind = 'sfx', name } = {}) => {
+    if (!STRETCH_KINDS.includes(kind)) throw new Error('Pick a sound effect or an ambience.')
+    edits.get(editId)
+    const { from: at, length } = checkStretch(from, to)
+    await voices.release()
+    const s = await sounds.create({ description, kind, seconds: length, takes: 1, name, place: { editId, at, length } })
+    watchLanding(s.id)
+    return s
+  })
+  // sounds asked for in an edit that were still being made when IV Studio last closed
+  for (const s of sounds.all()) if (s.place && !s.place.landed && !s.place.error) watchLanding(s.id)
   // ---------- Create -> Image: pictures from the person's own image models ----------
   images = new Images({ studio, dataDir: DATA })
   handle('images:status', () => images.status())
