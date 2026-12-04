@@ -12,7 +12,7 @@ export const START_MENU = [
   {
     id: 'make_a_picture',
     title: 'Make or edit a picture',
-    blurb: 'Pictures from a prompt, or a picture changed with an instruction, on six image models.',
+    blurb: 'Pictures from a prompt, or a picture changed with an instruction, on the image models set up on this PC or with a provider.',
     args: { idea: 'What the picture shows, or how to change one (optional)' },
     brief: `Make or edit a picture (Create -> Image). Call list_image_models, ask whether they want a new picture or to change one (edit needs a picture path), pick a model family that suits it, then make_image and poll get_image. Show the results; offer "use in a shot" or another round.`
   },

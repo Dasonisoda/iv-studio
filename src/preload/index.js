@@ -338,7 +338,9 @@ contextBridge.exposeInMainWorld('ivstudio', {
     rename: call('sounds:rename'),
     cancel: call('sounds:cancel'),
     delete: call('sounds:delete'),
-    toEdit: call('sounds:toEdit')
+    toEdit: call('sounds:toEdit'),
+    get: call('sounds:get'),
+    forEdit: call('sounds:forEdit')
   },
   images: {
     status: call('images:status'),

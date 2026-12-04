@@ -21,7 +21,7 @@ const QUICK = [
   ['shot', 'Shot', 'An idea in plain words becomes H3 previews.', 'shots', 'camera'],
   ['picture', 'Picture', 'Make or edit a picture with your image models.', 'library', 'look'],
   ['film', 'Short film', 'A script becomes shots, takes and a rough cut.', 'projects', 'clapper'],
-  ['edit', 'An edit', 'Your renders, music and titles on a timeline.', 'edit', 'film'],
+  ['edit', 'Edit', 'Your renders, music and titles on a timeline.', 'edit', 'film'],
   ['music', 'Song', 'A song or a score, made on this PC.', 'music', 'music'],
   ['line', 'Voice line', "Words in a character's own voice.", 'lines', 'tune'],
   ['sizzle', 'Website film', 'A web address becomes a promo film.', 'sizzle', 'screen'],

@@ -6,12 +6,14 @@ import ProjectBin from './ProjectBin'
 import SourceMonitor from './SourceMonitor'
 import Timeline from './Timeline'
 import { ContextMenu, GenDialog, PickDialog } from './Generate'
+import { SoundDialog } from './SoundHere'
+import { stretchAround } from '../../../../service/soundhere'
 import { ClipFxDialog } from './ClipFx'
 import { ask } from '../Confirm'
 import Help from '../Help'
 import { askAgent, useAgentName } from '../ChatPanel'
 import { FRAME, clipEnd, clipFor, clipLength, describeChange, editLength, editPoints, insert, newId, nextTrackId, overwrite, remove, split, timecode, titleClip, tracksOf, videoLayers } from './model'
-import { editGenProgress, madeFile, startRender } from '../../renders'
+import { editGenProgress, madeFile, soundHereProgress, startRender } from '../../renders'
 
 // Panel sizes, remembered between sessions: bin and effect-controls widths, the source monitor's share
 // of the two monitors, and the timeline's height.
@@ -153,6 +155,7 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
   const [menu, setMenu] = useState(null) // { x, y, items }
   const [fxFor, setFxFor] = useState(null) // the clip the Effects dialog is open for
   const [genSpec, setGenSpec] = useState(null) // the generate dialog's { kind, clip, next, gap, from, to }
+  const [soundSpec, setSoundSpec] = useState(null) // Sound for this stretch: { clip, from, to }
   const [picking, setPicking] = useState(null) // a bridge waiting for its take to be picked
   const [hist, setHist] = useState({ past: [], future: [] })
   const [time, setTime] = useState(0)
@@ -243,8 +246,10 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
         setEdit(fresh)
         // new footage the person asked for (Extend, Fill, Retake) landing is not an agent's doing
         const landed = (fresh.gens || []).filter((g) => g.placedClip && fresh.clips.some((c) => c.id === g.placedClip) && !e.clips.some((c) => c.id === g.placedClip))
-        const text = landed.length ? `${landed.map((g) => g.name).join(', ')}: landed on the timeline` : describeChange(e, fresh)
-        const who = landed.length ? 'New footage' : 'Agent'
+        // and a sound made for a stretch (Sound for this stretch…, its clip id starts snd)
+        const sounds = fresh.clips.filter((c) => c.id.startsWith('snd') && !e.clips.some((x) => x.id === c.id))
+        const text = landed.length ? `${landed.map((g) => g.name).join(', ')}: landed on the timeline` : sounds.length ? `${sounds.map((c) => `${fresh.media[c.media]?.name || 'A sound'} on ${c.track}`).join(', ')}: landed on the timeline` : describeChange(e, fresh)
+        const who = landed.length ? 'New footage' : sounds.length ? 'New sound' : 'Agent'
         const at = new Date()
         setAgent((a) => ({ text, who, at, mark: histRef.current.past.length, undone: false, log: [{ text, at }, ...(a?.log || [])].slice(0, 12) }))
       }),
@@ -435,6 +440,7 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
         disabled: !video || m.kind === 'image',
         onClick: () => setGenSpec({ kind: 'retake', clip: clip.id, from: +Math.max(clip.start, at - 1).toFixed(2), to: +Math.min(clipEnd(clip), at + 1).toFixed(2) })
       })
+      items.push({ label: 'Sound for this stretch…', hint: 'an effect or ambience, made on this PC', onClick: () => setSoundSpec({ clip: clip.id, ...stretchAround(clip, at) }) })
       items.push({ label: 'Cut out…', hint: 'keep only who or what you name', disabled: !video || !!m.alpha, onClick: () => cutOut(clip) })
       items.push({ label: 'Remake this clip…', hint: 'swap who is in it, or change the scene', disabled: !video || m.kind === 'image' || !!m.alpha || clipLength(clip) > 14.3 || !remakeClip, onClick: () => remakeClip({ path: m.path, section: { start: clip.in || 0, length: clipLength(clip) }, kind: 'swap' }) })
       items.push({ label: `Reframe to ${SHAPE_OF[edit.settings.format] || '9:16'}…`, hint: 'draw what lies beyond its edges', disabled: !video || !!m.alpha || shapeFits(m, edit.settings.format), onClick: () => reframe(clip) })
@@ -536,6 +542,12 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
     setGens((all) => [...all.filter((x) => x.id !== g.id), g])
     startRender({ kind: 'poll', id: `gen:${g.id}`, poll: () => editGenProgress(edit.id, g.id), name: g.name, open: { page: 'edit', id: edit.id }, what: 'shot' })
     notify(`${g.name}: rendering. It shows on the timeline and lands there when it's done.`, 'info')
+  }
+  // Sound for this stretch: made in the main process, which lands it on the timeline when it's done
+  async function startSound(opts) {
+    const s = await window.ivstudio.sounds.forEdit({ editId: edit.id, ...opts })
+    startRender({ kind: 'poll', id: `sound:${s.id}`, poll: () => soundHereProgress(s.id), name: s.name, open: { page: 'edit', id: edit.id }, what: 'sound' })
+    notify(`${s.name}: making it. It lands on the timeline at ${opts.from.toFixed(1)} s when it's done.`, 'info')
   }
   async function genClicked(g) {
     if (g.status === 'pick') return setPicking(g)
@@ -841,6 +853,7 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
         />
         {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
         {fxFor && <ClipFxDialog clipName={edit.media[fxFor.media]?.name || 'Clip'} length={clipLength(fxFor)} clip={{ file: edit.media[fxFor.media]?.path, start: fxFor.in || 0, length: clipLength(fxFor) }} onRun={(spec) => runFx(fxFor, spec)} onClose={() => setFxFor(null)} />}
+        {soundSpec && <SoundDialog edit={edit} spec={soundSpec} notify={notify} onStart={startSound} onClose={() => setSoundSpec(null)} />}
         {genSpec && <GenDialog edit={edit} spec={genSpec} characters={characters} notify={notify} onStart={startGen} onClose={() => setGenSpec(null)} />}
         {picking && (
           <PickDialog
