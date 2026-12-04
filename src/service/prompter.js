@@ -151,8 +151,10 @@ const AUDIO_RULE = `- For each <Audio N>, fill "audio": what it is for in the ta
 
 const SEQUENCE_RULES = `- This shot is one of several that are joined into ONE continuous take with no visible cut between them, so write exactly one shot.
 - Describe the place, light and wardrobe the same way, word for word, in every shot.
-- Unless it is the first shot, it opens holding the previous shot's exact closing arrangement (same people, positions, framing) and stays quiet for about two seconds, with small natural movement (a breath, a weight shift, an eyeline change), before anyone speaks.
-- It ends settled: dialogue finished, people back in a stable arrangement, with about two seconds to spare. That arrangement is what the next shot opens on.
+- Unless it is the first shot, it opens holding the previous shot's exact closing arrangement (same people, positions, framing) for about one second, with small natural movement (a breath, a weight shift, an eyeline change).
+- When the shot has speech, the line starts within the first second or two and the talking carries through most of the shot: use most of the word budget, not a short line with long quiet around it. A take can carry a voice sample, and time left without words gets filled with stray speech.
+- When nobody speaks in the shot, say so ("her lips stay pressed shut") and write what is heard instead: the place's sounds, footsteps, breathing.
+- It ends settled: dialogue finished, people back in a stable arrangement, with about a second to spare. That arrangement is what the next shot opens on.
 - A spoken line never runs past the end of the shot. Budget about 15 words of speech for a 10 second shot, about 27 for 15 seconds.`
 
 // GitHub #77: small local writers read the example's "10 seconds" as the length to write for, so a 15 s shot came
@@ -778,7 +780,7 @@ export function contextIrGraph({ idea, mode, seconds, aspect, character, media =
   const ir = { model: 'MiniMax H3', 'model.prompt': '', 'model.duration': Math.min(15, Math.max(4, Math.round(seconds))), 'model.ratio': aspect || '16:9' }
   let text = withName(idea, character)
   if (character) text += ` (${firstName(character)}'s face and voice come from a trained character model; describe clothes and actions, not their face or voice.)`
-  if (sequence) text += ' This shot joins seamlessly onto the previous and next shots as one continuous take: open holding the previous closing pose, stay quiet for about two seconds before speaking, and end settled with about two seconds to spare.'
+  if (sequence) text += ' This shot joins seamlessly onto the previous and next shots as one continuous take: open holding the previous closing pose for about a second, start any spoken line straight away and let it carry through most of the shot, and end settled with about a second to spare. If nobody speaks, say their lips stay shut and describe what is heard instead.'
   if (mode === 'continue') text += ' The video continues an existing clip from its final frame, holding that arrangement at the start.'
   ir['model.prompt'] = text
   const pics = media.filter((m) => m.kind === 'picture')

@@ -245,11 +245,14 @@ model or an OpenAI-compatible server), as do `write_film_script` and `break_down
   opening on the last frame of the one before) or `takeKind: "refs"` (the ref2va model, carrying the
   character's face picture, up to 4 pictures of the same person in `refs.pictures`, a `voiceRef`, or
   `refs.selfVoice` into every shot; needs at least one). In refs, IV Studio opens each shot with a line
-  naming the references and H3 Multishot adds the ref2va sections around it, so write shots the plain way.
+  naming the pictures (never the voice: H3 read that line aloud) and H3 Multishot adds the ref2va sections around it, so write shots the plain way.
   `get_sequence` gives `take.model` and `take.script`: each shot exactly as it is sent. `startImage` is a
   picture shot 1 opens on, either kind.
-- Join rules for every shot after the first: open holding the previous shot's closing pose, stay
-  quiet about 2 s before anyone speaks, and end settled with about 2 s to spare.
+- Join rules for every shot after the first: open holding the previous shot's closing pose for about
+  1 s, start any line straight away and let the talking carry through most of the shot, and end settled
+  with about 1 s to spare. A voice sample fills time left without words with stray speech, so a shot
+  with no line says the lips stay shut and what is heard instead; IV Studio also leaves the voice sample off
+  that shot (its own IVMultishotTake node, in IV Studio's node pack).
   `write_shots_from_story` writes shots that follow them.
 - `retake` redoes a stretch (start..end seconds) of a version; `render_out` finishes a version
   (colour smoothing across joins, DLSS, frame generation). `get_sequence` lists versions and finals.

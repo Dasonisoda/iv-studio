@@ -74,8 +74,10 @@ const fill = (text, character) => (character ? text.replaceAll('{char}', charact
 // in detailed_description, so the shot goes as plain text: the description with its sound folded in. Sent as
 // written, IV Studio's own section names ended up inside detailed_description (GitHub #14). With no
 // reference attached there is nothing for those sections to define, and the written prompt goes as it is.
-// bind ({pictures, voice}): the references this shot carries, named in one opening line the way the pack's docs
-// say to ("She looks like the woman in <Picture 1>." / "Her voice is the voice in <Audio 1>.").
+// bind ({pictures, voice, silent}): the references this shot carries, named in one opening line ("She looks like
+// the woman in <Picture 1>."). The voice is never named in the text: H3 Multishot already defines <Audio 1> as the
+// voice timbre, and on Matthew's 4090 (2026-12-04, docs/iv-studio-issue-77/real-tests) H3 read "t3ss4's voice is
+// the voice in <Audio 1>." out loud at the start of a shot.
 export function takeShot(prompt, { wrapped = false, bind = null, who = '{char}' } = {}) {
   const text = String(prompt || '').trim()
   if (!wrapped) return text
@@ -90,17 +92,17 @@ export function bindLine(bind, who = '{char}') {
   if (!bind) return ''
   const parts = []
   if (bind.pictures) parts.push(`${who} looks like the person in ${Array.from({ length: bind.pictures }, (_, i) => `<Picture ${i + 1}>`).join(' and ')}.`)
-  if (bind.voice) parts.push(`${who}'s voice is the voice in <Audio 1>.`)
   if (bind.silent) parts.push(SILENT_LINE)
   return parts.join(' ')
 }
 
-// A shot speaks when it has a <d> line. With a voice riding along as <Audio 1>, a silent shot that is told whose
-// voice it is, or whose text has lips moving or someone talking, says the voice sample out loud word for word
-// (H3 Multishot's changelog: "silent shots can no longer echo the voice anchor"; GitHub #77). So a references take
-// binds the voice only on shots with a line, and tells the silent ones that nobody speaks.
+// A shot speaks when it has a <d> line. With a voice riding along as <Audio 1>, H3 fills time the script leaves
+// without speech with the voice sample's own words (GitHub #77; real takes 2026-12-04: a silent shot and the
+// seconds before a late line both came out as the sample, garbled, whatever the sample's length). Text alone didn't
+// stop it, so a take with a quiet shot runs on IVMultishotTake, which leaves the voice off that shot (quietTake),
+// and the shot is also told nobody speaks and what is heard instead.
 export const speaks = (prompt) => /<d>[\s\S]*?<\/d>/.test(String(prompt || ''))
-export const SILENT_LINE = 'No one speaks in this shot; mouths stay closed.'
+export const SILENT_LINE = "No one speaks in this shot; lips stay pressed shut. Only the place's own sounds and quiet breathing are heard."
 const NO_ONE = /\b(?:no one|nobody) (?:speaks|says anything|talks)\b[^.\n]*[.\n]?/gi
 const saysNoOne = (text) => new RegExp(NO_ONE.source, 'i').test(text)
 const TALKING = /\b(?:lip[- ]?sync\w*|lip movement|lips (?:move|moving|part\w*)|mouths? (?:moves?|moving|opens?|opening)|talk(?:s|ing)?|speak(?:s|ing)?|says?|saying|chat(?:s|ting)?|whisper(?:s|ing)?|mutter(?:s|ing)?|mumbl(?:es?|ing)|conversation)\b/i
@@ -218,11 +220,18 @@ export function takeGraph({ template, seq, character, name, voiceRef, unet, refs
     g.start = { class_type: 'LoadImage', inputs: { image: startImage } }
     sampler.start_image = ['start', 0]
   }
-  g.take = { class_type: 'H3MultishotSampler', inputs: sampler }
+  // A voice sample rides on every shot of H3MultishotSampler, and a shot with no line fills with the sample's own
+  // words (GitHub #77). IV Studio's own IVMultishotTake (ComfyUI-IV-Studio 4, quiet_shots.py) runs the same sampler
+  // but leaves the voice off those shots, so it is used whenever a take carries a voice and has a quiet shot.
+  g.take = { class_type: quietTake(seq, withRefs ? r : null) ? QUIET_TAKE : 'H3MultishotSampler', inputs: sampler }
   g[SAVES.master] = save(['take', 0], ['take', 1], `H3/sequences/${name}_take`)
   const seconds = (frames * seq.shots.length) / 24
   return { graph: g, resolved: { width, height, framesPerShot: frames, shots: seq.shots.length, seconds: +seconds.toFixed(1) } }
 }
+
+export const QUIET_TAKE = 'IVMultishotTake'
+// A take whose voice sample must be kept off some shots: it carries a voice and at least one shot has no line.
+export const quietTake = (seq, refs) => !!(refs && (refs.voice || refs.selfVoice) && (seq.shots || []).some((s) => !speaks(s.prompt)))
 
 // Redo start..end seconds of a finished video. Everything outside the window is kept as it was.
 export function retakeGraph({ template, seq, character, name, sourcePath, prompt, start, end, mode, seed, unet }) {

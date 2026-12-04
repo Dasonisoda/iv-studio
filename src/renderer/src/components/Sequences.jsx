@@ -44,7 +44,7 @@ async function lateWrite(seqId, result) {
 }
 
 const SHOT_HINT =
-  'Shots join into one continuous video. Describe the place the same way in every shot. Each later shot opens holding the previous shot\'s closing pose and stays quiet for about two seconds before anyone speaks. Every shot ends settled, with the line finished and about two seconds to spare. Keep lines to about 15 words for 10 s shots, 27 for 15 s. Write {char} where the character goes; dialogue as <d>[English] Your line.</d>'
+  'Shots join into one continuous video. Describe the place the same way in every shot. Each later shot opens holding the previous shot\'s closing pose for about a second. Lines start straight away and carry through most of the shot; a shot with no line says what is heard instead. Every shot ends settled, with the line finished and about a second to spare. Keep lines to about 15 words for 10 s shots, 27 for 15 s. Write {char} where the character goes; dialogue as <d>[English] Your line.</d>'
 
 export function SequenceList({ openSequence, notify, go }) {
   const [list, setList] = useState(null)
@@ -153,8 +153,8 @@ function ShotCard({ shot, i, count, onChange, onMove, onDuplicate, onDelete, wri
       {sent?.voiced && shot.prompt.trim() && !speaks(shot.prompt) && (
         <p className={`small seq-silent ${silentTalk(shot.prompt) ? 'warn-text' : 'dim'}`}>
           {silentTalk(shot.prompt)
-            ? `No spoken line here, but “${silentTalk(shot.prompt)}” has someone talking. With a voice sample on, a silent shot that talks says the sample out loud. Give it a line in <d>[English] …</d>, or say what they do with their mouth closed.`
-            : 'No spoken line, so the voice sample is left off this shot and it is told no one speaks. That keeps the sample from being said out loud here.'}
+            ? `No spoken line here, but “${silentTalk(shot.prompt)}” has someone talking. The voice sample is left off a shot with no line, so talking here won't be in the character's voice. Give it a line in <d>[English] …</d>, or say what they do with their mouth closed.`
+            : 'No spoken line, so the voice sample is left off this shot, and it is told no one speaks and that only the place\'s sounds and breathing are heard.'}
         </p>
       )}
       {sent?.text && (
@@ -163,7 +163,7 @@ function ShotCard({ shot, i, count, onChange, onMove, onDuplicate, onDelete, wri
           <pre className="seq-sent-text">{sent.char ? sent.text.replaceAll('{char}', sent.char.trigger) : sent.text}</pre>
           <p className="small dim">
             {sent.kind === 'refs'
-              ? 'H3 Multishot puts this in detailed_description and adds the ref2va sections around it (subject_definitions, summary, retention_analysis, non_diegetic_music: N/A). The first line binds your references.'
+              ? 'H3 Multishot puts this in detailed_description and adds the ref2va sections around it (subject_definitions, summary, retention_analysis, non_diegetic_music: N/A). With pictures, the first line ties them to the character. The voice sample is never named in the text: H3 Multishot already ties it to <Audio 1>, and on a shot with no line it is left off.'
               : 'Sent exactly as written, to the fl2va model. Shots after the first open on the last frame of the one before.'}
           </p>
         </details>

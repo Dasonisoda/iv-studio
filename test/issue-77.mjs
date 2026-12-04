@@ -1,5 +1,6 @@
 // GitHub #77's fixes, without Electron or ComfyUI:
-//   the voice sample rides only on sequence shots with a spoken line; silent ones are told nobody speaks (sequence.js)
+//   no shot names the voice sample (H3 read that line aloud); silent ones are told nobody speaks and what is heard
+//   instead, and writers start lines at once and fill the shot (sequence.js, prompter.js, server.js, agent-guide.md)
 //   the writers are told the shot's length, and the agent's story tool uses the sequence's own (prompter.js, server.js)
 //   a finish that names no enhancer uses the person's usual one, SeedVR2 where DLSS 5 can't run (speed.js, studio.js),
 //   with an Enhancer choice in Settings → Your PC
@@ -35,12 +36,20 @@ const seq = {
     { prompt: '{char} turns and answers: <d>[English] Not today.</d>' }
   ]
 }
-await ok('a voice sample binds only on shots with a line', () => {
+await ok('the voice is never named in the text; silent shots are told no one speaks and what is heard', () => {
   const sent = takeScript(seq, { pictures: ['face.png'], voice: 'voice.wav', selfVoice: false })
-  assert.match(sent[0], /^\{char\} looks like the person in <Picture 1>\. \{char\}'s voice is the voice in <Audio 1>\./)
-  assert.doesNotMatch(sent[1], /<Audio 1>/)
-  assert.match(sent[1], /^\{char\} looks like the person in <Picture 1>\. No one speaks in this shot; mouths stay closed\./)
-  assert.match(sent[3], /<Audio 1>/)
+  // 2026-12-04 real takes: H3 read "{char}'s voice is the voice in <Audio 1>." aloud, so no shot carries it
+  assert.ok(sent.every((t) => !/<Audio 1>|voice is the voice/.test(t)))
+  assert.match(sent[0], /^\{char\} looks like the person in <Picture 1>\.\n\n\{char\} walks/)
+  assert.ok(sent[1].startsWith('{char} looks like the person in <Picture 1>. ' + SILENT_LINE))
+  assert.match(SILENT_LINE, /lips stay pressed shut/)
+  assert.match(SILENT_LINE, /sounds and quiet breathing are heard/)
+  assert.match(sent[3], /^\{char\} looks like the person in <Picture 1>\.\n\n\{char\} turns/)
+})
+await ok('a voice sample alone: a speaking shot goes as written, with no binding line', () => {
+  const sent = takeScript(seq, { pictures: [], voice: 'voice.wav', selfVoice: false })
+  assert.equal(sent[0], seq.shots[0].prompt)
+  assert.ok(sent[1].startsWith(SILENT_LINE))
 })
 await ok('a silent shot that already says nobody speaks is not told twice', () => {
   const sent = takeScript(seq, { pictures: [], voice: 'voice.wav', selfVoice: false })
@@ -51,13 +60,25 @@ await ok("keeping shot 1's voice: later silent shots get no voice either", () =>
   const sent = takeScript(seq, { pictures: [], voice: null, selfVoice: true })
   assert.doesNotMatch(sent[0], /<Audio 1>|No one speaks in this shot/)
   assert.ok(sent[1].startsWith(SILENT_LINE))
-  assert.match(sent[3], /<Audio 1>/)
+  assert.doesNotMatch(sent[3], /<Audio 1>|No one speaks in this shot/)
 })
 await ok('pictures only, or a plain take: no voice line and no silent line', () => {
   const pics = takeScript(seq, { pictures: ['a.png'], voice: null, selfVoice: false })
   assert.ok(pics.every((t) => !/<Audio 1>|No one speaks in this shot/.test(t)))
   const plain = takeScript({ ...seq, takeKind: 'plain' }, null)
   assert.deepEqual(plain, seq.shots.map((s) => s.prompt))
+})
+await ok('sequence writers start lines at once and fill the shot; silent shots say what is heard', () => {
+  const p = systemPrompt({ seconds: 10, sequence: true })
+  assert.match(p, /for about one second/)
+  assert.match(p, /line starts within the first second or two and the talking carries through most of the shot/)
+  assert.match(p, /time left without words gets filled with stray speech/)
+  assert.match(p, /write what is heard instead/)
+  assert.doesNotMatch(p, /quiet for (about )?two seconds|two seconds to spare/)
+  const guide = fs.readFileSync(path.join(here, '..', 'resources', 'agent-guide.md'), 'utf8')
+  for (const text of [src('service/prompter.js'), src('mcp/server.js'), src('renderer/src/components/Sequences.jsx'), guide]) {
+    assert.doesNotMatch(text, /stays? quiet (for )?(about |~)?(two seconds|2 s)|voice is the voice in <Audio 1>/)
+  }
 })
 await ok('a silent shot that has someone talking is caught for the note', () => {
   assert.equal(speaks('<d>[English] Hi.</d>'), true)

@@ -54,7 +54,7 @@ export function withLivePreview(graph, { guiders = ['14'], size = 448 } = {}) {
 // reframes, LTX shots...): the model of every node that samples is wrapped, one preview node per distinct model.
 // The step pictures use a tiny VAE that matches the model when there is one (taeh3 for H3 video, taesdxl for
 // SDXL), else ComfyUI's own latent-to-colour preview, rougher but enough to see the picture take shape.
-const SAMPLES = /^(BasicGuider|CFGGuider|DualCFGGuider|LTXVDualCFGGuider|KSampler|KSamplerAdvanced|SamplerCustom|H3MultishotSampler|H3Retake)$/
+const SAMPLES = /^(BasicGuider|CFGGuider|DualCFGGuider|LTXVDualCFGGuider|KSampler|KSamplerAdvanced|SamplerCustom|H3MultishotSampler|IVMultishotTake|H3Retake)$/
 export function withLivePreviewAll(graph, { tinyVaes = [], size = 448 } = {}) {
   const g = structuredClone(graph)
   if (Object.keys(g).some((k) => k.startsWith(LIVE_NODE))) return g

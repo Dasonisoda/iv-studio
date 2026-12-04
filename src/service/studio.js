@@ -19,7 +19,7 @@ import { adaptGraph, capabilities, LIVE_NODE, withLivePreview, withLivePreviewAl
 import { Cast, resolveMentions, withCast } from './cast.js'
 import { faceOf, h3Request, needsMove, normalize, pictureId, seedancePictures } from './bible.js'
 import { contextIrGraph, fromContextIr, writeHarness, writeLocal, writeStoryLocal } from './prompter.js'
-import { cleanSequenceLoras, MAX_REF_PICTURES, renderOutGraph, retakeGraph, SAVES, SEQUENCE_DEFAULTS, takeGraph, takeKindOf, takeReferences, takeScript, validateSequence } from './sequence.js'
+import { cleanSequenceLoras, MAX_REF_PICTURES, QUIET_TAKE, renderOutGraph, retakeGraph, SAVES, SEQUENCE_DEFAULTS, takeGraph, takeKindOf, takeReferences, takeScript, validateSequence } from './sequence.js'
 import { checkSetup, comboOptions, fileBase, markNotUsed, modelFileMap, whyUnreached } from './setup.js'
 import { comfyPlace, installPacks, missingPacks, packsNeedingRuntime, packsOutdated } from './nodepacks.js'
 import { checkUpdates, copySnapshot, MANAGER_PACK, packFolders, readRecord, reenable, restart, undo, update, writeRecord } from './comfyupdate.js'
@@ -1800,6 +1800,11 @@ export class Studio {
     for (const p of setup.refs?.pictures || []) refs.pictures.push(await this.stage(p, 'iv_studio'))
     const startImage = s.startImage ? await this.stage(s.startImage, 'iv_studio') : null
     const { graph, resolved } = takeGraph({ template: this.template, seq: s, character, name, unet: setup.model, refs, startImage })
+    // a quiet shot with a voice sample needs IV Studio's own take node; without it the voice would leak into that shot
+    if (graph.take.class_type === QUIET_TAKE) {
+      const info = await this.comfy.objectInfo(QUIET_TAKE).catch(() => ({}))
+      if (!info?.[QUIET_TAKE]) throw new Error("A shot with no spoken line needs IV Studio's quiet-shot node, so the voice sample stays off it. Press Install missing node packs in Settings → Setup, then restart ComfyUI. Or give every shot a line.")
+    }
     const j = await this.submitGraph({ kind: 'take', graph, sequenceId: s.id, name, plan: { saves: SAVES, resolved: { ...resolved, takeKind: setup.kind, model: setup.model, references: setup.refs ? { pictures: setup.refs.pictures.length, voice: !!setup.refs.voice, selfVoice: setup.refs.selfVoice } : null, startImage: !!startImage } } })
     s.versions.push({ id: `v${n}`, kind: 'take', takeKind: setup.kind, label: `Take ${s.versions.filter((v) => v.kind === 'take').length + 1}${setup.kind === 'refs' ? ' · with references' : ''}`, jobId: j.id, createdAt: j.createdAt, seed: s.seed })
     return this.sequenceJob(s, j)

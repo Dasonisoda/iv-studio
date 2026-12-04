@@ -1640,15 +1640,16 @@
       "for": "Shots"
     },
     {
-      "label": "IV Studio nodes (latent cache, shot list)",
+      "label": "IV Studio nodes (latent cache, shot list, quiet shots)",
       "classes": [
         "IVLatentCache",
         "IVShotList",
-        "IVFreeMemory"
+        "IVFreeMemory",
+        "IVMultishotTake"
       ],
       "dir": "ComfyUI-IV-Studio",
       "bundled": "comfy-nodes/ComfyUI-IV-Studio",
-      "version": 3,
+      "version": 4,
       "url": "https://github.com/hollisorg/iv-studio/tree/main/resources/comfy-nodes/ComfyUI-IV-Studio",
       "for": "Shots"
     },
