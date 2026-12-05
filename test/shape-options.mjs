@@ -121,5 +121,81 @@ await ok('One final: a finished take starts its finish once, with the settings i
   assert.equal(failed2.autoFinishError, 'ComfyUI went away')
 })
 
+// Second pass off (plan.js secondPass): takes rendered once at full size, finished with no MiniMax latent upscale
+const full = { ...frames, mode: 'text', media: [], aspect: '16:9', megapixels: 2, previews: 3, secondPass: false }
+
+await ok('Second pass off: takes render at 2 MP, and the finish keeps the picked take at its own size (no upscale)', () => {
+  const p = planPreviews(full, chars)
+  assert.deepEqual({ width: p.resolved.width, height: p.resolved.height }, resolveSize('16:9', 2), 'the take itself is full size')
+  assert.equal(p.request.secondPass, false, 'the run keeps it, so its finish knows')
+  for (const candidate of [1, 2, 3]) {
+    const f = planFinish(p, { candidate, enhancer: 'none' })
+    assert.ok(f.groups.includes('single') && !f.groups.includes('upscale'), 'no latent upscale, no 2 MP redraw')
+    assert.equal(f.finish.secondPass, false)
+    assert.equal(f.finish.megapixels, 2, 'filed at the take’s own size')
+    assert.deepEqual({ width: f.resolved.width, height: f.resolved.height }, { width: p.resolved.width, height: p.resolved.height })
+    assert.equal(f.resolved.upscaleSize, undefined)
+    assert.equal(f.resolved.singlePass, true)
+    const g = graph(f)
+    assert.ok(!Object.values(g).some((x) => /LatentUpscale/.test(x.class_type)), 'no upscaler in the graph')
+    assert.deepEqual(g['701'].inputs.filenames, [{ 1: '42', 2: '118', 3: '128' }[candidate], 0], `reads take ${candidate}’s own video`)
+    assert.equal(g[{ 1: '42', 2: '118', 3: '128' }[candidate]].class_type, 'VHS_VideoCombine')
+  }
+})
+
+await ok('Second pass off, no enhancer: DLSS 5 becomes a plain save and node 704 still reports the final', () => {
+  const f = planFinish(planPreviews(full, chars), { candidate: 2, enhancer: 'none', upscale2x: true, fps: 60 })
+  assert.equal(f.finish.upscale2x, false)
+  assert.equal(f.finish.fps, 0)
+  const g = adaptGraph(graph(f), { dlss: false, upscale2x: false, rife: false, fps: [0] })
+  assert.ok(!Object.values(g).some((x) => x.class_type === 'DLSS5_Enhance_Video'))
+  assert.equal(g['703'].class_type, 'VHS_SelectFilename')
+  assert.deepEqual(g['704'].inputs.source, ['703', 0])
+  assert.deepEqual(g['703_cl_load'].inputs.video, ['702', 0], 'the plain save reads the take')
+})
+
+await ok('Second pass off with DLSS 5 or SeedVR2: DLSS reads the take (strength on node 703); SeedVR2 sizes from the take', () => {
+  const p = planPreviews(full, chars)
+  const d = planFinish(p, { enhancer: 'dlss', dlssStrength: 1.2, dlssStyle: 'Natural' })
+  const g = graph(d)
+  assert.equal(g['703'].inputs['NR Intensity'], 1.2)
+  assert.equal(g['703'].inputs['NR Style'], 'Natural')
+  assert.ok(!('50' in g))
+  const s = planFinish(p, { enhancer: 'seedvr2', enhanceResolution: 1440 })
+  assert.equal(Math.min(s.resolved.width, s.resolved.height), 1440)
+  assert.deepEqual({ width: s.resolved.finishWidth, height: s.resolved.finishHeight }, { width: p.resolved.width, height: p.resolved.height })
+})
+
+await ok('Second pass: on by default, a finish can override the run, and a small one-pass take is allowed', () => {
+  const plain = planPreviews({ ...full, secondPass: undefined, megapixels: 0.4 }, chars)
+  const f = planFinish(plain, {})
+  assert.ok(f.groups.includes('upscale') && !f.groups.includes('single'), 'unchanged without the flag')
+  assert.equal(f.finish.secondPass, true)
+  const back = planFinish(planPreviews(full, chars), { secondPass: true, megapixels: 2 })
+  assert.ok(back.groups.includes('upscale'), 'secondPass true wins over the run')
+  const small = planFinish(planPreviews({ ...full, megapixels: 0.4 }, chars), {})
+  assert.equal(small.finish.megapixels, 0.4, 'no 0.5 MP minimum: nothing is upscaled')
+})
+
+await ok('Second pass off on a Continue shot from Create: the one-pass finish, not continue_full', () => {
+  const p = planPreviews({ ...full, mode: 'continue', continueFull: true, media: [{ kind: 'video', file: 'minimax_h3/src.mp4' }] }, chars)
+  const f = planFinish(p, { candidate: 1, enhancer: 'dlss' })
+  assert.ok(f.groups.includes('single') && !f.groups.includes('continue_full') && !f.groups.includes('upscale'))
+  assert.deepEqual(graph(f)['702'].inputs.any_01, ['620', 0], 'the continued video, as Continue chains finish')
+})
+
+await ok('Quick finals keep Second pass: built-ins turn it on, a saved one-pass setup turns it off and says so', async () => {
+  const { QUICK_FINALS, applyQuickFinal, quickFinalOf, sameQuickFinal } = await import('../src/renderer/src/renders.js')
+  const form = { mode: 'text', aspect: '16:9', megapixels: 2, steps: 8, finalMp: 2, finalEnhancer: 'none', oneFinal: true, secondPass: false, matchPhoto: false }
+  const two = QUICK_FINALS.find((q) => q.id === '2-none')
+  assert.equal(sameQuickFinal(form, two), false, 'a one-pass form isn’t the 2 MP second-pass quick final')
+  assert.equal(applyQuickFinal(form, two).secondPass, true)
+  const mine = quickFinalOf(form)
+  assert.equal(mine.secondPass, false)
+  assert.match(mine.label, /one pass · 2 MP · no enhancer/)
+  assert.equal(sameQuickFinal(form, mine), true)
+  assert.equal(applyQuickFinal({ ...form, secondPass: true, megapixels: 0.4 }, mine).secondPass, false)
+})
+
 console.log(`\n${n - failed} of ${n} passed`)
 if (failed) process.exit(1)

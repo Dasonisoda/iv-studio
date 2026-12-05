@@ -73,6 +73,8 @@ export function finalLabel(f) {
   if (way === 'local' && f.plan.finish?.refiner === 'h3seedvr2') return `Final · take ${n} · H3 ${typeof f.plan.finish.strength === 'number' ? f.plan.finish.strength : f.plan.finish.strength || 'light'}, before SeedVR2`
   if (way === 'local' && f.plan.finish?.refiner === 'h3') return `Final · take ${n} · H3 ${typeof f.plan.finish.strength === 'number' ? f.plan.finish.strength : f.plan.finish.strength || 'light'} + DLSS 5`
   if (way === 'local' || way === 'take') return `Final · take ${n} · as it came`
+  // Second pass off (plan.js secondPass): the take at its own size, with only the enhancer after it
+  if (!way && f.plan?.finish?.secondPass === false) return `Final · take ${n} · ${f.plan.finish.megapixels} MP, one pass${f.plan.finish.enhancer === 'none' ? '' : f.plan.finish.enhancer === 'seedvr2' ? ', SeedVR2' : ', DLSS 5'}`
   if (!way && f.plan?.finish?.enhancer === 'none') return `Final · take ${n} · ${f.plan.finish.megapixels || 2} MP, no enhancer`
   return `Final · take ${n}`
 }
@@ -424,7 +426,8 @@ function LtxFinishPanel({ job, candidate, onStart, notify }) {
 function FinishPanel({ job, candidate, onStart, notify, caps, remote, ownCloud }) {
   const FPS = caps?.fps || [0, 30, 50, 60, 120]
   const dlss = caps?.dlss !== false
-  const [opts, setOpts] = useState({ megapixels: 2, upscale2x: false, fps: 0, audio: 'pass', enhancer: 'dlss', enhanceResolution: 1080, dlssStrength: 0.8, dlssStyle: 'Default' })
+  // secondPass: a run made with Second pass off (Create) finishes that way: the take as it is, then the enhancer
+  const [opts, setOpts] = useState({ megapixels: 2, upscale2x: false, fps: 0, audio: 'pass', enhancer: 'dlss', enhanceResolution: 1080, dlssStrength: 0.8, dlssStyle: 'Default', secondPass: job.plan.request?.secondPass !== false })
   // the shot's speed preset (else the saved one) sets the finish size and the 2x; Check my PC chose the enhancer
   useEffect(() => {
     window.ivstudio.settings.get().then((s) => {
@@ -443,17 +446,22 @@ function FinishPanel({ job, candidate, onStart, notify, caps, remote, ownCloud }
   const [busy, setBusy] = useState(false)
   const set = (patch) => setOpts((o) => ({ ...o, ...patch }))
   // a Continue shot from the app's own chains finishes in one pass at preview size; one made in Create (continueFull) gets the full finish
-  const single = job.plan.request?.mode === 'continue' && !job.plan.request?.continueFull
+  const chain = job.plan.request?.mode === 'continue' && !job.plan.request?.continueFull
+  // Second pass off: any other take finishes the same one-pass way, at its own size (plan.js secondPass)
+  const onePass = !chain && opts.secondPass === false
+  const single = chain || onePass
   // how long this finish will take here, from this machine's own finishes (src/service/timing.js)
   const [eta, setEta] = useState(null)
   useEffect(() => {
+    // a one-pass finish is only the enhancer: the 2 MP finishes timed here say nothing about it
+    if (onePass) return setEta(null)
     const r = job.plan.resolved || {}
     const want = { kind: 'finish', megapixels: opts.megapixels, upscale2x: opts.upscale2x, enhancer: opts.enhancer, seconds: (r.frames || 0) / (r.fps || 24), fps: r.fps || 24 }
     if (!shapeOfPlan(want)) return setEta(null)
     let alive = true
     window.ivstudio.timing.estimate(want).then((e) => alive && setEta(e), () => alive && setEta(null))
     return () => (alive = false)
-  }, [opts.megapixels, opts.upscale2x, opts.enhancer, job.id])
+  }, [opts.megapixels, opts.upscale2x, opts.enhancer, onePass, job.id])
   const hasVoice = !!job.plan.request?.voiceLine
 
   useEffect(() => {
@@ -480,10 +488,28 @@ function FinishPanel({ job, candidate, onStart, notify, caps, remote, ownCloud }
         <span className="finish-kicker mono">Finish</span>
         <h3>Take {candidate}</h3>
         <span className="dim small" data-plain="Makes the take you picked again, bigger and sharper. The movement stays the same.">
-          {single ? 'This take is cleaned up as it is (a Continue chain finishes in one pass).' : `H3 draws this take again at full size, from the take itself: the same movement and timing, a sharper picture.${none ? '' : ' Then the enhancer below cleans it up.'}`} Choose the size, what runs after it, and which sound the final keeps.
+          {chain ? 'This take is cleaned up as it is (a Continue chain finishes in one pass).' : onePass ? `No second pass: this take, at its own ${job.plan.resolved?.width} × ${job.plan.resolved?.height}, is the final as it is.${none ? '' : ' Only the enhancer below runs after it.'}` : `H3 draws this take again at full size, from the take itself: the same movement and timing, a sharper picture.${none ? '' : ' Then the enhancer below cleans it up.'}`} {onePass ? 'Choose what runs after it.' : 'Choose the size, what runs after it, and which sound the final keeps.'}
         </span>
       </div>
       <div className="finish-grid">
+      {!chain && (
+        <div className="row">
+          <span className="row-label">Second pass</span>
+          <div className="enhancer-pick">
+            <div className="segmented" role="radiogroup" aria-label="Second pass">
+              <button role="radio" aria-checked={!onePass} className={!onePass ? 'on' : ''} onClick={() => set({ secondPass: true })}>
+                MiniMax upscale
+              </button>
+              <button role="radio" aria-checked={onePass} className={onePass ? 'on' : ''} onClick={() => set({ secondPass: false })}>
+                Off · keep the take
+              </button>
+            </div>
+            <span className="dim small" data-plain={onePass ? 'The take is used as it is. Nothing redraws it bigger.' : 'MiniMax draws the take again, bigger and sharper.'}>
+              {onePass ? 'The take is the final at the size it was made: no MiniMax latent upscale, no second draw. Best when the take was rendered big (Create → Second pass: Off).' : 'MiniMax’s latent upscaler draws the take again at the final size below.'}
+            </span>
+          </div>
+        </div>
+      )}
       {!single && (
         <div className="row">
           <span className="row-label">Final size</span>
@@ -1102,7 +1128,7 @@ export default function Shot({ projectId, jobs: live, setJobs, notify, go, caps,
                   ? `One final: the finish couldn’t start (${run.autoFinishError}). Pick the take to finish it yourself.`
                   : run.autoFinishJob
                     ? (() => {
-                        const how = `${run.plan.autoFinish.megapixels || 2} MP${run.plan.autoFinish.enhancer === 'none' ? ', with no enhancer' : run.plan.autoFinish.enhancer === 'seedvr2' ? ', then SeedVR2' : ', then DLSS 5'}`
+                        const how = `${run.plan.autoFinish.megapixels || 2} MP${run.plan.autoFinish.secondPass === false ? ' in one pass' : ''}${run.plan.autoFinish.enhancer === 'none' ? ', with no enhancer' : run.plan.autoFinish.enhancer === 'seedvr2' ? ', then SeedVR2' : ', then DLSS 5'}`
                         const f = finishesOf(run.id).find((j) => j.id === run.autoFinishJob)
                         return f?.status === 'success' ? `One final: finished at ${how}. It's below.` : f?.status === 'error' || f?.status === 'cancelled' ? `One final: the finish at ${how} didn't complete. Pick the take to try again.` : `One final: the take is being finished at ${how}.`
                       })()

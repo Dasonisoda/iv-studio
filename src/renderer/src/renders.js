@@ -180,7 +180,7 @@ export function nextSteps(render, state, media) {
 export function againRequest(job, seed = Math.floor(Math.random() * 1e9)) {
   const q = job.plan?.request || {}
   const a = job.plan?.asked || {}
-  const keep = ['engine', 'aspect', 'megapixels', 'seconds', 'previews', 'steps', 'sampler', 'scheduler', 'overlapFrames', 'refmods', 'retention', 'extraLoras', 'photoSize', 'speed', 'continueFull', 'writtenBy']
+  const keep = ['engine', 'aspect', 'megapixels', 'seconds', 'previews', 'steps', 'sampler', 'scheduler', 'overlapFrames', 'refmods', 'retention', 'extraLoras', 'photoSize', 'speed', 'continueFull', 'secondPass', 'writtenBy']
   const af = job.plan?.autoFinish
   return {
     ...Object.fromEntries(keep.filter((k) => q[k] !== undefined).map((k) => [k, q[k]])),
@@ -264,14 +264,21 @@ export function quickFinalOf(form) {
   const q = Object.fromEntries(QUICK_KEYS.filter((k) => form[k] !== undefined).map((k) => [k, form[k]]))
   // the photo's own shape only counts in First / last frame; elsewhere it's the aspect
   q.matchPhoto = !!(form.matchPhoto && form.mode === 'frames')
+  // Second pass off: the take is made at megapixels and is the final (no MiniMax upscale), so that's its size
+  const onePass = form.secondPass === false
+  if (onePass) q.secondPass = false
   const enh = { none: 'no enhancer', dlss: 'DLSS 5', seedvr2: 'SeedVR2' }[q.finalEnhancer] || q.finalEnhancer
-  return { id: `mine-${Date.now().toString(36)}`, label: `${q.matchPhoto ? 'Photo shape' : q.aspect} · ${q.finalMp} MP · ${enh}${q.steps === 4 ? ' · Draft' : ''}`, ...q }
+  const size = onePass ? `one pass · ${q.megapixels} MP` : `${q.finalMp} MP`
+  return { id: `mine-${Date.now().toString(36)}`, label: `${q.matchPhoto ? 'Photo shape' : q.aspect} · ${size} · ${enh}${q.steps === 4 ? ' · Draft' : ''}`, ...q }
 }
-// what a quick final changes in the form: One final on, and its own fields
+// what a quick final changes in the form: One final on, and its own fields; one without secondPass has the second pass on
 export function applyQuickFinal(form, q) {
-  const patch = { oneFinal: true }
+  const patch = { oneFinal: true, secondPass: q.secondPass !== false }
   for (const k of QUICK_KEYS) if (q[k] !== undefined) patch[k] = q[k]
   if (q.matchPhoto === undefined && q.aspect) patch.matchPhoto = false
   return { ...form, ...patch }
 }
-export const sameQuickFinal = (form, q) => !!form.oneFinal && QUICK_KEYS.every((k) => q[k] === undefined || (k === 'matchPhoto' ? !!(form.matchPhoto && form.mode === 'frames') === q[k] : k === 'aspect' && form.matchPhoto && form.mode === 'frames' ? false : form[k] === q[k]))
+export const sameQuickFinal = (form, q) =>
+  !!form.oneFinal &&
+  (form.secondPass !== false) === (q.secondPass !== false) &&
+  QUICK_KEYS.every((k) => q[k] === undefined || (k === 'matchPhoto' ? !!(form.matchPhoto && form.mode === 'frames') === q[k] : k === 'aspect' && form.matchPhoto && form.mode === 'frames' ? false : form[k] === q[k]))

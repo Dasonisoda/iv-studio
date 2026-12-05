@@ -115,6 +115,8 @@ setLlmSource(() => {
 const studio = new Studio({ dataDir: DATA, resourcesDir: resourcesDir(), comfyUrl: readSettings(BASE).comfyUrl, models: readSettings(BASE).models })
 // step pictures follow the window's Live preview switch
 studio.livePreview = () => !!readSettings(BASE).livePreview
+// ComfyUI lets go of its models and the run's memory after a render (Settings → Your PC → Free memory after a render)
+studio.freeAfterRender = () => readSettings(BASE).freeAfterRender !== false
 // Setup → Not used (GitHub #53): check_setup marks those items notUsed and leaves them out of toFix
 studio.notUsed = () => readSettings(BASE).setupNotUsed || []
 studio.previewSize = () => savedPreviewMp(readSettings(BASE))
@@ -309,7 +311,8 @@ const request = {
   with: z.array(z.string()).optional().describe('H3: other character preset ids in the shot with the main one. They come along as their face pictures (the shot renders in References mode); their names in the prompt become @ mentions'),
   aspect: z.enum(Object.keys(ASPECTS)).default('16:9'),
   speed: z.enum(SPEED_IDS).optional().describe(`Speed preset (get_speeds), H3 only: sets megapixels, steps and previews when you leave them out, and the finish later. Default: the one saved in Settings → Your PC. ${SPEED_HELP}`),
-  megapixels: z.number().min(0.1).max(2.5).optional().describe('Preview size; default from the speed preset (Quality 0.4).'),
+  megapixels: z.number().min(0.1).max(2.5).optional().describe('Preview size; default from the speed preset (Quality 0.4). With secondPass false, the size every take is rendered at and kept (up to 2 MP).'),
+  secondPass: z.boolean().optional().describe('H3: false renders each take once at megapixels (e.g. 2) with no MiniMax latent upscale after it; finish_candidate then keeps the take at its own size and runs only the enhancer. Default true (small takes, the finish draws the pick again at full size)'),
   seconds: z.number().min(1).max(30).default(5).describe('H3: 1-15. seedance: 4-30, whole seconds'),
   previews: z.number().int().min(1).max(3).optional().describe('How many takes; default from the speed preset (Quality 3)'),
   seed: z.number().int().min(0).optional().describe('Previews use seed, seed+1000, seed+2000. Leave it out for a new seed each run (the run keeps the one it used); give one to repeat a take.'),
@@ -338,7 +341,8 @@ const finish = {
   enhanceResolution: z.union([z.literal(1080), z.literal(1440), z.literal(2160)]).optional().describe('seedvr2: the short side; default the saved one, else 1080'),
   dlssStrength: z.number().min(0).max(2).optional().describe("DLSS 5's strength (its noise reduction), 0-2; 0.8 is IV Studio's tested default. Higher adds contrast and skin texture; lower stays closest to the take"),
   dlssStyle: z.enum(['Default', 'Natural', 'Cinematic']).optional().describe("DLSS 5's look"),
-  continueFinish: z.enum(['full', 'single']).optional().describe('A continue shot hunted with continueFull: full (default) refines the take at megapixels and joins the source back on; single finishes in one DLSS pass at preview size')
+  continueFinish: z.enum(['full', 'single']).optional().describe('A continue shot hunted with continueFull: full (default) refines the take at megapixels and joins the source back on; single finishes in one DLSS pass at preview size'),
+  secondPass: z.boolean().optional().describe('false: no MiniMax latent upscale; the take is the final at its own size and only the enhancer runs. Default: how the shot was made (its secondPass), else true')
 }
 
 // The full how-to, as plain markdown (resources/agent-guide.md, also the Claude Code skill), or MiniMax's own H3
@@ -760,7 +764,7 @@ tool('grab_frame', 'A picture of one moment, to check an edit or a render by eye
 
 // ---------- Projects: a short film from script to rough cut (the app's Projects page; "films" here, because
 // list_projects already means shots) ----------
-const films = new Productions({ dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, previs: () => previs, catalog: () => catalog, edits, localCopy: (f) => studio.localCopy(f, VIDEOS()), model: () => readSettings(BASE).ollamaModel || undefined, writer: () => writerOf(readSettings(BASE)) })
+const films = new Productions({ oneAtATime: () => !!readSettings(BASE).oneAtATime, dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, previs: () => previs, catalog: () => catalog, edits, localCopy: (f) => studio.localCopy(f, VIDEOS()), model: () => readSettings(BASE).ollamaModel || undefined, writer: () => writerOf(readSettings(BASE)) })
 const stageSchema = z
   .object({
     people: z.array(z.object({ name: z.string(), x: z.number(), y: z.number(), facing: z.number().describe('degrees on the floor: 0 into the room (away from a camera at the front), 90 to the room\'s right, 180 toward the front'), to: z.object({ x: z.number(), y: z.number() }).nullable().optional().describe('where they walk to'), lookAt: z.string().nullable().optional() })).max(4),

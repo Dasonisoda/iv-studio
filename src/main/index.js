@@ -340,6 +340,8 @@ function makeStudio() {
       : { comfyUrl: s.comfyUrl }
   studio = new Studio({ dataDir: DATA, resourcesDir: resourcesDir(path.join(app.getAppPath(), 'resources')), models: s.models, ...cloud })
   studio.livePreview = () => !!readSettings(BASE).livePreview
+  // Settings → Your PC → Free memory after a render (studio.freeAfterRun): on unless turned off
+  studio.freeAfterRender = () => readSettings(BASE).freeAfterRender !== false
   // Setup → Not used (GitHub #53)
   studio.notUsed = () => readSettings(BASE).setupNotUsed || []
   // Settings → Your PC → First renders: the size every hunt uses when it names none of its own
@@ -1409,7 +1411,7 @@ app.whenReady().then(() => {
   // ---------- Projects (a short film from script to rough cut) ----------
   // the queue (runQueue, made further down) for paid shots and scenes; null until it exists
   const queueRef = { q: null }
-  const productions = new Productions({ queue: () => queueRef.q, reviewer: () => reviewer, dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, previs: () => previs, catalog: () => catalog, edits, localCopy, onChange: (id) => send('productions:changed', { id }), model: () => readSettings(BASE).ollamaModel || undefined, writer: () => writerOf(toolSettings(readSettings(BASE), 'films')), capture: (url, outDir) => captureSite({ url, browser: shinobi.browser(), outDir }), jobStarted: (j) => j?.id && pending.add(j.id) })
+  const productions = new Productions({ oneAtATime: () => !!readSettings(BASE).oneAtATime, queue: () => queueRef.q, reviewer: () => reviewer, dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, previs: () => previs, catalog: () => catalog, edits, localCopy, onChange: (id) => send('productions:changed', { id }), model: () => readSettings(BASE).ollamaModel || undefined, writer: () => writerOf(toolSettings(readSettings(BASE), 'films')), capture: (url, outDir) => captureSite({ url, browser: shinobi.browser(), outDir }), jobStarted: (j) => j?.id && pending.add(j.id) })
   // a film whose director was on when the app closed carries on (agentic phase 3)
   setTimeout(() => productions.resumeDirectors(), 15000)
   ivWorkspace = workspaceHost({appId:'studio',dataDir:DATA,disabled:INCOGNITO,receive:(h,w)=>receiveStudio(h,w,productions)})
@@ -3428,7 +3430,8 @@ app.whenReady().then(() => {
     // the pump keeps every started run fresh; the queue only reads where each one stands
     refresh: async (id) => studio.getJob(id),
     limits: () => ({ 'hf-plan': planLimit(hfPlanType) }),
-    ready: (lane) => (lane === 'comfyui' ? comfyReady : null),
+    // One thing at a time (Settings → Your PC): nothing starts on ComfyUI while the director takes its turn to think
+    ready: (lane) => (lane === 'comfyui' ? (productions.thinking ? 'Waiting while the director thinks (One thing at a time is on).' : comfyReady) : null),
     onChange: (items) => send('runqueue:update', { items, lanes: runQueue.lanes() })
   })
   queueRef.q = runQueue
