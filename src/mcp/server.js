@@ -488,7 +488,7 @@ const sequenceFields = {
   shots: z
     .array(z.object({ id: z.string().optional(), prompt: z.string(), idea: z.string().optional().describe('The plain-words idea the prompt was written from (kept for the window)'), mode: z.enum(['text', 'reference', 'frames']).optional(), media: media }))
     .optional()
-    .describe("One prompt per shot. Each later shot should open holding the previous shot's closing arrangement and stay quiet ~2 s before anyone speaks; end settled with ~2 s to spare. {char} = trigger word.")
+    .describe("One prompt per shot. Each later shot should open holding the previous shot's closing arrangement for ~1 s, start any line straight away and let the talking carry through most of the shot, and end settled with ~1 s to spare. A shot with no line says the lips stay shut and what is heard instead. {char} = trigger word.")
 }
 tool('list_sequences', 'Sequences (several shots that play as one continuous video), newest first.', {}, () => studio.listSequences())
 tool('get_sequence', 'A sequence with its shots, versions (takes, shot-by-shot result, retakes), render-outs, and take: the one take\'s kind (plain or refs), the model it renders on, its references and script (each shot exactly as it is sent).', { sequenceId: z.string() }, ({ sequenceId }) => studio.refreshSequence(sequenceId))

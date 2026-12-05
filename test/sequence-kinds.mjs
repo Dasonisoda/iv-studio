@@ -51,18 +51,20 @@ test('a references take: pictures batched (Batch Images) into reference_images, 
   assert.deepEqual(graph.refs, { class_type: 'BatchImagesNode', inputs: { 'images.image0': ['ref1', 0], 'images.image1': ['ref2', 0] } })
   assert.deepEqual(graph.take.inputs.voice_ref, ['voice', 0])
   const shots = graph.take.inputs.script.split('\n---\n')
-  assert.ok(shots.every((s) => s.startsWith("t3ss4 looks like the person in <Picture 1> and <Picture 2>. t3ss4's voice is the voice in <Audio 1>.\n\n[Shot 1]")))
+  // the voice is never named in the text (H3 read that line aloud, 2026-12-04); the pictures are
+  assert.ok(shots.every((s) => s.startsWith('t3ss4 looks like the person in <Picture 1> and <Picture 2>.') && !s.includes('<Audio 1>')))
+  assert.ok(shots[0].startsWith('t3ss4 looks like the person in <Picture 1> and <Picture 2>.\n\n[Shot 1]'))
   assert.ok(!/integrated_multimodal_description|overall_soundscape|non_diegetic_music/.test(graph.take.inputs.script), 'the node adds the sections itself')
   assert.ok(shots[0].endsWith('The sound: Rain on the roof.'))
   assert.deepEqual(checkPrompt(graph), [])
 })
 
-test("shot 1's voice: self_anchor_voice on, shot 1 names no voice, later shots do", () => {
+test("shot 1's voice: self_anchor_voice on, and no shot names the voice in its text", () => {
   const { graph } = takeGraph({ template, seq, character: tess, name: 't', unet: ref2va, refs: { pictures: [], voice: null, selfVoice: true } })
   assert.equal(graph.take.inputs.self_anchor_voice, true)
   assert.ok(!graph.take.inputs.voice_ref)
   const [one, two] = graph.take.inputs.script.split('\n---\n')
-  assert.ok(!one.includes('<Audio 1>') && two.startsWith("t3ss4's voice is the voice in <Audio 1>."))
+  assert.ok(!one.includes('<Audio 1>') && !two.includes('<Audio 1>'))
 })
 
 test('a first frame goes to start_image, in either kind', () => {
@@ -77,7 +79,7 @@ test('a first frame goes to start_image, in either kind', () => {
 test('the older voiceRef argument still makes a references take', () => {
   const { graph } = takeGraph({ template, seq, character: tess, name: 't', voiceRef: 'iv_studio/v.wav' })
   assert.deepEqual(graph.take.inputs.voice_ref, ['voice', 0])
-  assert.ok(graph.take.inputs.script.startsWith("t3ss4's voice is the voice in <Audio 1>."))
+  assert.ok(!graph.take.inputs.script.includes('<Audio 1>'))
 })
 
 test('what a references take carries: the face first, at most 4 pictures, selfVoice only without a sample', () => {
@@ -132,11 +134,11 @@ test('the take setup: plain on fl2va, references on ref2va, Settings picks win, 
   assert.deepEqual(t.script, ['A door opens.'])
   t = studio.takeSetup({ ...s, takeKind: 'refs', voiceRef: 'C:/v.wav' })
   assert.equal(t.model, ref2va)
-  // GitHub #77: a silent shot carries no voice line (it would say the sample out loud); it is told nobody speaks
-  assert.ok(t.script[0].startsWith('No one speaks in this shot; mouths stay closed.'))
+  // GitHub #77: no shot names the voice (H3 read the line aloud); a silent shot is told nobody speaks and what is heard
+  assert.ok(t.script[0].startsWith('No one speaks in this shot; lips stay pressed shut.'))
   assert.ok(!t.script[0].includes('<Audio 1>'))
   t = studio.takeSetup({ ...s, takeKind: 'refs', voiceRef: 'C:/v.wav', shots: [{ id: 'k1', prompt: 'A door opens and she says: <d>[English] Hello?</d>', mode: 'text', media: [] }] })
-  assert.ok(t.script[0].startsWith("The person's voice is the voice in <Audio 1>."))
+  assert.ok(t.script[0].startsWith('A door opens and she says:'))
   studio.models = { takePlain: 'mine_fl2va.safetensors', take: 'mine_ref2va.safetensors' }
   assert.equal(studio.takeSetup(s).model, 'mine_fl2va.safetensors')
   assert.equal(studio.takeSetup({ ...s, takeKind: 'refs' }).model, 'mine_ref2va.safetensors')
