@@ -2,6 +2,15 @@
 // version's once, until it's dismissed; Settings → Updates lists the last few versions'.
 export const NEWS = [
   {
+    version: '1.2.3',
+    items: [
+      { text: 'Updating ComfyUI and your node packs is one button now. IV Studio checks by itself (a couple of minutes after it opens, then twice a day, only while ComfyUI is on this PC and idle) and shows an Updates chip beside Settings when something is waiting. Settings → ComfyUI updates has Update all: it saves a snapshot, updates every pack and ComfyUI, adds IV Studio’s own packs, restarts ComfyUI once and checks again. Undo last update puts it all back. A switch there turns the checks off.' },
+      { text: 'Create → Shape and size → How → No upscale: one video, rendered once at the size you pick (0.4 to 2 MP, marked 480p, 720p and 1080p), with no previews and no upscale.' },
+      { text: 'Settings → Your PC → One thing at a time, for PCs with room for only one: the director’s thinking and ComfyUI’s renders take turns, and the director films and reviews one free shot at a time. Off unless you turn it on. Thanks for #77.' },
+      { text: 'Settings → Your PC → Free memory after a render (on): when a render and anything it started are done and nothing else is waiting, ComfyUI unloads its models.' }
+    ]
+  },
+  {
     version: '1.2.2',
     items: [
       { text: 'Sequences: a shot with no spoken line stays quiet. With a voice sample on, it used to fill with stray words from the sample; now the sample is left off that shot. Shots with a line start it straight away. This needs IV Studio’s node pack 4: press Install missing node packs in Settings → Setup, then restart ComfyUI. Thanks for #77.' },
