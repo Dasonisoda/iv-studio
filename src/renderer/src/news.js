@@ -2,6 +2,17 @@
 // version's once, until it's dismissed; Settings → Updates lists the last few versions'.
 export const NEWS = [
   {
+    version: '1.2.2',
+    items: [
+      { text: 'Sequences: a shot with no spoken line stays quiet. With a voice sample on, it used to fill with stray words from the sample; now the sample is left off that shot. Shots with a line start it straight away. This needs IV Studio’s node pack 4: press Install missing node packs in Settings → Setup, then restart ComfyUI. Thanks for #77.' },
+      { text: 'Create → Advanced: pick the text encoder and the VAE, for video and for pictures (Create → Image → More). Each starts on the workflow’s own file, with the ones made for that model listed first.' },
+      { text: 'Edit: right-click a clip and choose Sound for this stretch… to make a sound effect or an ambience for just that part, with Stable Audio 3 on your ComfyUI. It lands on a free audio track at the right spot. Thanks for #60.' },
+      { text: 'Right-click works like any other program: Cut, Copy, Paste, Paste as plain text, Select all and spelling fixes in text boxes, Copy on words and pictures, Copy link on links.' },
+      { text: 'When ComfyUI stops answering, IV Studio says so and offers Restart ComfyUI instead of waiting. Pages also use the whole width of a wide window.' },
+      { text: 'Smaller fixes: switching between H3 Image and H3 video frees ComfyUI’s memory first, so the next job doesn’t stall; Finish uses the enhancer you saved in Settings → Your PC → Enhancer; sequences offer 4 or 8 steps; and the Dashboard’s poster says Edit (thanks for #75).' }
+    ]
+  },
+  {
     version: '1.2.1',
     items: [
       { text: 'A new Dashboard, in the same poster rows as Shots and Projects: start something with one click, pick up your latest work (videos play when you point at them), and your cast as big face posters. Click a face for a new shot with them, or Say a line.' },
