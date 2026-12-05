@@ -46,21 +46,29 @@ jobs:
       - name: Checks
         run: bash scripts/ci-mac.sh
       - run: mv dist/latest-mac.yml dist/latest-mac-${{ matrix.arch }}.yml
+      # The files for the release, only from a build whose checks passed. A rerun of a failed job uploads its own and
+      # replaces any earlier one of the same name, so the release job below never picks up a failed attempt's files.
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: iv-studio-mac-${{ matrix.arch }}
+          overwrite: true
           path: |
             dist/IV-Studio-mac-${{ matrix.arch }}.dmg
             dist/IV-Studio-mac-${{ matrix.arch }}.dmg.blockmap
             dist/IV-Studio-mac-${{ matrix.arch }}.zip
             dist/IV-Studio-mac-${{ matrix.arch }}.zip.blockmap
             dist/latest-mac-${{ matrix.arch }}.yml
-            ci-out/
+          if-no-files-found: error
+      # What the checks wrote, pass or fail, kept for each attempt (a name the release job doesn't download)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checks-mac-${{ matrix.arch }}-try-${{ github.run_attempt }}
+          path: ci-out/
           if-no-files-found: warn
 
-  # One latest-mac.yml listing both architectures, so each Mac finds its own version. (Each artifact keeps its
-  # dist/ folder, so the files land in mac/dist.)
+  # One latest-mac.yml listing both architectures, so each Mac finds its own version. (All paths in an artifact
+  # share dist/, so the artifact keeps only what's inside it and the files land straight in mac/.)
   release:
     needs: app
     if: inputs.release != ''
@@ -72,13 +80,19 @@ jobs:
           pattern: iv-studio-mac-*
           merge-multiple: true
       - name: Merge update files
-        working-directory: mac/dist
+        working-directory: mac
+        env:
+          RELEASE: ${{ inputs.release }}
         run: |
+          # both builds are here, and both are the release's version
+          for a in arm64 x64; do
+            grep -qx "version: ${RELEASE#v}" "latest-mac-$a.yml" || { echo "::error::latest-mac-$a.yml is missing or isn't version ${RELEASE#v}"; exit 1; }
+          done
           awk '/^files:/{f=1;next} /^path:/{f=0} f' latest-mac-x64.yml > x64-files.txt
           awk -v extra="$(cat x64-files.txt)" '/^path:/{print extra} {print}' latest-mac-arm64.yml > latest-mac.yml
           cat latest-mac.yml
       - name: Add to the release
-        working-directory: mac/dist
+        working-directory: mac
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
