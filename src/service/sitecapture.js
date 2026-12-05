@@ -25,13 +25,22 @@ export async function waitFor(fn, ms, what) {
   }
 }
 
-// A minimal DevTools client: send(method, params) and once(event).
+// A minimal DevTools client: send(method, params) and once(event). When the browser drops the connection (Chrome can
+// close it on Browser.close before it answers), every waiting call ends with an error and later calls fail at once:
+// a call left waiting on a closed connection keeps nothing running, so Node would just stop mid-task.
 export function devtools(wsUrl) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(wsUrl)
     let n = 0
+    let closed = false
     const pending = new Map()
     const waiters = []
+    ws.addEventListener('close', () => {
+      closed = true
+      for (const { fail } of pending.values()) fail(new Error('The browser closed.'))
+      pending.clear()
+      for (const w of waiters.splice(0)) w.ok(null)
+    })
     ws.addEventListener('message', (e) => {
       const m = JSON.parse(e.data)
       if (m.id && pending.has(m.id)) {
@@ -43,7 +52,8 @@ export function devtools(wsUrl) {
     ws.addEventListener('error', () => reject(new Error('Could not talk to the browser.')))
     ws.addEventListener('open', () =>
       resolve({
-        send: (method, params = {}) => new Promise((ok, fail) => (pending.set(++n, { ok, fail }), ws.send(JSON.stringify({ id: n, method, params })))),
+        send: (method, params = {}) =>
+          closed ? Promise.reject(new Error('The browser closed.')) : new Promise((ok, fail) => (pending.set(++n, { ok, fail }), ws.send(JSON.stringify({ id: n, method, params })))),
         once: (method, ms) => Promise.race([new Promise((ok) => waiters.push({ method, ok })), sleep(ms)]),
         close: () => ws.close()
       })
@@ -187,7 +197,8 @@ export async function captureSite({ url, browser, outDir, onLog = () => {} }) {
     return result
   } finally {
     try {
-      cdp && (await cdp.send('Browser.close').catch(() => {}), cdp.close())
+      // at most 3 s: the browser may close without answering
+      cdp && (await Promise.race([cdp.send('Browser.close').catch(() => {}), sleep(3000)]), cdp.close())
     } catch {}
     setTimeout(() => {
       try {
