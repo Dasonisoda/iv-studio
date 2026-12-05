@@ -227,8 +227,17 @@ export const skipsDlss = (finish) => finish?.enhancer === 'seedvr2' || finish?.e
 // Keyframes finish (2026-11-23). 0.1 kept her face, eyes and freckles and was as sharp; 0.2 still moved the eyes.
 export const FRAMES_REFINE = 0.1
 export const picturesOnly = (request) => request?.mode === 'frames' && (!request.character || request.character === 'none')
+// Each take's own saved video (its VHS_VideoCombine): what a one-pass finish reads (node 701)
+const TAKE_SAVE = { 1: '42', 2: '118', 3: '128' }
 export function planFinish(previewPlan, finish) {
   const f = { candidate: 1, megapixels: 2, upscale2x: false, fps: 0, audio: 'pass', rerollSeed: null, enhancer: 'dlss', enhanceResolution: 1080, ...finish }
+  // secondPass false (Create → Shape and size → Second pass: Off): no MiniMax latent upscale and no 2 MP redraw. The
+  // take, already made at the size the person picked, is the final; only the enhancer runs after it (the one-pass
+  // finish Continue chains use). A run made that way finishes that way unless the finish says otherwise.
+  f.secondPass ??= previewPlan.request?.secondPass !== false
+  const onePass = f.secondPass === false
+  // the final is the take's own size, so that's the size it's filed under
+  if (onePass) f.megapixels = previewPlan.request?.megapixels ?? f.megapixels
   // a picture-led shot with no character LoRA keeps its face: a light 2 MP pass, unless the finish sets one
   if (f.refineDenoise == null && picturesOnly(previewPlan.request)) f.refineDenoise = FRAMES_REFINE
   // SeedVR2 or none instead of DLSS 5: the finish skips DLSS (no 2x, no frame generation); SeedVR2 then follows it
@@ -239,7 +248,7 @@ export function planFinish(previewPlan, finish) {
   const n = previewPlan.resolved.previews
   if (!(f.candidate >= 1 && f.candidate <= n)) errors.push(`candidate must be 1..${n}.`)
   if (!FRAME_GEN_FPS.includes(f.fps)) errors.push(`fps must be one of ${FRAME_GEN_FPS.join(', ')} (0 = off).`)
-  if (!(f.megapixels >= 0.5 && f.megapixels <= 4)) errors.push('megapixels must be between 0.5 and 4.')
+  if (!onePass && !(f.megapixels >= 0.5 && f.megapixels <= 4)) errors.push('megapixels must be between 0.5 and 4.')
   if (f.refineDenoise != null && !(f.refineDenoise >= 0.05 && f.refineDenoise <= 0.6)) errors.push('refineDenoise must be between 0.05 and 0.6.')
   if (f.audio === 'voice' && !previewPlan.request.voiceLine) errors.push('Final audio "voice" needs a voice line.')
   if (errors.length) throw Object.assign(new Error(errors.join(' ')), { errors })
@@ -249,8 +258,8 @@ export function planFinish(previewPlan, finish) {
   // node 611), with the source scaled to that size and joined back on before it ('continue_full'), so the
   // final is the whole continued video. continueFinish: 'single' keeps the old one-pass finish for such a shot.
   const cont = previewPlan.request.mode === 'continue'
-  const full = cont && !!previewPlan.request.continueFull && f.continueFinish !== 'single'
-  const single = cont && !full
+  const full = cont && !!previewPlan.request.continueFull && f.continueFinish !== 'single' && !onePass
+  const single = (cont && !full) || onePass
   const keep = previewPlan.groups.filter((g) => !/^preview\d$|^select\d$/.test(g))
   const groups = [...keep, `preview${f.candidate}`, `select${f.candidate}`, single ? 'single' : 'upscale']
   if (full) groups.push('continue_full')
@@ -267,9 +276,12 @@ export function planFinish(previewPlan, finish) {
     values['30.images'] = ['632', 0]
     values['30.audio'] = ['633', 0]
   }
-  // DLSS 5's noise reduction (0-2) and style, when the finish asks for them
-  if (f.dlssStrength != null && Number.isFinite(Number(f.dlssStrength))) values['50.NR Intensity'] = Math.min(2, Math.max(0, Number(f.dlssStrength)))
-  if (['Default', 'Natural', 'Cinematic'].includes(f.dlssStyle)) values['50.NR Style'] = f.dlssStyle
+  // a one-pass finish of any other shot reads the picked take's own video (the template points 701 at take 1's)
+  if (onePass && !cont) values['701.filenames'] = [TAKE_SAVE[f.candidate], 0]
+  // DLSS 5's noise reduction (0-2) and style, when the finish asks for them (node 50 after the 2 MP pass, 703 in one pass)
+  const dlssNode = onePass ? '703' : '50'
+  if (f.dlssStrength != null && Number.isFinite(Number(f.dlssStrength))) values[`${dlssNode}.NR Intensity`] = Math.min(2, Math.max(0, Number(f.dlssStrength)))
+  if (['Default', 'Natural', 'Cinematic'].includes(f.dlssStyle)) values[`${dlssNode}.NR Style`] = f.dlssStyle
   // the 2 MP pass's strength (node 25, 0.4 by default): how much of the picture it draws again
   if (f.refineDenoise != null) values['25.denoise'] = f.refineDenoise
   if (f.rerollSeed != null) values['505.seed'] = f.rerollSeed

@@ -20,7 +20,7 @@ import { probe } from './media.js'
 import { ASPECTS } from './plan.js'
 import { SPEED_IDS, SPEEDS, applySpeed, finishFor, isSpeed } from './speed.js'
 import { LTX, writeLtx } from './ltx.js'
-import { DEFAULT_LOCAL_MODEL, jpegOf, localChat, localWriterModel, noMusic, writeHarness, writeLocal } from './prompter.js'
+import { DEFAULT_LOCAL_MODEL, jpegOf, localChat, localWriterModel, noMusic, unloadOllama, writeHarness, writeLocal } from './prompter.js'
 import { askWriter, continuityCheck, writerSees, coverageRules, promptVariants, rewritePrompt, shotListCsv, shotListMarkdown } from './filmcraft.js'
 import { parseScript, sceneText } from './screenplay.js'
 import { applyOps, titleLines, tracksOf } from './timeline.js'
@@ -563,7 +563,7 @@ export class Productions {
   // studio: () => the current Studio. voices: () => the voice engine (or null). images: () => Images (sketches).
   // edits: Edits. localCopy(file): an output as a file on this PC. onChange(id): a production changed
   // (breakdown progress, renders).
-  constructor({ dataDir, studio, voices = () => null, images = () => null, previs = () => null, catalog = () => null, edits, localCopy, onChange = () => {}, model = () => DEFAULT_LOCAL_MODEL, writer = () => ({ engine: 'local' }), capture = null, queue = () => null, reviewer = () => null, jobStarted = () => {} }) {
+  constructor({ dataDir, studio, voices = () => null, images = () => null, previs = () => null, catalog = () => null, edits, localCopy, onChange = () => {}, model = () => DEFAULT_LOCAL_MODEL, writer = () => ({ engine: 'local' }), capture = null, queue = () => null, reviewer = () => null, jobStarted = () => {}, oneAtATime = () => false }) {
     this.dir = path.join(dataDir, 'productions')
     // the take reviewer (review.js) and what it and the look book are doing (agentic phase 1)
     this.reviewer = reviewer
@@ -575,6 +575,14 @@ export class Productions {
     this.directors = new Map()
     this.directingBusy = new Set()
     this.directorEvery = 10000
+    // One thing at a time (low memory, GitHub #77): Settings' switch, the turns in order, how many are thinking now
+    // (main/index.js holds the queue's ComfyUI lane while any are), how often a turn asks ComfyUI if it is free, and
+    // what lets the local model go afterwards (tests put stand-ins here)
+    this.oneAtATime = oneAtATime
+    this.turns = Promise.resolve()
+    this.thinking = 0
+    this.idleEvery = 3000
+    this.unloadWriter = unloadOllama
     this.jobStarted = jobStarted
     this.studio = studio
     this.queue = queue // the queue (queue.js), for paid shots: queuePaid lines them up, the window OKs them
@@ -2108,6 +2116,56 @@ export class Productions {
     }
     return { best, reviews: job.reviews }
   }
+  // ---------- one thing at a time (low memory, GitHub #77) ----------
+  // Settings → Your PC → One thing at a time: on a PC with room for only one of them, the director's thinking (the
+  // writer, the reviewer and the editor on a model on this PC) and ComfyUI's renders take turns instead of sharing
+  // the memory. A turn waits until ComfyUI's queue is empty (the render going on finishes; nothing is cut short),
+  // asks ComfyUI to let its models go, runs, then lets the local model go, and the renders carry on. While a turn
+  // waits or thinks, the queue starts nothing on ComfyUI (main/index.js reads thinking). The director's own filming
+  // also takes its place in the turns, films one free shot at a time and has it reviewed before the next. Only for
+  // this PC's ComfyUI; a writer elsewhere (Claude, Codex, Hermes) needs no turn. think false: a place in the turns
+  // with nothing to free (filming). here: the thinking is on this PC (the editor's watch always is).
+  lowMemory() {
+    try {
+      return !!this.oneAtATime() && !this.studio().comfy?.remote
+    } catch {
+      return false
+    }
+  }
+  async turn(fn, { think = true, here = this.writer()?.engine === 'local' } = {}) {
+    if (!this.lowMemory() || (think && !here)) return fn()
+    const before = this.turns
+    let done
+    this.turns = new Promise((r) => (done = r))
+    await before.catch(() => {})
+    try {
+      if (!think) return await fn()
+      this.thinking++
+      try {
+        await this.comfyIdle()
+        await this.studio()
+          .comfy.freeMemory()
+          .catch(() => {})
+        return await fn()
+      } finally {
+        this.thinking--
+        await Promise.resolve(this.unloadWriter()).catch(() => {})
+      }
+    } finally {
+      done()
+    }
+  }
+  // until ComfyUI has nothing running or waiting (or doesn't answer: then there is nothing to wait for)
+  async comfyIdle() {
+    for (;;) {
+      const q = await this.studio()
+        .comfy.queue()
+        .catch(() => null)
+      if (!q || (!(q.queue_running || []).length && !(q.queue_pending || []).length)) return
+      await new Promise((r) => setTimeout(r, this.idleEvery))
+    }
+  }
+
   // The reviewer moves on by itself (unless the film turns it off): one shot at a time, the first whose newest takes
   // aren't reviewed yet. A review that fails is kept on the shot (crew.error) and not tried again by itself.
   crewTick(p) {
@@ -2119,7 +2177,7 @@ export class Productions {
         if (st.previewsStatus !== 'success' || !st.candidates?.length || sh.crew?.job === st.previewsJob) continue
         this.reviewing.add(sh.id)
         this.onChange(p.id)
-        this.reviewShot(p.id, sh.id)
+        this.turn(() => this.reviewShot(p.id, sh.id))
           .catch((e) =>
             this.patch(p.id, (q) => {
               const t = q.scenes.flatMap((x) => x.shots).find((x) => x.id === sh.id)
@@ -2186,30 +2244,37 @@ export class Productions {
     const nums = (xs) => `${xs.length === 1 ? 'shot' : 'shots'} ${xs.map((x) => x.n).join(', ')}`
     const Nums = (xs) => nums(xs).replace(/^s/, 'S')
     // 1 the look book
-    if (!p.lookbook?.at) return this.looking.has(id) ? { stage: 'look', wait: 'look' } : { stage: 'look', run: async () => (await this.lookBook(id), null) }
+    if (!p.lookbook?.at) return this.looking.has(id) ? { stage: 'look', wait: 'look' } : { stage: 'look', run: async () => (await this.turn(() => this.lookBook(id)), null) }
     // 2 every shot has its prompt
     const bare = shots.filter((x) => !String(x.sh.prompt || '').trim())
     if (bare.length)
       return {
         stage: 'prompts',
         run: async () => {
-          for (const x of bare) await this.writeShotPrompt(id, x.sc.id, x.sh.id)
+          await this.turn(async () => {
+            for (const x of bare) await this.writeShotPrompt(id, x.sc.id, x.sh.id)
+          })
           return `Wrote the ${bare.length === 1 ? 'prompt' : 'prompts'} for ${nums(bare)}.`
         }
       }
     // 3 filming: the free shots on this PC, the paid ones into the queue for the person's OK
     if (this.filming.has(id)) return { stage: 'film', wait: 'filming' }
+    const low = this.lowMemory()
+    const unreviewed = () => p.crew?.review !== false && this.reviewer() && (this.reviewing.size || shots.some((x) => x.st.previewsStatus === 'success' && x.sh.crew?.job !== x.st.previewsJob))
     const ready = shots.filter((x) => x.st.status === 'ready')
+    // one thing at a time: the shot just filmed is reviewed before the next is filmed, and that one waits its turn
+    if (low && ready.some((x) => !paidPick(p, x.sh)) && shots.some((x) => ['rendering', 'finishing', 'speaking'].includes(x.st.status))) return { stage: 'film', wait: 'one-at-a-time' }
+    if (low && ready.some((x) => !paidPick(p, x.sh)) && unreviewed()) return { stage: 'review', wait: 'review' }
     if (ready.length)
       return {
         stage: 'film',
         run: async () => {
           const said = []
-          const free = ready.filter((x) => !paidPick(p, x.sh))
+          const free = ready.filter((x) => !paidPick(p, x.sh)).slice(0, low ? 1 : undefined)
           const paid = ready.filter((x) => paidPick(p, x.sh))
           if (free.length) {
-            for (const j of await this.filmShots(id, free.map((x) => x.sh.id))) this.jobStarted(j)
-            said.push(`Filming ${nums(free)} on this PC.`)
+            for (const j of await this.turn(() => this.filmShots(id, free.map((x) => x.sh.id)), { think: false })) this.jobStarted(j)
+            said.push(`Filming ${nums(free)} on this PC${low ? ', one at a time (One thing at a time is on)' : ''}.`)
           }
           if (paid.length) {
             const r = await this.queuePaid(id, { shotIds: paid.map((x) => x.sh.id) })
@@ -2235,13 +2300,15 @@ export class Productions {
       return {
         stage: 'retake',
         run: async () => {
-          for (const x of redo) {
-            const rv = x.st.reviews?.[String(x.sh.crew.best)] || {}
-            const note = [rv.fix?.why, ...(rv.issues || []).filter((i) => i.unmet).map((i) => i.what)].filter(Boolean).join(' ') || 'Every take failed review: make what the shot must show clearer.'
-            await this.reworkShot(id, x.sc.id, x.sh.id, { tool: 'note', note })
-            this.patch(id, (q) => (q.director.retakes = { ...(q.director.retakes || {}), [x.sh.id]: ((q.director.retakes || {})[x.sh.id] || 0) + 1 }))
-          }
-          for (const j of await this.filmShots(id, redo.map((x) => x.sh.id))) this.jobStarted(j)
+          await this.turn(async () => {
+            for (const x of redo) {
+              const rv = x.st.reviews?.[String(x.sh.crew.best)] || {}
+              const note = [rv.fix?.why, ...(rv.issues || []).filter((i) => i.unmet).map((i) => i.what)].filter(Boolean).join(' ') || 'Every take failed review: make what the shot must show clearer.'
+              await this.reworkShot(id, x.sc.id, x.sh.id, { tool: 'note', note })
+              this.patch(id, (q) => (q.director.retakes = { ...(q.director.retakes || {}), [x.sh.id]: ((q.director.retakes || {})[x.sh.id] || 0) + 1 }))
+            }
+          })
+          for (const j of await this.turn(() => this.filmShots(id, redo.map((x) => x.sh.id)), { think: false })) this.jobStarted(j)
           return `Every take of ${nums(redo)} failed review, so I had the prompt written again with the reviewer's notes and filmed it again on this PC (once).`
         }
       }
@@ -2261,7 +2328,7 @@ export class Productions {
     return {
       stage: 'cut',
       run: async () => {
-        const ed = await this.editCut(id)
+        const ed = await this.turn(() => this.editCut(id), { here: true })
         const left = shots.filter((x) => x.sh.crew?.allRedo && paidPick(p, x.sh))
         const missing = shots.filter((x) => !x.st.final && !x.st.candidates?.length)
         this.finishDirecting(id)

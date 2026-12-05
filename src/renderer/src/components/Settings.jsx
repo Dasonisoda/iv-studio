@@ -69,6 +69,21 @@ function PcCard({ n, settings, setSettings, notify }) {
       notify(err.message)
     }
   }
+  async function pickFree(on) {
+    try {
+      setSettings(await window.ivstudio.settings.set({ freeAfterRender: on }))
+    } catch (err) {
+      notify(err.message)
+    }
+  }
+  // the director's thinking and ComfyUI's renders take turns (productions.js turn, GitHub #77)
+  async function pickOneAtATime(on) {
+    try {
+      setSettings(await window.ivstudio.settings.set({ oneAtATime: on }))
+    } catch (err) {
+      notify(err.message)
+    }
+  }
   const check = () => window.dispatchEvent(new CustomEvent('iv:welcome'))
   // the enhancer every finish uses when it names none: Create's finals, Film mode, agents (GitHub #77)
   const enhancer = savedEnhancer(settings, /Windows/i.test(navigator.userAgent) ? 'win32' : 'other')
@@ -127,6 +142,19 @@ function PcCard({ n, settings, setSettings, notify }) {
             </button>
           ))}
         </div>
+      </SetField>
+      <SetField label="Free memory after a render" hint="When a render is done, and so is anything it started (its finish, SeedVR2), ComfyUI unloads its models and clears what it kept from the run, so your memory and graphics card memory come back. It waits while anything else is queued. Off, ComfyUI keeps them loaded: the next render starts sooner, but the memory stays in use until then. Only for ComfyUI on this PC.">
+        <SetSwitch checked={settings.freeAfterRender !== false} onChange={pickFree}>
+          {settings.freeAfterRender !== false ? 'On' : 'Off'}
+        </SetSwitch>
+      </SetField>
+      <SetField
+        label="One thing at a time"
+        hint="For a PC with only enough memory for one of them. The director's thinking (writing prompts, reviewing takes, cutting the film, on a model on this PC) and ComfyUI's renders take turns: it waits for the render going on to finish, frees ComfyUI's memory, thinks, lets the model go, then the renders carry on. The director films one shot at a time and has it reviewed before the next. Slower, but they never fight over memory. Only for ComfyUI on this PC."
+      >
+        <SetSwitch checked={!!settings.oneAtATime} onChange={pickOneAtATime}>
+          {settings.oneAtATime ? 'On' : 'Off'}
+        </SetSwitch>
       </SetField>
     </SetCard>
   )

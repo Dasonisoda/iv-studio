@@ -2063,7 +2063,27 @@ export class Studio {
       }
       writeJson(this.jobFile(job.id), job)
     }
+    await this.freeAfterRun(job)
     return this.publicJob(job)
+  }
+
+  // After a render ComfyUI keeps its models loaded and the run's in-between results in memory: the next render starts
+  // sooner, but gigabytes of RAM and graphics memory stay held until then (Matthew, 2026-12-03: "it holds on to RAM
+  // after a run"). With Free memory after a render on (settings.freeAfterRender, on unless turned off; the app and the
+  // MCP server set freeAfterRender like livePreview), ComfyUI lets them go once its queue is empty, so never while a
+  // finish or SeedVR2 step this render started, or anyone's next job, waits. Only this PC's ComfyUI. Without
+  // freeAfterRender (tests, older callers) nothing changes. Returns true when it asked ComfyUI to free.
+  async freeAfterRun(job) {
+    if (typeof this.freeAfterRender !== 'function' || !this.freeAfterRender()) return false
+    if (this.comfy.remote || (job.where || 'local') !== 'local') return false
+    try {
+      const q = await this.comfy.queue()
+      if (q.queue_running.length || q.queue_pending.length) return false
+      await this.comfy.freeMemory()
+      return true
+    } catch {
+      return false
+    }
   }
 
   // A cloud render ComfyUI no longer knows (its history went with the old pod or container): its saved files, looked

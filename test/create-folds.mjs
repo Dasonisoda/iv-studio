@@ -81,7 +81,8 @@ ok(
 // since the seed choice (Matthew, 2026-11-24: "pick if they want randomized or fixed seed") the seed is out in Shape and size
 ok('Advanced holds preview size, takes and quality with steps and sampler, says what they are, and stays as left; the seed choice is out in Shape and size', () => {
   const adv = create.slice(create.indexOf('<div className="more-settings-body">'), create.indexOf('<div className="adv-panels">'))
-  for (const label of ["{oneFinal ? 'First pass size' : 'Preview size'}", 'Previews</span>', 'Quality</span>']) assert.ok(adv.includes(label), `${label} is under Advanced`)
+  // (with Second pass off the takes are full size, so the row reads Takes and the size is out in Shape and size as Render size)
+  for (const label of ["{oneFinal ? 'First pass size' : 'Preview size'}", "{onePass ? 'Takes' : 'Previews'}</span>", 'Quality</span>']) assert.ok(adv.includes(label), `${label} is under Advanced`)
   const shape = create.slice(create.indexOf("<section {...stepBox('shape')}>"), create.indexOf('<div className="more-settings-body">'))
   assert.ok(!shape.includes("'First pass size' : 'Preview size'"), 'and not out in Shape and size')
   assert.ok(shape.includes('<SeedPick seed={form.seed}') && !adv.includes('SeedPick') && !adv.includes('Seed</span>'), 'the seed choice is in Shape and size, not under Advanced')

@@ -45,6 +45,26 @@ const MODES = [
 ]
 const ASPECTS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9']
 const PREVIEW_MP = [0.3, 0.4, 0.6, 0.8]
+// Second pass off: H3 renders the take once at this size and it is the final (no MiniMax latent upscale after it)
+const RENDER_MP = [0.4, 0.6, 0.8, 1, 1.5, 2]
+// How → No upscale: the megapixel slider, its marks (16:9 sizes) and what a size is called
+const RENDER_MIN = 0.4
+const RENDER_MAX = 2
+const RENDER_MARKS = [
+  [0.4, '480p'],
+  [0.9, '720p'],
+  [2, '1080p']
+]
+function sizeName(width, height) {
+  const s = Math.min(width, height)
+  if (s >= 1300) return 'bigger than 1080p'
+  if (s >= 1060) return 'about 1080p (Full HD)'
+  if (s >= 900) return 'between 720p and 1080p'
+  if (s >= 700) return 'about 720p (HD)'
+  if (s >= 520) return 'between 480p and 720p'
+  if (s >= 460) return 'about 480p'
+  return 'smaller than 480p'
+}
 // One final (no hunt): the one take finished at this size, with this enhancer after it (plan.js ENHANCERS)
 const FINAL_MP = [1, 1.5, 2]
 const FINAL_ENHANCERS = [
@@ -150,6 +170,9 @@ const FRESH_FORM = {
   oneFinal: false,
   finalMp: 2,
   finalEnhancer: 'none',
+  // Second pass (H3): true, the take is made small and MiniMax's latent upscaler draws it again at full size; false, the
+  // take is rendered once at megapixels (up to 2 MP) and is the final as it is (plan.js secondPass)
+  secondPass: true,
   // which writer wrote the prompt (Write it for me), kept with the run for its history; null when typed
   writtenBy: null
 }
@@ -345,17 +368,35 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
   const picShape = photoRatio(firstPic?.info) ? { width: firstPic.info.width, height: firstPic.info.height } : null
   const photo = form.matchPhoto ? picShape : null
   const oneFinal = form.oneFinal && form.engine === 'h3'
+  // Second pass off (H3): one render at the size picked, no MiniMax upscale after it
+  const onePass = form.secondPass === false && form.engine === 'h3'
+  // the final's size in megapixels: the render itself in one pass, else the second pass's
+  const finalMpShown = onePass ? form.megapixels : form.finalMp
+  // Shape and size → How: Hunt previews, One final, or No upscale (one video, rendered once at the slider's size)
+  const howNow = onePass ? 'noup' : oneFinal ? 'final' : 'hunt'
+  const firstPassMp = PREVIEW_MP.includes(form.megapixels) ? form.megapixels : 0.4
+  // the size No upscale had last, so leaving it and coming back keeps the slider where the person put it
+  const noUpMp = useRef(null)
+  const howPick = (id) => {
+    if (onePass && id !== 'noup') noUpMp.current = form.megapixels
+    const fits = (mp) => mp >= RENDER_MIN && mp <= RENDER_MAX
+    return id === 'noup'
+      ? { oneFinal: true, secondPass: false, megapixels: onePass ? form.megapixels : fits(noUpMp.current) ? noUpMp.current : fits(form.finalMp) ? form.finalMp : RENDER_MAX }
+      : { oneFinal: id === 'final', secondPass: true, megapixels: firstPassMp }
+  }
   const request = useMemo(() => {
-    const { projectId, projectName, voiceItem, matchPhoto, oneFinal: one, finalMp, finalEnhancer, ...r } = form
-    // One final: one take, finished as soon as it's done (studio.js autoFinish); DLSS stays at 1x
-    const auto = oneFinal ? { previews: 1, autoFinish: { megapixels: finalMp, enhancer: finalEnhancer, ...(finalEnhancer === 'dlss' ? { upscale2x: false } : {}) } } : {}
+    const { projectId, projectName, voiceItem, matchPhoto, oneFinal: one, finalMp, finalEnhancer, secondPass, ...r } = form
+    // One final: one take, finished as soon as it's done (studio.js autoFinish); DLSS stays at 1x. In one pass the
+    // finish is only the enhancer, at the take's own size.
+    const pass = onePass ? { secondPass: false } : {}
+    const auto = oneFinal ? { previews: 1, autoFinish: { megapixels: onePass ? r.megapixels : finalMp, enhancer: finalEnhancer, ...pass, ...(finalEnhancer === 'dlss' ? { upscale2x: false } : {}) } } : {}
     // "Same as photo": the picture's size, and the standard aspect nearest it for everything that files shots by aspect
     const shape = photo ? { photoSize: photo, aspect: nearestAspect(photo) } : {}
     // a Continue shot made here hunts takes and gets the full finish (plan.js continueFull)
     // a text encoder or VAE picked under Advanced goes with an H3 shot only; '' leaves the workflow's own
     const loaderPicks = { textEncoder: r.engine === 'h3' && r.textEncoder ? r.textEncoder : undefined, vae: r.engine === 'h3' && r.vae ? r.vae : undefined }
-    return { ...r, ...loaderPicks, seed: r.seed === '' || r.seed == null ? undefined : r.seed, ...auto, ...shape, ...(r.mode === 'continue' && !['seedance', 'magi2'].includes(r.engine) ? { continueFull: true } : {}), speed: oneFinal ? undefined : speedOfForm(form) || undefined, character: r.character ?? 'none', payer: r.engine === 'magi2' ? r.payer || 'plan' : r.engine === 'seedance' ? r.payer || 'comfy' : undefined, with: ['seedance', 'magi2'].includes(r.engine) ? undefined : (r.with || []).filter((id) => id !== r.character), media: r.media.map((m) => ({ kind: m.kind, file: m.path, ...(m.softMouth ? { softMouth: true } : {}) })) }
-  }, [form, photo?.width, photo?.height, oneFinal])
+    return { ...r, ...loaderPicks, seed: r.seed === '' || r.seed == null ? undefined : r.seed, ...pass, ...auto, ...shape, ...(r.mode === 'continue' && !['seedance', 'magi2'].includes(r.engine) ? { continueFull: true } : {}), speed: oneFinal || onePass ? undefined : speedOfForm(form) || undefined, character: r.character ?? 'none', payer: r.engine === 'magi2' ? r.payer || 'plan' : r.engine === 'seedance' ? r.payer || 'comfy' : undefined, with: ['seedance', 'magi2'].includes(r.engine) ? undefined : (r.with || []).filter((id) => id !== r.character), media: r.media.map((m) => ({ kind: m.kind, file: m.path, ...(m.softMouth ? { softMouth: true } : {}) })) }
+  }, [form, photo?.width, photo?.height, oneFinal, onePass])
   const speed = request.speed || null
   // a Custom shot finishes like the saved preset (the Finish panel's default too)
   const finishSpeed = speed || savedId
@@ -509,6 +550,8 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
       prompt: asked?.prompt ?? q.prompt,
       aspect: q.aspect || f.aspect,
       megapixels: q.megapixels || f.megapixels,
+      // a run made in one pass comes back that way (its megapixels are its render size, not a first pass)
+      secondPass: q.secondPass !== false,
       seconds: q.seconds || f.seconds,
       previews: q.previews || f.previews,
       seed: q.seed ?? f.seed,
@@ -665,7 +708,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
       openShot(job.projectId)
       // the render pop-up, and the ready drop when it's done (RenderHub.jsx)
       startRender({ kind: 'video', job, projectId: job.projectId, name: form.projectName.trim() || null })
-      if (!renderPopupOn()) notify(oneFinal ? `One take started. It is finished at ${form.finalMp} MP as soon as it is done; you can keep working.` : 'Previews started. You can keep working; they appear here as they finish.', 'info')
+      if (!renderPopupOn()) notify(onePass ? `One video started at ${form.megapixels} MP, no upscale. It is the final as soon as it is done; you can keep working.` : oneFinal ? `One take started. It is finished at ${form.finalMp} MP as soon as it is done; you can keep working.` : 'Previews started. You can keep working; they appear here as they finish.', 'info')
     } catch (err) {
       notify(err.message)
     } finally {
@@ -723,7 +766,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
   const modeLabel = MODES.find(([id]) => id === form.mode)?.[1]
   const counts = ['picture', 'video', 'audio'].map((k) => [k, form.media.filter((m) => m.kind === k).length]).filter(([, n]) => n)
   const priceText = web && price?.paid ? (price.provider === 'higgsfield-plan' ? `${price.credits % 1 ? price.credits.toFixed(1) : price.credits} credits` : price.max - price.min > 0.005 ? `up to ${dollars(price.max)}` : `about ${dollars(price.max)}`) : ''
-  const huntLabel = busy ? 'Starting…' : errors.length && !anyway ? `Fix ${errors.length} error${errors.length > 1 ? 's' : ''} first` : web ? `${mg || hfSeedance ? 'Make' : 'Hunt'} ${r?.previews || ''} take${r?.previews > 1 ? 's' : ''}${priceText ? ` · ${priceText}` : ''}` : oneFinal ? `Render one final · ${form.finalMp} MP` : `Hunt ${r?.previews || ''} preview${r?.previews > 1 ? 's' : ''}`
+  const huntLabel = busy ? 'Starting…' : errors.length && !anyway ? `Fix ${errors.length} error${errors.length > 1 ? 's' : ''} first` : web ? `${mg || hfSeedance ? 'Make' : 'Hunt'} ${r?.previews || ''} take${r?.previews > 1 ? 's' : ''}${priceText ? ` · ${priceText}` : ''}` : oneFinal ? (onePass ? `Render one video · ${finalMpShown} MP · no upscale` : `Render one final · ${finalMpShown} MP`) : onePass ? `Render ${r?.previews || ''} take${r?.previews > 1 ? 's' : ''} · ${form.megapixels} MP` : `Hunt ${r?.previews || ''} preview${r?.previews > 1 ? 's' : ''}`
   const canHunt = !(busy || !form.prompt.trim() || !r || blocked || (errors.length > 0 && !anyway))
 
   // Folding steps and the jump bar: each step's one-line summary, for its folded head and its chip
@@ -761,7 +804,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
       summary: [
         form.mode === 'frames' && form.matchPhoto ? 'Photo shape' : form.aspect,
         `${form.seconds} s`,
-        sd ? TIERS.find(([id]) => id === form.tier)?.[1] : mg ? `1080p · ${plural(form.previews, 'take')}` : oneFinal ? `One final · ${form.finalMp} MP · ${form.finalEnhancer === 'none' ? 'no enhancer' : enhancerName}` : plural(form.previews, 'preview')
+        sd ? TIERS.find(([id]) => id === form.tier)?.[1] : mg ? `1080p · ${plural(form.previews, 'take')}` : oneFinal ? `One final · ${onePass ? 'one pass · ' : ''}${finalMpShown} MP · ${form.finalEnhancer === 'none' ? 'no enhancer' : enhancerName}` : onePass ? `${plural(form.previews, 'take')} · one pass · ${form.megapixels} MP` : plural(form.previews, 'preview')
       ]
         .filter(Boolean)
         .join(' · ')
@@ -777,8 +820,9 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
   const jumpTo = (id) => (folds.open(id), showStep(id))
   // what the settings folded under Advanced are now, so nothing hidden is a mystery: "0.4 MP · 3 previews · Standard"
   const advancedLine = [
-    `${oneFinal ? 'first pass ' : ''}${form.megapixels} MP`,
-    !oneFinal && `${form.previews} preview${form.previews === 1 ? '' : 's'}`,
+    // in one pass the size is out in Shape and size, not under Advanced
+    !onePass && `${oneFinal ? 'first pass ' : ''}${form.megapixels} MP`,
+    !oneFinal && `${form.previews} ${onePass ? 'take' : 'preview'}${form.previews === 1 ? '' : 's'}`,
     QUALITY.find(([st]) => st === form.steps)?.[1] || `${form.steps} steps`,
     form.sampler !== SAMPLER_DEFAULT && form.sampler,
     form.scheduler !== SCHEDULER_DEFAULT && form.scheduler,
@@ -1163,7 +1207,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
           </section>
 
           <section {...stepBox('shape')}>
-            <StepHead n={steps.shape} fold={foldOf('shape')} title="Shape and size" sub={mg ? 'Every MAGI-2 take is 1080p and final as it is. Make one take, or up to three to pick from.' : hfSeedance ? 'On your Higgsfield plan every Seedance take is 720p or 1080p and final as it is. Make one take, or up to three to pick from.' : sd ? 'Hunt with cheap Draft takes, then finish the one you pick. Or render 720p or 1080p takes straight away.' : oneFinal ? `One take, finished at ${form.finalMp} MP straight away. No previews to pick from.` : 'The previews are small and quick; the one you pick is finished at full size.'} subPlain={mg ? 'Each take is a finished full HD video. Make one, or a few to choose from.' : hfSeedance ? 'Each take is a finished 720p or 1080p video. Make one, or a few to choose from.' : sd ? 'Try a few cheap rough takes first, then finish the one you like. Or make sharp 720p or 1080p takes straight away.' : oneFinal ? 'One video, made at full size straight away.' : 'You get a few small, quick versions first. The one you like is then made again at full size.'} />
+            <StepHead n={steps.shape} fold={foldOf('shape')} title="Shape and size" sub={mg ? 'Every MAGI-2 take is 1080p and final as it is. Make one take, or up to three to pick from.' : hfSeedance ? 'On your Higgsfield plan every Seedance take is 720p or 1080p and final as it is. Make one take, or up to three to pick from.' : sd ? 'Hunt with cheap Draft takes, then finish the one you pick. Or render 720p or 1080p takes straight away.' : oneFinal ? (onePass ? `One take, rendered once at ${finalMpShown} MP. No second pass, no previews to pick from.` : `One take, finished at ${form.finalMp} MP straight away. No previews to pick from.`) : onePass ? `Each take is rendered once at ${form.megapixels} MP; the one you pick is the final as it is. No second pass.` : 'The previews are small and quick; the one you pick is finished at full size.'} subPlain={mg ? 'Each take is a finished full HD video. Make one, or a few to choose from.' : hfSeedance ? 'Each take is a finished 720p or 1080p video. Make one, or a few to choose from.' : sd ? 'Try a few cheap rough takes first, then finish the one you like. Or make sharp 720p or 1080p takes straight away.' : oneFinal ? 'One video, made at full size straight away.' : onePass ? 'Each version is made at full size once. The one you like is the finished video.' : 'You get a few small, quick versions first. The one you like is then made again at full size.'} />
             <div className="aspect-tiles" role="radiogroup" aria-label="Aspect ratio">
               {form.mode === 'frames' && (
                 <button role="radio" aria-checked={!!form.matchPhoto} disabled={!picShape} title={picShape ? `Same as photo: the first frame's own shape, ${picShape.width} × ${picShape.height}` : 'Same as photo: add a first frame to use its shape'} className={`aspect-tile photo-tile ${form.matchPhoto ? 'on' : ''}`} onClick={() => set({ matchPhoto: true })}>
@@ -1276,18 +1320,44 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
             {h3 && (
               <div className="create-field">
                 <span className="create-label mono">How</span>
-                <div className="segmented" role="radiogroup" aria-label="Hunt or one final">
+                <div className="segmented" role="radiogroup" aria-label="How to make it">
                   {[
-                    [false, 'Hunt previews'],
-                    [true, 'One final']
-                  ].map(([v, l]) => (
-                    <button key={l} role="radio" aria-checked={!!form.oneFinal === v} className={!!form.oneFinal === v ? 'on' : ''} onClick={() => set({ oneFinal: v })}>
+                    ['hunt', 'Hunt previews'],
+                    ['final', 'One final'],
+                    ['noup', 'No upscale']
+                  ].map(([id, l]) => (
+                    <button key={id} role="radio" aria-checked={howNow === id} className={howNow === id ? 'on' : ''} onClick={() => set(howPick(id))}>
                       {l}
                     </button>
                   ))}
                 </div>
-                <span className="dim small" data-plain={oneFinal ? 'One video, made at full size. No previews to choose from.' : 'A few small versions first; you pick one to make at full size.'}>
-                  {oneFinal ? 'Renders one take and finishes it at full size straight away: no previews, no picking.' : 'Small, quick previews first; the one you pick is finished at full size.'}
+                <span className="dim small" data-plain={onePass ? 'One video, made once at the size you pick. Nothing makes it bigger afterwards.' : oneFinal ? 'One video, made at full size. No previews to choose from.' : 'A few small versions first; you pick one to make at full size.'}>
+                  {onePass
+                    ? 'Renders one video once, at the size below, and that is the final: no previews, no MiniMax upscale, no second draw.'
+                    : oneFinal
+                      ? 'Renders one take and finishes it at full size straight away: no previews, no picking.'
+                      : 'Small, quick previews first; the one you pick is finished at full size.'}
+                </span>
+              </div>
+            )}
+            {h3 && onePass && (
+              <div className="create-field">
+                <span className="create-label mono">
+                  Size <span className="create-value">{form.megapixels} MP</span>
+                </span>
+                <div className="length-slider">
+                  <input type="range" min={RENDER_MIN} max={RENDER_MAX} step={0.1} value={form.megapixels} onChange={(e) => set({ megapixels: Number(e.target.value) })} aria-label="Size in megapixels" />
+                  <div className="length-marks mono" aria-hidden="true">
+                    {RENDER_MARKS.map(([mp, name]) => (
+                      <span key={mp} style={{ left: `${((mp - RENDER_MIN) / (RENDER_MAX - RENDER_MIN)) * 100}%` }}>
+                        {name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <span className="dim small render-size-note" data-plain={r?.width ? `${r.width} × ${r.height}, ${sizeName(r.width, r.height)}. Bigger takes longer and needs a bigger graphics card.` : undefined}>
+                  {r?.width ? `${r.width} × ${r.height}, ${sizeName(r.width, r.height)}. ` : ''}
+                  720p is about 0.9 MP and 1080p about 2 MP. Bigger takes longer and needs more graphics card memory.
                 </span>
               </div>
             )}
@@ -1317,16 +1387,18 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
             )}
             {h3 && oneFinal && (
               <div className="create-grid">
-                <div className="create-field">
-                  <span className="create-label mono">Final size</span>
-                  <div className="segmented">
-                    {FINAL_MP.map((mp) => (
-                      <button key={mp} className={form.finalMp === mp ? 'on' : ''} onClick={() => set({ finalMp: mp })}>
-                        {mp} MP
-                      </button>
-                    ))}
+                {!onePass && (
+                  <div className="create-field">
+                    <span className="create-label mono">Final size</span>
+                    <div className="segmented">
+                      {FINAL_MP.map((mp) => (
+                        <button key={mp} className={form.finalMp === mp ? 'on' : ''} onClick={() => set({ finalMp: mp })}>
+                          {mp} MP
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
                 <div className="create-field">
                   <span className="create-label mono">Enhancer</span>
                   <div className="segmented">
@@ -1340,7 +1412,8 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 </div>
               </div>
             )}
-            {h3 && !oneFinal && <SpeedRow value={speed} onPick={(id) => set(previewFor(id))} />}
+            {/* the speed presets set a small first pass and the finish after it; with No upscale the size is the Size slider */}
+            {h3 && !oneFinal && !onePass && <SpeedRow value={speed} onPick={(id) => set(previewFor(id))} />}
             <div className="create-field">
               <span className="create-label mono">
                 Shot name <span className="dim">· optional</span>
@@ -1360,19 +1433,21 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
               {advanced && (
                 <div className="more-settings-body">
                   <div className="create-grid">
-                    <div className="create-field">
-                      <span className="create-label mono">{oneFinal ? 'First pass size' : 'Preview size'}</span>
-                      <div className="segmented">
-                        {PREVIEW_MP.map((mp) => (
-                          <button key={mp} className={form.megapixels === mp ? 'on' : ''} onClick={() => set({ megapixels: mp })}>
-                            {mp} MP
-                          </button>
-                        ))}
+                    {!onePass && (
+                      <div className="create-field">
+                        <span className="create-label mono">{oneFinal ? 'First pass size' : 'Preview size'}</span>
+                        <div className="segmented">
+                          {PREVIEW_MP.map((mp) => (
+                            <button key={mp} className={form.megapixels === mp ? 'on' : ''} onClick={() => set({ megapixels: mp })}>
+                              {mp} MP
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
+                    )}
                     {!oneFinal && (
                       <div className="create-field">
-                        <span className="create-label mono">Previews</span>
+                        <span className="create-label mono">{onePass ? 'Takes' : 'Previews'}</span>
                         <div className="segmented">
                           {[1, 2, 3].map((n) => (
                             <button key={n} className={form.previews === n ? 'on' : ''} onClick={() => set({ previews: n })}>
@@ -1506,7 +1581,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 <div>
                   <dt>Finish</dt>
                   <dd>
-                    {lx ? `LTX's own 2× upscale → ${plan.finish.width}×${plan.finish.height}` : oneFinal ? `${form.finalMp} MP straight away${form.finalEnhancer === 'none' ? '' : `, then ${FINAL_ENHANCERS.find(([id]) => id === form.finalEnhancer)?.[1]}`} → ${plan.finish.width}×${plan.finish.height}` : mg ? 'the take you pick, as it is' : sd ? (r.draft ? `1080p with Seedance, or on this PC` : 'the take you pick, as it is') : `${finishLabel(finishFor(finishSpeed, { upscale2x: setup?.caps?.upscale2x !== false }))} → ${plan.finish.width}×${plan.finish.height}`}
+                    {lx ? `LTX's own 2× upscale → ${plan.finish.width}×${plan.finish.height}` : oneFinal ? `${finalMpShown} MP ${onePass ? 'in one pass' : 'straight away'}${form.finalEnhancer === 'none' ? '' : `, then ${FINAL_ENHANCERS.find(([id]) => id === form.finalEnhancer)?.[1]}`} → ${plan.finish.width}×${plan.finish.height}` : onePass ? `the take you pick, as it is (no second pass) → ${plan.finish.width}×${plan.finish.height}` : mg ? 'the take you pick, as it is' : sd ? (r.draft ? `1080p with Seedance, or on this PC` : 'the take you pick, as it is') : `${finishLabel(finishFor(finishSpeed, { upscale2x: setup?.caps?.upscale2x !== false }))} → ${plan.finish.width}×${plan.finish.height}`}
                   </dd>
                 </div>
                 {web && (
@@ -1556,7 +1631,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                 {r.previews} {web || oneFinal ? 'take' : 'preview'}{r.previews > 1 ? 's' : ''} · {r.width} × {r.height} · {r.seconds} s · {sd ? 'Seedance 2.5' : r.model}
                 {h3 && plan.mode && plan.mode !== form.mode ? ' · References (for the @ pictures)' : ''}
               </span>
-              <span className="mono dim">{web ? (noRoute ? 'Add a provider first' : comfyDown ? 'Start ComfyUI to see the price' : price ? price.label : 'Working out the price…') : lx ? `${r.frames} frames · finish with LTX's 2× upscale → ${plan.finish.width} × ${plan.finish.height}` : oneFinal ? `${r.frames} frames · one final at ${form.finalMp} MP → ${plan.finish.width} × ${plan.finish.height}` : `${r.frames} frames · finish at ${finishLabel(finishFor(finishSpeed, { upscale2x: setup?.caps?.upscale2x !== false }))} → ${plan.finish.width} × ${plan.finish.height}`}</span>
+              <span className="mono dim">{web ? (noRoute ? 'Add a provider first' : comfyDown ? 'Start ComfyUI to see the price' : price ? price.label : 'Working out the price…') : lx ? `${r.frames} frames · finish with LTX's 2× upscale → ${plan.finish.width} × ${plan.finish.height}` : oneFinal ? `${r.frames} frames · one final at ${finalMpShown} MP${onePass ? ', one pass' : ''} → ${plan.finish.width} × ${plan.finish.height}` : onePass ? `${r.frames} frames · one pass, no upscale → ${plan.finish.width} × ${plan.finish.height}` : `${r.frames} frames · finish at ${finishLabel(finishFor(finishSpeed, { upscale2x: setup?.caps?.upscale2x !== false }))} → ${plan.finish.width} × ${plan.finish.height}`}</span>
             </>
           ) : (
             <span className="mono pink">{planError}</span>
