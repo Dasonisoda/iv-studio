@@ -24707,3 +24707,82 @@ html.chat-window body {
 .comfy-hung-note {
   white-space: nowrap;
 }
+
+/* ---------- ComfyUI updates (ComfyUpdates.jsx): the card in Settings and Setup, and the sidebar's chip ---------- */
+.nav-chip {
+  margin-left: auto;
+  align-self: center;
+  flex-shrink: 0;
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 2px 4px;
+  border: 1px solid var(--pink);
+  color: var(--pink);
+  line-height: 1;
+}
+/* with an Updates chip in the row, Setup's red "to fix" dot sits just after it, level with it */
+.nav-dot:has(+ .nav-chip) {
+  position: absolute;
+  top: 50%;
+  right: -9px; /* past the item's edge, still inside the sidebar */
+  margin: -3.5px 0 0;
+}
+.app.nav-collapsed .nav-chip {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--pink);
+  font-size: 0;
+}
+.app.nav-collapsed .nav-dot + .nav-chip {
+  right: 21px;
+}
+.app.nav-collapsed .nav-dot:has(+ .nav-chip) {
+  margin: 0;
+}
+.comfy-updates {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  min-width: 0;
+}
+.comfy-updates p {
+  margin: 0;
+}
+.comfy-updates-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.comfy-updates-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.comfy-updates-list li {
+  overflow-wrap: anywhere;
+}
+.comfy-updates-packs {
+  margin-top: 4px;
+  max-width: 64ch;
+}
+.comfy-updates .row-actions {
+  flex-wrap: wrap;
+  gap: 10px 18px;
+}
+.comfy-updates .row-actions .btn {
+  min-height: 44px;
+}
+.comfy-updates-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}

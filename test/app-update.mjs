@@ -51,7 +51,7 @@ await ok('summarize: nothing new, no Manager, and the desktop app (packs only)',
 await ok('outcome: what the ComfyUI update did, for the note after the restart', () => {
   const r = outcome({ comfyuiBefore: 'v0.45.0', comfyuiAfter: 'v0.46.0', results: [{ pack: 'comfyui', status: 'updated' }, { pack: 'a', status: 'updated' }, { pack: 'b', status: 'updated' }, { pack: 'c', status: 'current' }] })
   assert.equal(r.ok, true)
-  assert.equal(r.text, 'ComfyUI v0.45.0 → v0.46.0, 2 node packs updated. Undo it in Settings → Setup → ComfyUI updates.')
+  assert.equal(r.text, 'ComfyUI v0.45.0 → v0.46.0, 2 node packs updated. Undo it in Settings → ComfyUI updates.')
   const bad = outcome({ comfyuiBefore: 'v0.46.0', comfyuiAfter: 'v0.46.0', results: [{ pack: 'comfyui', status: 'current' }, { pack: 'x', status: 'failed', message: 'git error' }] })
   assert.equal(bad.ok, false)
   assert.match(bad.text, /ComfyUI was already current\. Didn’t update: x\./)

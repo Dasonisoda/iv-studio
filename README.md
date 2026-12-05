@@ -1205,13 +1205,16 @@ IV Studio is a front end for your own ComfyUI; every picture, video and song is 
   their requirements are installed with ComfyUI's own Python (never the torch family, which ComfyUI already
   has). A folder that's already there is left alone. Restart ComfyUI afterwards. Agents can do the same
   with `install_node_packs`. Replace and Cut out also use SAM 3, which recent ComfyUI has built in.
-- **Updates.** **Settings → Setup → Updates** checks ComfyUI against its newest stable release and counts
-  the custom node packs with updates. **Update everything** saves a ComfyUI-Manager snapshot, updates every
-  pack (Manager included) and ComfyUI through Manager, then restarts ComfyUI and waits for it; nothing runs
-  while ComfyUI is rendering. **Undo last update** restores the snapshot, and switches back on the plain-folder
-  packs (IV Studio's own among them) that Manager's restore switches off. It needs ComfyUI-Manager (Setup
-  offers to install it) and a ComfyUI on this PC; under the ComfyUI Desktop app, which updates ComfyUI itself,
-  it updates the node packs. Agents: `check_comfy_updates`, `update_comfy`, `undo_comfy_update`.
+- **Updates.** **Settings → ComfyUI updates** (the same card is on Setup) shows what's new for ComfyUI, its
+  custom node packs and IV Studio's own packs. IV Studio checks by itself a little after launch and every
+  12 hours while ComfyUI is on this PC and idle (a switch on the card turns that off), and the sidebar shows
+  **Updates** beside Settings when something has one. **Update all** saves a ComfyUI-Manager snapshot,
+  updates every pack (Manager included) and ComfyUI through Manager, adds or refreshes IV Studio's own packs,
+  restarts ComfyUI once and checks again; nothing runs while ComfyUI is rendering. **Undo last update**
+  restores the snapshot, and switches back on the plain-folder packs (IV Studio's own among them) that
+  Manager's restore switches off. It needs ComfyUI-Manager (the card installs it and restarts ComfyUI) and a
+  ComfyUI on this PC; under the ComfyUI Desktop app, which updates ComfyUI itself, it updates the node packs.
+  Agents: `check_comfy_updates`, `update_comfy`, `undo_comfy_update`.
 - **The latent upscaler.** ComfyUI 0.44 and newer have the H3 latent upscaler built in; there, finishes use
   ComfyUI's own (same model and size) and the LBH node pack below isn't needed.
 

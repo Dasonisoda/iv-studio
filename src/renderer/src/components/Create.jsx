@@ -1259,7 +1259,7 @@ export default function Create({ setup, characters, notify, openShot, go, incomi
                   </div>
                   <span className="dim small">
                     {TIERS.find(([id]) => id === form.tier)?.[2]}
-                    {hfSeedance ? ' On your Higgsfield plan: 720p or 1080p, final as it is.' : tiersHere && !tiersHere.includes('flash480') && ' Seedance 2.5 Flash comes with a newer ComfyUI (Settings → Setup → Updates).'}
+                    {hfSeedance ? ' On your Higgsfield plan: 720p or 1080p, final as it is.' : tiersHere && !tiersHere.includes('flash480') && ' Seedance 2.5 Flash comes with a newer ComfyUI (Settings → ComfyUI updates).'}
                   </span>
                 </div>
                 )}

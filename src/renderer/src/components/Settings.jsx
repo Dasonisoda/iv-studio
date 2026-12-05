@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import StartComfy, { RestartComfy } from './StartComfy'
 import { UpdateSettings } from './Update'
+import ComfyUpdates from './ComfyUpdates'
 import { ART } from './Hero'
 import { applyAccent } from '../accent'
 import AccentPicker from './AccentPicker'
@@ -43,6 +44,7 @@ const SECTIONS = [
   ['privacy', 'Privacy'],
   ['newsletter', 'Newsletter'],
   ['updates', 'Updates'],
+  ['comfyupdates', 'ComfyUI updates'],
   ['about', 'About']
 ]
 
@@ -1509,7 +1511,7 @@ function DataCard({ n, notify }) {
   )
 }
 
-export default function Settings({ info, recheck, notify, go, setup }) {
+export default function Settings({ info, recheck, notify, go, setup, remote }) {
   const [settings, setSettings] = useState(null)
   const [active, setActive] = useState('pc')
 
@@ -1586,6 +1588,7 @@ export default function Settings({ info, recheck, notify, go, setup }) {
             <NewsletterBox api={window.ivstudio.newsletter} title={false} />
           </SetCard>
           <UpdateSettings n={n('updates')} notify={notify} />
+          <ComfyUpdates card n={n('comfyupdates')} notify={notify} recheck={recheck} comfyUp={comfyUp} remote={remote} />
           <AboutCard n={n('about')} info={info} />
         </div>
       </div>

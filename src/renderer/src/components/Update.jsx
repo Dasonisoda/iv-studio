@@ -206,7 +206,7 @@ export function UpdateDialog({ u, onClose }) {
             </>
           )}
           {hasComfy && sum.desktop && <p className="small dim">The ComfyUI desktop app updates ComfyUI itself; IV Studio updates its node packs.</p>}
-          {hasComfy && <p className="small dim">IV Studio saves a snapshot first; Undo in Settings → Setup → ComfyUI updates puts it all back. Nothing can render while it updates.</p>}
+          {hasComfy && <p className="small dim">IV Studio saves a snapshot first; Undo in Settings → ComfyUI updates puts it all back. Nothing can render while it updates.</p>}
         </section>
         {running && (
           <p className="update-progress mono small" role="status">

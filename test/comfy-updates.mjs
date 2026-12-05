@@ -10,6 +10,7 @@ import path from 'node:path'
 import { Comfy } from '../src/service/comfy.js'
 import { checkUpdates, copySnapshot, ensureIdle, latestStable, managerInfo, managerReq, packFolders, readRecord, reenable, restart, resultOf, saveSnapshot, undo, update, writeRecord } from '../src/service/comfyupdate.js'
 import { Studio } from '../src/service/studio.js'
+import { summarize } from '../src/service/appupdate.js'
 
 let n = 0
 const ok = async (name, fn) => {
@@ -59,6 +60,8 @@ const server = http.createServer((req, res) => {
     if (route === '/customnode/getlist') return send(200, { channel: 'default', node_packs: state.packs })
     if (route === '/comfyui_manager/comfyui_versions') return send(200, state.versions)
     if (route === '/queue') return send(200, state.comfyQueue)
+    if (route === '/object_info') return send(200, state.objectInfo || {})
+    if (route === '/internal/folder_paths') return state.customNodes ? send(200, { custom_nodes: [[state.customNodes, []]] }) : send(404, 'Not Found')
     if (route === '/system_stats') return send(200, { system: { comfyui_version: state.comfyuiVersion, os: 'win32' } })
     if (route === '/manager/queue/status') {
       const started = state.calls.includes('POST /manager/queue/start')
@@ -241,6 +244,86 @@ try {
   await ok('Studio: updates run on this PC’s ComfyUI only', async () => {
     const studio = new Studio({ dataDir: tmp(), resourcesDir: path.resolve('resources'), comfyUrl: 'http://127.0.0.1:8188', comfyToken: 'x' })
     for (const fn of ['comfyUpdates', 'updateComfy', 'undoComfyUpdate', 'installManager']) await assert.rejects(studio[fn](), /this PC’s ComfyUI only/, fn)
+  })
+  // ---------- Update all (2026-12-05): Manager's updates, IV Studio's own node packs, one restart ----------
+  const IV = 'ComfyUI-IV-Studio'
+  const IV_CLASSES = ['IVLatentCache', 'IVShotList', 'IVFreeMemory', 'IVMultishotTake']
+  // a Studio on the fake ComfyUI, with a custom_nodes folder of its own and only IV Studio's own pack in its manifest
+  // (the others would download from GitHub)
+  const studioOnFake = () => {
+    const root = tmp()
+    const customNodes = path.join(root, 'custom_nodes')
+    fs.mkdirSync(path.join(customNodes, 'old-pack'), { recursive: true })
+    state = fresh()
+    state.customNodes = customNodes
+    state.objectInfo = {}
+    const studio = new Studio({ dataDir: tmp(), resourcesDir: path.resolve('resources'), comfyUrl: comfy.url })
+    studio.manifest = { ...studio.manifest, node_packs: studio.manifest.node_packs.filter((p) => p.dir === IV) }
+    return { studio, customNodes }
+  }
+
+  await ok('check: IV Studio’s own pack missing, older, current, or marked Not used', async () => {
+    const { studio, customNodes } = studioOnFake()
+    let r = await studio.comfyUpdates()
+    assert.deepEqual(r.ivPacks.map((p) => [p.dir, p.why]), [[IV, 'missing']])
+    assert.equal(summarize(r).text, 'ComfyUI v0.44.1 → v0.44.2 and 2 node packs have an update. IV Studio also adds 1 node pack it needs.')
+    // an older copy whose nodes all load
+    state.objectInfo = Object.fromEntries(IV_CLASSES.map((c) => [c, {}]))
+    fs.mkdirSync(path.join(customNodes, IV))
+    fs.writeFileSync(path.join(customNodes, IV, 'VERSION'), '3')
+    r = await studio.comfyUpdates()
+    assert.deepEqual(r.ivPacks.map((p) => p.why), ['older'])
+    assert.match(summarize(r).text, /IV Studio also brings its own nodes up to date\.$/)
+    // current
+    fs.writeFileSync(path.join(customNodes, IV, 'VERSION'), '99')
+    assert.deepEqual((await studio.comfyUpdates()).ivPacks, [])
+    // Not used on Setup (GitHub #53)
+    fs.rmSync(path.join(customNodes, IV), { recursive: true })
+    state.objectInfo = {}
+    studio.notUsed = () => [`pack:${studio.manifest.node_packs[0].label}`]
+    assert.deepEqual((await studio.comfyUpdates()).ivPacks, [])
+    // with nothing from Manager either, the summary says so; only IV Studio's packs still count as an update
+    state.packs.a['update-state'] = 'false'
+    state.packs['comfyui-manager']['update-state'] = 'false'
+    state.versions.current = 'v0.44.2'
+    assert.equal(summarize(await studio.comfyUpdates()).kind, 'current')
+    studio.notUsed = () => []
+    const only = summarize(await studio.comfyUpdates())
+    assert.equal(only.kind, 'updates')
+    assert.equal(only.text, 'IV Studio adds 1 node pack it needs.')
+  })
+
+  await ok('Update all: Manager first, then IV Studio’s own pack, then one restart through the app’s Restart ComfyUI', async () => {
+    const { studio, customNodes } = studioOnFake()
+    state.comfyuiVersion = '0.44.1'
+    const steps = []
+    const restarts = []
+    const rec = await studio.updateComfy({
+      onProgress: (p) => steps.push(p.phase),
+      restartComfy: async () => {
+        restarts.push(state.calls.length)
+        state.comfyuiVersion = '0.44.2'
+      },
+      listen: finished({ comfyui: 'success-stable-v0.44.2', 'Alpha Pack': 'success', 'Beta Pack': 'skip' })
+    })
+    assert.equal(restarts.length, 1, 'one restart')
+    assert.ok(!state.calls.includes('POST /manager/reboot'), 'the app’s restart, not Manager’s')
+    assert.ok(fs.existsSync(path.join(customNodes, IV, '__init__.py')), 'IV Studio’s pack is copied in')
+    assert.deepEqual(rec.ivPacks.map((r) => [r.status, r.ok]), [['added', true]])
+    const at = (p) => steps.indexOf(p)
+    assert.ok(at('snapshot') < at('updating') && at('updating') < at('packs') && at('packs') < at('restarting') && at('restarting') < at('done'), steps.join(' '))
+    assert.equal(rec.comfyuiBefore, '0.44.1')
+    assert.equal(rec.comfyuiAfter, '0.44.2')
+    assert.equal(readRecord(studio.dataDir).ivPacks.length, 1, 'the record keeps IV Studio’s packs too')
+    assert.ok(readRecord(studio.dataDir).enabledPacks.includes('old-pack'))
+    assert.ok(!readRecord(studio.dataDir).enabledPacks.includes(IV), 'a pack Update all added stays out of Undo’s switch-back-on list')
+  })
+
+  await ok('Update all: ivPacks false leaves IV Studio’s packs alone', async () => {
+    const { studio, customNodes } = studioOnFake()
+    const rec = await studio.updateComfy({ ivPacks: false, restartComfy: async () => {}, listen: finished({ comfyui: 'skip' }) })
+    assert.deepEqual(rec.ivPacks, [])
+    assert.ok(!fs.existsSync(path.join(customNodes, IV)))
   })
 } finally {
   server.close()

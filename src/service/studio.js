@@ -399,15 +399,39 @@ export class Studio {
     const stats = await this.comfy.systemStats().catch(() => null)
     const os = stats?.system?.os || process.platform
     const linux = !['nt', 'win32'].includes(os)
-    const packs = missingPacks(this.manifest, info, { linux })
-    // a pack whose nodes load but whose runtime was never downloaded (DLSS 5's VE_CLI.exe, GitHub #36)
-    const place = await comfyPlace(this.comfy, folder).catch((err) => (packs.length ? Promise.reject(err) : null))
-    if (place) for (const p of packsNeedingRuntime(this.manifest, place.customNodes, { linux })) if (!packs.includes(p)) packs.push(p)
-    // and IV Studio's own pack when this ComfyUI has an older copy of it
-    if (place) for (const p of packsOutdated(this.manifest, place.customNodes)) if (!packs.includes(p)) packs.push(p)
+    const { packs, place } = await this.packsToInstall(info, { folder, linux })
     if (!packs.length) return { results: [], restart: false }
     const results = await installPacks(packs, { ...place, resourcesDir: this.resourcesDir, onProgress })
     return { customNodes: place.customNodes, python: place.python, results, restart: results.some((r) => r.status === 'installed' || (r.status === 'skipped' && !r.runtime)) }
+  }
+
+  // Which of IV Studio's node packs this ComfyUI needs, each with why: 'missing' (a node it hasn't got), 'runtime'
+  // (DLSS 5's runtime not downloaded) or 'older' (an older copy of IV Studio's own pack). place: its custom_nodes and
+  // Python (null when they can't be found and nothing is missing).
+  async packsToInstall(info, { folder = null, linux = false } = {}) {
+    const why = new Map(missingPacks(this.manifest, info, { linux }).map((p) => [p, 'missing']))
+    // a pack whose nodes load but whose runtime was never downloaded (DLSS 5's VE_CLI.exe, GitHub #36)
+    const place = await comfyPlace(this.comfy, folder).catch((err) => (why.size ? Promise.reject(err) : null))
+    if (place) for (const p of packsNeedingRuntime(this.manifest, place.customNodes, { linux })) if (!why.has(p)) why.set(p, 'runtime')
+    // and IV Studio's own pack when this ComfyUI has an older copy of it
+    if (place) for (const p of packsOutdated(this.manifest, place.customNodes)) if (!why.has(p)) why.set(p, 'older')
+    return { packs: [...why.keys()], why, place }
+  }
+
+  // The same, for the updates check and Update all: leaves out packs the person marked Not used on Setup (GitHub
+  // #53). [{ pack, label, dir, why }]; [] when ComfyUI can't say.
+  async ivPacksNeeded({ folder = null } = {}) {
+    let info
+    try {
+      info = await this.comfy.objectInfo()
+    } catch {
+      return { packs: [], place: null }
+    }
+    const stats = await this.comfy.systemStats().catch(() => null)
+    const linux = !['nt', 'win32'].includes(stats?.system?.os || process.platform)
+    const { packs, why, place } = await this.packsToInstall(info, { folder, linux }).catch(() => ({ packs: [], why: new Map(), place: null }))
+    const notUsed = new Set(this.notUsed?.() || [])
+    return { packs: packs.filter((p) => !notUsed.has(`pack:${p.label}`)).map((p) => ({ pack: p, label: p.label, dir: p.dir, why: why.get(p) })), place }
   }
 
   // ---------- updating ComfyUI, its node packs and ComfyUI-Manager (comfyupdate.js) ----------
@@ -418,19 +442,25 @@ export class Studio {
   }
 
   // A ComfyUI without ComfyUI-Manager answers { manager: { present: false } } (the window offers to install it).
-  async comfyUpdates({ launcher = null } = {}) {
+  // ivPacks: IV Studio's own node packs this ComfyUI needs ([{ label, dir, why }]), which Update all adds too.
+  async comfyUpdates({ launcher = null, folder = null } = {}) {
     this.localOnly()
     const desktop = isDesktopLauncher(launcher)
+    const ivPacks = (await this.ivPacksNeeded({ folder })).packs.map(({ label, dir, why }) => ({ label, dir, why }))
     try {
-      return { ...(await checkUpdates(this.comfy, { desktop })), last: readRecord(this.dataDir) }
+      return { ...(await checkUpdates(this.comfy, { desktop })), ivPacks, last: readRecord(this.dataDir) }
     } catch (err) {
-      if (err.code === 'missing') return { manager: { present: false, version: null, policy: null }, desktop, last: readRecord(this.dataDir) }
+      if (err.code === 'missing') return { manager: { present: false, version: null, policy: null }, desktop, ivPacks, last: readRecord(this.dataDir) }
       throw err
     }
   }
 
-  // Snapshot, update everything, restart, and record what happened for Undo. onProgress: { phase, done, total }.
-  async updateComfy({ folder = null, launcher = null, onProgress = () => {} } = {}) {
+  // Update all: snapshot, every pack and ComfyUI through Manager, then IV Studio's own node packs this ComfyUI needs
+  // (ivPacks: false leaves them out), then one restart, and a record of what happened for Undo.
+  // onProgress: { phase: 'snapshot' | 'updating' | 'packs' | 'restarting' | 'done', done, total, label }.
+  // restartComfy: how to restart (the app passes its own Restart ComfyUI, which can fall back to the launcher);
+  // without it, Manager's restart. Returns the record: results (Manager's, per pack) and ivPacks (IV Studio's).
+  async updateComfy({ folder = null, launcher = null, onProgress = () => {}, ivPacks = true, restartComfy = null, listen } = {}) {
     this.localOnly()
     await this.beforeRender?.() // the voice engine gives its GPU back, as before a render
     const place = await comfyPlace(this.comfy, folder)
@@ -438,11 +468,17 @@ export class Studio {
     const before = (await this.comfy.systemStats()).system?.comfyui_version || null
     // the packs switched on now: Undo switches back on any that Manager's restore switches off (comfyupdate.js reenable)
     const enabledPacks = packFolders(place.customNodes)
-    const { snapshot, results, reported } = await update(this.comfy, { desktop: isDesktopLauncher(launcher), onProgress })
-    const record = { snapshot, snapshotCopy: copySnapshot(this.dataDir, comfyRoot, snapshot), comfyRoot, customNodes: place.customNodes, enabledPacks, at: new Date().toISOString(), comfyuiBefore: before, comfyuiAfter: null, results, reported }
+    const { snapshot, results, reported } = await update(this.comfy, { desktop: isDesktopLauncher(launcher), onProgress, ...(listen ? { listen } : {}) })
+    const record = { snapshot, snapshotCopy: copySnapshot(this.dataDir, comfyRoot, snapshot), comfyRoot, customNodes: place.customNodes, enabledPacks, at: new Date().toISOString(), comfyuiBefore: before, comfyuiAfter: null, results, reported, ivPacks: [] }
     writeRecord(this.dataDir, record) // before the restart, so Undo works even if ComfyUI doesn't come back
+    if (ivPacks) record.ivPacks = await this.installIvPacks({ folder, onProgress })
+    writeRecord(this.dataDir, record)
     onProgress({ phase: 'restarting' })
-    const { version } = await restart(this.comfy)
+    let version
+    if (restartComfy) {
+      await restartComfy()
+      version = (await this.comfy.systemStats()).system?.comfyui_version || null
+    } else version = (await restart(this.comfy)).version
     record.comfyuiAfter = version
     // Manager says success-stable-vX for ComfyUI even when it was on vX already
     const core = record.results.find((r) => r.pack === 'comfyui')
@@ -492,6 +528,32 @@ export class Studio {
     onProgress({ phase: 'restarting' })
     await start()
     return finish(via)
+  }
+
+  // Update all's last step: IV Studio's node packs this ComfyUI needs (ivPacksNeeded), installed as Setup's Install
+  // node packs does. Never throws: [{ pack, ok, status, message }] in the same shape as Manager's results.
+  async installIvPacks({ folder = null, onProgress = () => {} } = {}) {
+    const { packs, place } = await this.ivPacksNeeded({ folder })
+    if (!packs.length || !place) return []
+    onProgress({ phase: 'packs', done: 0, total: packs.length })
+    let done = 0
+    const seen = new Set()
+    try {
+      const out = await installPacks(packs.map((p) => p.pack), {
+        ...place,
+        resourcesDir: this.resourcesDir,
+        onProgress: (u) => {
+          if (u?.dir && !seen.has(u.dir)) (seen.add(u.dir), onProgress({ phase: 'packs', done: done++, total: packs.length, label: packs.find((p) => p.dir === u.dir)?.label || u.dir }))
+        }
+      })
+      return out.map((r) => {
+        const label = packs.find((p) => p.dir === r.dir)?.label || r.label || r.dir
+        const ok = r.status !== 'failed' && r.runtime !== 'failed'
+        return { pack: label, ok, status: ok ? (r.status === 'installed' || r.runtime === 'installed' ? 'added' : 'current') : 'failed', message: (r.runtime === 'failed' ? r.runtimeDetail : r.detail) || null }
+      })
+    } catch (err) {
+      return [{ pack: 'IV Studio’s node packs', ok: false, status: 'failed', message: err.message }]
+    }
   }
 
   // ComfyUI-Manager itself, for a ComfyUI that hasn't got it (it registers no nodes, so Setup's node check can't see it).
