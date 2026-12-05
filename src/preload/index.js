@@ -293,7 +293,7 @@ contextBridge.exposeInMainWorld('ivstudio', {
     // Not used (GitHub #53): notUsed({ ids, on }) marks or unmarks setup items, returns the marked ids
     notUsed: call('setup:notUsed'),
     onNodes: on('setup:nodes'),
-    updates: { check: call('setup:updates:check'), run: call('setup:updates:run'), undo: call('setup:updates:undo'), installManager: call('setup:updates:installManager'), onProgress: on('setup:updates') }
+    updates: { state: call('setup:updates:state'), check: call('setup:updates:check'), auto: call('setup:updates:auto'), run: call('setup:updates:run'), undo: call('setup:updates:undo'), installManager: call('setup:updates:installManager'), onProgress: on('setup:updates'), onChange: on('comfy:updates') }
   },
   comfy: { launcher: call('comfy:launcher'), chooseLauncher: call('comfy:chooseLauncher'), chooseFolder: call('comfy:chooseFolder'), start: call('comfy:start'), hung: call('comfy:hung'), stopWaiting: call('comfy:stopWaiting'), restart: call('comfy:restart'), onState: on('comfy:state'), installPlan: call('comfy:installPlan'), chooseInstallFolder: call('comfy:chooseInstallFolder'), installCheck: call('comfy:installCheck'), install: call('comfy:install'), installCancel: call('comfy:installCancel'), onInstall: on('comfy:install') },
   hardware: { scan: call('hardware:scan'), apply: call('hardware:apply') },

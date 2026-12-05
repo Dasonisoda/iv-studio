@@ -3,7 +3,7 @@ import Stage from './Stage'
 import { SettingsTabs } from './Settings'
 import StartComfy, { RestartComfy } from './StartComfy'
 import GetComfy from './GetComfy'
-import ComfyUpdates from './ComfyUpdates'
+import ComfyUpdates, { hasComfyUpdates, useComfyUpdates } from './ComfyUpdates'
 import { Pill } from './SettingsKit'
 import HfLogin from './HfLogin'
 
@@ -202,6 +202,7 @@ export default function Setup({ setup, recheck, checking, remote, go, notify }) 
   const [openAreas, setOpenAreas] = useState({}) // optional tool groups showing their files
   const items = setup?.items || []
   const setView = (v) => (setViewState(v), localStorage.setItem(VIEW_KEY, v))
+  const updates = useComfyUpdates()
 
   useEffect(() => {
     window.ivstudio.models.status().then(setDl)
@@ -300,6 +301,7 @@ export default function Setup({ setup, recheck, checking, remote, go, notify }) 
             {comfyItem && <Pill tone={comfyUp ? 'ok' : 'warn'}>{comfyUp ? `ComfyUI ${(/Version ([^ ]+)/.exec(comfyItem.detail) || [])[1] || 'ready'}` : comfyItem.busy ? 'ComfyUI busy' : 'ComfyUI off'}</Pill>}
             {gpuItem && <Pill tone={gpuItem.status === 'ok' ? 'ok' : 'warn'}>{gpuItem.detail?.split(' · ')[0] || 'GPU'}</Pill>}
             {downloading > 0 && <Pill>{downloading} downloading</Pill>}
+            {!remote && hasComfyUpdates(updates) && <Pill tone="warn">ComfyUI updates</Pill>}
           </div>
         </div>
         <div className="setup-summary-actions">
@@ -374,7 +376,7 @@ export default function Setup({ setup, recheck, checking, remote, go, notify }) 
             {x.id === 'comfy' && (
               <>
                 {rows(x.list)}
-                {!remote && comfyUp && <ComfyUpdates notify={notify} recheck={recheck} />}
+                {!remote && <ComfyUpdates notify={notify} recheck={recheck} comfyUp={comfyUp} />}
               </>
             )}
             {x.id === 'packs' && (

@@ -50,6 +50,7 @@ import Shot from './components/Shot'
 import Welcome from './components/Welcome'
 import CloudWizard from './components/CloudWizard'
 import { UpdateButton } from './components/Update'
+import { UpdatesChip } from './components/ComfyUpdates'
 import { SizzleList, SizzleProject } from './components/Sizzle'
 import { RebuildList, RebuildProject } from './components/Rebuild'
 import { NavIcon } from './components/NavIcons'
@@ -665,6 +666,7 @@ export default function App() {
             <span className="mono dim nav-num">{String(i + 1).padStart(2, '0')}</span>
             <span className="nav-label">{label}</span>
             {id === 'settings' && missing > 0 && <span className="nav-dot" />}
+            {id === 'settings' && !setup?.remote && <UpdatesChip />}
           </button>
         ))}
         <div className="nav-foot mono">

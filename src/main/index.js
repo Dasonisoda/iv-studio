@@ -57,7 +57,7 @@ import { DEFAULT_TRACKS } from '../service/timeline'
 import { SCENE_KINDS, SIZZLE_FORMATS, Sizzles } from '../service/sizzle'
 import { captureSite } from '../service/sitecapture'
 import { initUpdater, updateState, MANUAL as UPDATE_MANUAL } from './updater'
-import { AppUpdate } from '../service/appupdate'
+import { AppUpdate, ComfyChecker, FIRST_CHECK_MS, TICK_MS } from '../service/appupdate'
 import { MediaTools } from '../service/media'
 import ffmpegStatic from 'ffmpeg-ffprobe-static'
 import { ModelInstaller, hfLoginFrom, setSavedHfToken } from '../service/models'
@@ -2645,15 +2645,84 @@ app.whenReady().then(() => {
   handle('data:removeOld', () => removeOldCopy(LOCATION.defaultDir, BASE))
   handle('data:open', () => shell.openPath(BASE))
 
-  // ---------- updating ComfyUI, its node packs and ComfyUI-Manager (studio.js, comfyupdate.js) ----------
-  // The window hears setup:updates ({ phase: 'snapshot' | 'updating' | 'restoring' | 'restarting' | 'done', done, total }).
-  handle('setup:updates:check', () => studio.comfyUpdates({ launcher: launcherFor(readSettings(BASE)) }))
-  handle('setup:updates:run', () => {
-    const s = readSettings(BASE)
-    return studio.updateComfy({ folder: s.comfyFolder || null, launcher: launcherFor(s), onProgress: (u) => send('setup:updates', u) })
+  // ---------- updating ComfyUI, its node packs and ComfyUI-Manager (studio.js, comfyupdate.js, appupdate.js) ----------
+  // Settings → ComfyUI updates and Setup (ComfyUpdates.jsx). The window hears setup:updates ({ phase: 'snapshot' |
+  // 'updating' | 'packs' | 'restoring' | 'restarting' | 'checking' | 'done', done, total, label }) and comfy:updates
+  // (ComfyChecker's view: the last check, the switch and the last update, for Undo).
+  // ComfyChecker checks by itself a little after launch and every 12 hours, only while ComfyUI is on this PC and idle.
+  const liveStudio = {
+    get comfy() {
+      return studio.comfy
+    },
+    comfyUpdates: (o) => studio.comfyUpdates(o),
+    updateComfy: (o) => studio.updateComfy(o)
+  }
+  const comfyFolder = () => readSettings(BASE).comfyFolder || null
+  const comfyChecker = new ComfyChecker({
+    studio: liveStudio,
+    comfyUp,
+    isLocal: (url) => readSettings(BASE).target !== 'cloud' && isLocalUrl(url),
+    launcher: () => launcherFor(readSettings(BASE)),
+    folder: comfyFolder,
+    idle: async () => {
+      const q = await fetch(`${studio.comfy.url}/queue`, { signal: AbortSignal.timeout(8000) }).then((r) => r.json())
+      return !(q.queue_running?.length || q.queue_pending?.length)
+    },
+    auto: () => readSettings(BASE).comfyAutoCheck !== false,
+    dataDir: DATA,
+    onChange: (v) => send('comfy:updates', v)
   })
-  handle('setup:updates:undo', () => studio.undoComfyUpdate({ folder: readSettings(BASE).comfyFolder || null, start: startComfy, onProgress: (u) => send('setup:updates', u) }))
-  handle('setup:updates:installManager', () => studio.installManager({ folder: readSettings(BASE).comfyFolder || null, onProgress: (u) => send('setup:nodes', u) }))
+  setTimeout(() => comfyChecker.tick().catch(() => {}), FIRST_CHECK_MS)
+  setInterval(() => comfyChecker.tick().catch(() => {}), TICK_MS)
+  const progress = (u) => send('setup:updates', u)
+  // after an update, undo or a new ComfyUI-Manager: check again, so the card says where things stand
+  const recheckUpdates = async () => {
+    progress({ phase: 'checking' })
+    await comfyChecker.check({ force: true })
+    progress({ phase: 'done' })
+    return comfyChecker.view()
+  }
+  handle('setup:updates:state', () => comfyChecker.view())
+  handle('setup:updates:check', () => comfyChecker.check({ force: true }).then(() => comfyChecker.view()))
+  handle('setup:updates:auto', (on) => {
+    writeSettings({ comfyAutoCheck: !!on }, BASE)
+    if (on) comfyChecker.tick().catch(() => {})
+    const v = comfyChecker.view()
+    send('comfy:updates', v)
+    return v
+  })
+  // Update all: Manager's updates, IV Studio's own node packs, one restart (Restart ComfyUI, with its launcher
+  // fallback), then a fresh check
+  // Update all and Undo each end with their own "done"; a fresh check follows, so the window hears "done" from that
+  const untilChecked = (u) => u?.phase !== 'done' && progress(u)
+  handle('setup:updates:run', () =>
+    comfyChecker.hold(async () => {
+      const record = await studio.updateComfy({ folder: comfyFolder(), launcher: launcherFor(readSettings(BASE)), onProgress: untilChecked, restartComfy: () => restartComfy({ force: true }) })
+      return { ...record, after: await recheckUpdates() }
+    })
+  )
+  handle('setup:updates:undo', () =>
+    comfyChecker.hold(async () => {
+      const r = await studio.undoComfyUpdate({ folder: comfyFolder(), start: startComfy, onProgress: untilChecked })
+      if (r.startNeeded) return progress({ phase: 'done' }), r
+      return { ...r, after: await recheckUpdates() }
+    })
+  )
+  // ComfyUI-Manager, then a restart so ComfyUI loads it (unless ComfyUI is busy: then the window says so), then a check
+  handle('setup:updates:installManager', () =>
+    comfyChecker.hold(async () => {
+      const r = await studio.installManager({ folder: comfyFolder(), onProgress: (u) => send('setup:nodes', u) })
+      if (r.results.some((x) => x.status === 'failed')) return r
+      try {
+        progress({ phase: 'restarting' })
+        await restartComfy({})
+      } catch (err) {
+        progress({ phase: 'done' })
+        return { ...r, restarted: false, why: err.message }
+      }
+      return { ...r, restarted: true, after: await recheckUpdates() }
+    })
+  )
   // Settings -> Agents: what to paste into an agent, and the Claude Code skill (with this install's command).
   const skillFile = path.join(app.getPath('home'), '.claude', 'skills', 'iv-studio', 'SKILL.md')
   const skillText = () => skillMarkdown(readGuide(resourcesDir(path.join(app.getAppPath(), 'resources'))), mcpCommand())
@@ -3612,7 +3681,9 @@ app.whenReady().then(() => {
     if (state.status === 'ready' && appUpdate) appUpdate.check({ version: state.available })
   })
   appUpdate = new AppUpdate({
-    studio,
+    studio: liveStudio,
+    checker: comfyChecker,
+    restartComfy: () => restartComfy({ force: true }),
     launcher: () => launcherFor(readSettings(BASE)),
     folder: () => readSettings(BASE).comfyFolder || null,
     comfyUp,
